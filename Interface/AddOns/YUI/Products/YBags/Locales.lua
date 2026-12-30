@@ -118,6 +118,7 @@ local values={
     ["bank.preset_withdraw"]={"Withdraw (%d items / %d slots)","取出（%d件/%d格）","取出（%d件/%d格）"},
     ["window.keyring"]={"%s's Keyring","%s的钥匙链","%s的鑰匙圈"},
     ["section.recent"]={"Recent","最近物品","最近物品"},
+    ["section.combat_loot"]={"Received in combat","战斗中获得","戰鬥中獲得"},
     ["section.general"]={"General","综合","綜合"},
     ["section.consumable"]={"Consumables","消耗","消耗"},
     ["section.equipment"]={"Equipment","装备","裝備"},

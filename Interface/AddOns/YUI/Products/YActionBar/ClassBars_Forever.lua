@@ -34,6 +34,7 @@ Bars.events[#Bars.events + 1] = "WEAPON_ENCHANT_CHANGED"
 Bars.events[#Bars.events + 1], Bars.events[#Bars.events + 2] = "PLAYER_TOTEM_UPDATE", "ADDON_RESTRICTION_STATE_CHANGED"
 Bars.events[#Bars.events + 1], Bars.events[#Bars.events + 2] = "PLAYER_TARGET_CHANGED", "UNIT_LEVEL"
 Bars.events[#Bars.events + 1] = "UNIT_HEALTH"
+Bars.events[#Bars.events + 1] = "MINIMAP_UPDATE_TRACKING"
 local COMMON_EVENTS = { SPELLS_CHANGED = true, PLAYER_ENTERING_WORLD = true,
     PLAYER_REGEN_ENABLED = true, UPDATE_BINDINGS = true }
 local AMMO_EVENTS = { BAG_UPDATE_DELAYED = true, UNIT_INVENTORY_CHANGED = true, PLAYER_EQUIPMENT_CHANGED = true }
@@ -91,7 +92,30 @@ function Bars:HasSoulLinkMonitor()
     return self.active.warlockTools == true and utility and utility.HasSoulLinkMonitor and utility:HasSoulLinkMonitor() == true
 end
 
+-- Visibility drivers on the parent must not change either hand's layout.
+function Bars:ProvidesWeaponEnhancement(slot)
+    return slot == 16 and self.mainEnhancement == true or slot == 17 and self.offEnhancement == true
+end
+
+local function SyncEnhancements(self, id)
+    if id == "paladinBlessings" then return end
+    local records = YAB.UtilityTools and YAB.UtilityTools.records
+    local entries = self.active[id] and records and records[id]
+    local main = entries and entries.mainhandStone and entries.mainhandStone.provided == true or false
+    local off = entries and entries.offhandStone and entries.offhandStone.provided == true or false
+    if main == (self.mainEnhancement == true) and off == (self.offEnhancement == true) then return end
+    self.mainEnhancement, self.offEnhancement = main, off
+    if YAB.ItemBars and YAB.ItemBars.OnClassEnhancementsChanged then YAB.ItemBars:OnClassEnhancementsChanged() end
+end
+
 function Bars:ConsumesEvent(event)
+    if event == "MINIMAP_UPDATE_TRACKING" then
+        return self.active.aspects == true and YAB.HunterTracking ~= nil and YAB.HunterTracking.visible == true
+    end
+    if YAB.UtilityTools and YAB.UtilityTools.trackEnhancements
+        and (AMMO_EVENTS[event] or event == "WEAPON_ENCHANT_CHANGED" or event == "PLAYER_LEVEL_UP") then
+        return next(self.active) ~= nil
+    end
     if AMMO_EVENTS[event] and self.active.aspects and self.ammo.enabled then return true end
     if event == "UNIT_HEALTH" then return self:HasSoulLinkMonitor() end
     if event == "WEAPON_ENCHANT_CHANGED" then return self.active.rogueTools == true or self.active.totems == true or self.active.warlockTools == true end
@@ -580,6 +604,7 @@ function Bars:BuildAspects(record, config)
         end
     end
     self:BuildPetUtilities(record)
+    if YAB.HunterTracking then YAB.HunterTracking:Build(record, config) end
     if YAB.UtilityTools then YAB.UtilityTools:Build(record, config, true) end
     self:BuildAmmo(record)
     record.classToolPrepared = YAB.ClassTools.GetLayoutButtons ~= nil
@@ -767,6 +792,7 @@ end
 
 function Bars:LayoutPetUtilities(record, width, height, buttonWidth, buttonHeight, spacing, columns, alignment)
     if InCombat() then self.pending = true; return width, height end
+    if YAB.HunterTracking then YAB.HunterTracking:Layout(record, buttonWidth, buttonHeight, spacing) end
     local utilities = self.petUtilities
     if #utilities.buttons == 0 then return width, height end
     local toggle, panel = utilities.toggle, utilities.panel
@@ -863,6 +889,7 @@ function Bars:RefreshAspectAuraStyle(button)
 end
 
 function Bars:RefreshAspectVisuals(record)
+    if YAB.HunterTracking then YAB.HunterTracking:Refresh(record) end
     local snapshot = record.configSnapshot
     local currentAspect, currentFamily
     if self.states[record.buttons[1]] and Unit.GetPlayerAuraBySpellID then
@@ -1665,6 +1692,14 @@ function Bars:Refresh(id, mode)
     local record = YAB.BarManager.bars[id]
     if not record then return end
     local config
+    local utility = YAB.UtilityTools
+    local trackHands = utility and utility.trackEnhancements and id ~= "paladinBlessings"
+    local refreshHands = trackHands and utility.inventoryDirty
+    if trackHands then
+        if utility.inventoryDirty then utility:ReadInventory(id) end
+        if utility.enhancementUsabilityDirty then utility:RefreshEnhancementUsability() end
+        if utility.enhancementsChanged then self.configDirty[id] = true end
+    end
     local structural = self.configDirty[id] or (id == "aspects" and self.structureDirty)
     local usableOnly = id == "mageTools" and mode == "usable" and not structural and not self.pending
         and not record.classBarEditing and not YAB.BarManager.bindPresentationActive
@@ -1684,6 +1719,7 @@ function Bars:Refresh(id, mode)
         if mode == true and (not structural or InCombat()) then
             if structural then self.pending = true end
             self:RefreshAmmoVisuals(config)
+            if refreshHands and (self.mainEnhancement or self.offEnhancement) then utility:Refresh(record, false, true) end
             return
         end
     end
@@ -1716,6 +1752,7 @@ function Bars:Refresh(id, mode)
             YAB.UtilityTools:Layout(record)
         end
         self.configDirty[id] = nil
+        SyncEnhancements(self, id)
         YAB.BarManager:ApplyRecordVisibility(record)
         YAB.BarManager:ApplyMouseoverVisibility(record)
     end
@@ -1736,6 +1773,10 @@ function Bars:Refresh(id, mode)
 end
 
 function Bars:OnEvent(event, ...)
+    if event == "MINIMAP_UPDATE_TRACKING" then
+        if self.active.aspects and YAB.HunterTracking then YAB.HunterTracking:ReadTracking() end
+        return
+    end
     if event == "GET_ITEM_INFO_RECEIVED" and self.active.mageTools then
         local id = Number((...))
         local utility = YAB.UtilityTools
@@ -1750,6 +1791,7 @@ function Bars:OnEvent(event, ...)
         if AMMO_EVENTS[event] then
             if event ~= "UNIT_INVENTORY_CHANGED" or Security.SafeString((...)) == "player" then
                 self.ammo.dirty = true
+                if YAB.UtilityTools and YAB.UtilityTools.trackEnhancements then YAB.UtilityTools:OnEvent(event, ...) end
                 YAB.BarManager:QueueSpecialRefresh("aspects", event, "ammo")
             end
             return
@@ -1804,6 +1846,7 @@ function Bars:OnEvent(event, ...)
         if self.active.warlockTools and YAB.SoulstoneBinding then YAB.SoulstoneBinding:OnUnitAura(unit) end
         if unit and unit~="player" then return end
     end
+    if self.active.aspects and YAB.HunterTracking then YAB.HunterTracking:OnEvent(event) end
     if self.active.paladinBlessings and YAB.PaladinBlessings then YAB.PaladinBlessings:OnEvent(event, ...) end
     if self.active.warlockTools and YAB.SoulstoneBinding then YAB.SoulstoneBinding:OnEvent(event, ...) end
     if YAB.UtilityTools then YAB.UtilityTools:OnEvent(event, ...) end
@@ -1909,6 +1952,7 @@ function Bars:ProvidesSpell(spellID)
                 local variant = entry.byValue and entry.byValue[spellID]
                 if entry.enabled and (entry.right == spellID or variant and variant.spellID == spellID) then return true end
             elseif id == "aspects" then
+                if key == "tracking" and YAB.HunterTracking and YAB.HunterTracking:ProvidesSpell(spellID) then return true end
                 local aspect = self.states[button]
                 if aspect and aspect.known and aspect.spellID == spellID then return true end
             elseif id == "mageTools" then
@@ -2003,6 +2047,7 @@ function Bars:StopBar(id)
         self:CloseTotemFlyout()
     end
     self.active[id] = nil
+    SyncEnhancements(self, id)
     if id == "aspects" then self.aspectKnown, self.aspectBookIncomplete = nil, nil end
     if id == "paladinBlessings" and YAB.PaladinBlessings.entry then YAB.PaladinBlessings:Stop(YAB.PaladinBlessings.entry) end
     if YAB.UtilityTools then YAB.UtilityTools:Stop(id) end
@@ -2055,6 +2100,7 @@ function Bars:StopBar(id)
         self.ammo.enabled, self.ammo.dirty, self.ammo.lastID, self.ammo.lastIcon = nil, true, nil, nil
         wipe(self.ammo.data)
         self:StopPetUtilities()
+        if YAB.HunterTracking then YAB.HunterTracking:Stop() end
         self.currentAspect = nil
         for index, button in pairs(self.pool) do
             local entry = self.states[button]

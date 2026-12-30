@@ -18,7 +18,7 @@ end
 -- Beta diagnostics share the existing encounter lifetime. No combat log,
 -- player identity, free text, absolute clock or native child is recorded.
 -- 团本逻辑修订号只在开场时写入，历史记录不随插件更新补标。
-local RAID_REVISION = 35
+local RAID_REVISION = 69
 local FRAME_LIMIT, WILD_LIMIT, DISPLAY_LIMIT = 64, 96, 128
 local MAX_PULLS, PER_BOSS, MAX_ROWS, PEAK, MAX_TAGS = 48, 4, 256, 24, 64
 local function Numeric(v)
@@ -66,6 +66,50 @@ function Context:Witness(key, spell, variant)
     local rows = run.witnesses
     if #rows >= 32 then c.canWitness, run.witnessFull = false, true; return end
     seen[code], rows[#rows+1] = true, code
+end
+-- Z,2 每个设置的每种判断只记首次，点名与救人还记末次。与 Q、原生绑定、提交和画面回执分别限量。
+-- 只记录目录序号、固定原因和相对毫秒，不存队员身份、目标名或喊话。
+local decisions = {
+    send=1, silent=2, disabled=3, dead=4, repeatCue=5, rescueFirst=6,
+    waterAura=7, waterFrost=8, peerAura=9, staleAura=10, tankSeen=11,
+    tankChanged=12, tankLost=13, tankReturn=14, guarded=15, invalidTarget=16,
+    targetMissing=17, targetShown=18, targetPrivate=19, targetSelf=20,
+    targetPeer=21, targetBlocked=22, rescueBlocked=23, targetDispute=24,
+    targetOther=25, targetUnknown=26, rescueAbsent=27, rescueSelf=28, targetMine=29,
+}
+function Context:Decision(item, reason, at)
+    local c = self.capture
+    local run = c and c.run
+    if not run or not c.canDecide or not c.indices or not c.start or not c.ms or run.recovered or run.witnessRoleChanged
+        or self.faulted or self.monitoring == false then return end
+    local index, kind = c.indices[item], decisions[reason]
+    if not index or not kind or index > 64 then return end
+    local key = index*32 + kind
+    local seen = c.decisionSeen
+    local prior = seen and seen[key]
+    if prior then
+        if kind >= 17 or kind >= 7 and kind <= 10 then
+            local now = Numeric(at)
+            local ms = now and math.max(c.ms, math.floor((now-c.start)*1000+.5)) or Elapsed(c)
+            if ms <= 7200000 then
+                if not run.decisionLast then run.decisionLast = {} end
+                run.decisionLast[prior] = math.max(run.decisionLast[prior] or 0, ms)
+            end
+        end
+        return
+    end
+    if run.decisionFull then return end
+    if not seen then
+        seen, run.decisions = {}, {}
+        c.decisionSeen = seen
+    end
+    local rows = run.decisions
+    if #rows >= 32 then run.decisionFull = true; return end
+    local now = Numeric(at)
+    local ms = now and math.max(c.ms, math.floor((now-c.start)*1000+.5)) or Elapsed(c)
+    if ms > 7200000 then return end
+    c.ms = ms
+    seen[key], rows[#rows+1] = #rows+1, ms*4096 + key
 end
 -- R1 rule<n> records preserve which stages actually ran, even after the
 -- example budget is full. No engine playback or on-screen hit is inferred.
@@ -264,6 +308,12 @@ function Context:InputPriority(c, row)
         if row[5] == 1 or unit == 10 and row[5] >= 0 then return 3 end
         if unit == 10 or unit > 50 and c.run.peers and c.run.peers[unit-50] == 2 then return row[5] == 0 and 2 or 1 end
     elseif edge <= 10 then
+        if c.inputWeights and row[6] > 0 then
+            local priority = c.inputWeights[row[6]]
+            if priority then return priority end
+            -- 深穴有条号的复查失去同条输入后，先让位给后续完整样本。
+            if edge == 9 or edge == 10 then return 0 end
+        end
         if edge == 9 or edge == 10 or (edge == 5 or edge == 7) and row[7] == 1 then return 3 end
         if self.pull and self.pull.casts and (self.pull.casts[row[4]] or self.pull.casts[row[8]]) then return 3 end
         if row[6] > 0 and c.protectedBars and c.protectedBars[row[6]] then return c.protectedBars[row[6]] end
@@ -444,6 +494,7 @@ local function StartCapture(pull, size)
     end
     Context.capture = { run = run, start = start, ms = 0, tags = 0, indices = indices, auraRoutes = {},
         canWitness = not pull.unmatched and not pull.boss.practice and run.boss and run.boss > 0,
+        canDecide = not pull.unmatched and not pull.boss.practice and run.boss and run.boss > 0,
         slotStates = {}, tankRoutes = {}, bindingStates = {},
         unmatched = pull.unmatched, personal = personal, filterIndex = filterIndex,
         tokens = {}, instances = {}, actors = {}, lastAura = {},
@@ -534,11 +585,17 @@ local function CaptureSettings(pull, force)
     local c = Context.capture
     if not c then return end
     local role = Context.snapshot and Context.snapshot.role
+    -- 倒地后只剩观战用的团队声音。保留生前的配置快照，避免误判职责口令未开启。
+    if pull.dead and c.configured and c.role == role then
+        c.dead = true
+        return
+    end
     if not force and c.configured and c.role == role and c.dead == pull.dead then return end
     -- Q,1 只有整场职责。换职责后仍保留其他回执，不把前一段判断算到新职责。
     if c.configured and c.role ~= role then
         c.canWitness, c.run.witnessRoleChanged = false, true
         c.witnessSeen, c.run.witnesses, c.run.witnessFull = nil, nil, nil
+        c.decisionSeen, c.run.decisions, c.run.decisionFull, c.run.decisionLast = nil, nil, nil, nil
     end
     c.configured, c.role, c.dead = true, role, pull.dead
     c.run.rank = Context.snapshot.rank
@@ -631,10 +688,11 @@ end
 local function Broadcast(self, force, roster)
     local room, pull, old = self.room, self.pull, self.snapshot
     if not room then return end
-    local role, tanks, rank = API.Roster()
+    local role, tanks, rank, owners = API.Roster(room.tankOwners)
+    room.tankOwners = owners
     local boss = pull and pull.boss.boss
     local dead = pull and pull.dead or false
-    if not force and old and old.epoch == self.epoch and old.role == role and old.dead == dead
+    if not force and old and not old.heldSound and old.epoch == self.epoch and old.role == role and old.dead == dead
         and #tanks == #old.otherTanks then
         local same = true
         for i = 1, #tanks do
@@ -674,6 +732,15 @@ local function Broadcast(self, force, roster)
         pull.genericCast = false
         for _, item in ipairs(pull.boss.items) do
             pull.display[item] = self:Visual(item) or false
+            local settings = YHUD.RaidSettings
+            if not (dead or pull.recovered) and settings and settings.PrepareLead then
+                local lead, spec = settings:PrepareLead(item, role)
+                if lead then
+                    self.snapshot.prepare = self.snapshot.prepare or {}
+                    self.snapshot.prepare[item.uid] = { lead = lead,
+                        text = YHUD:T("designer.raid.prepare." .. spec.kind) }
+                end
+            end
             if pull.boss.practice and pull.display[item] and (item.source == "cast" or item.castIDs) then
                 local row = YHUD.RaidSettings and YHUD.RaidSettings:Visual(item, false)
                 if (row and row.view or item.kind) == "cast" then pull.genericCast = true end
@@ -687,7 +754,10 @@ local function Broadcast(self, force, roster)
     if pull and self.pull == pull and pull.peerSpec then self:RefreshPeerTargets(pull, roster) end
     if roster and pull and self.pull == pull and pull.rescueObserver and not dead then self:RefreshRescuePeers(pull) end
     if pull and self.capture then pcall(CaptureSettings, pull, swap ~= nil) end
-    if pull and Timeline.pull then Timeline:Update(API.Now()) end
+    if pull and Timeline.pull then
+        if Timeline.ReadPreparations then Timeline:ReadPreparations() end
+        Timeline:Update(API.Now())
+    end
 end
 
 function Context:Accepts(who)
@@ -904,7 +974,43 @@ local function TraceSubmission(ok, why, id, index, reason, seconds)
     end
 end
 
-function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tankSlot)
+function Context:Preparation(item)
+    local snapshot = self.snapshot
+    local spec = snapshot and snapshot.prepare and item and snapshot.prepare[item.uid]
+    local rules = spec and Sound()
+    if rules and rules.CanPrepare and rules:CanPrepare(item) then return spec end
+end
+
+-- 仅在匿名新星通过持续读条复查时查询本人。两种谢幕各自注册，注册不代表实际起播。
+local finaleSpells = { {1292397}, {1292407} }
+local function NovaVoice(pull, sound)
+    local finale = pull.items.finale
+    if not (finale and sound.BindingStatus and API.Aura) then return "advance" end
+    local requested, armed, issue = sound:BindingStatus(finale.uid)
+    if issue or requested ~= #finaleSpells or armed ~= requested then return "advance" end
+    local now, uncertain = API.Now(), false
+    -- 合并查询只会返回第一条，旧的未消失时还要检查第二条的获得时间。
+    for i=1,#finaleSpells do
+        local mine, ends, _, _, _, _, span = API.Aura("player", finaleSpells[i], nil, true)
+        if mine == nil or mine and not (ends and span and span > 0) then
+            uncertain = true
+        elseif mine and ends > now and now >= ends-span and now < ends-span+2 then
+            return "novaQuiet"
+        end
+    end
+    if uncertain then
+        -- 受限时只用本轮排期缩短准备声，不认领点名，不撤原生、不影响明确开读。
+        local list = Timeline.pull == pull and Timeline.byID and Timeline.byID[finale.id]
+        local row = list and list[1]
+        if row and not (row.canceled or row.paused or row.unboundDue) then
+            local due = row.due and row.due <= now and row.due or row.lastDue
+            if due and now >= due and now < due+2 then return "novaWarning" end
+        end
+    end
+    return "advance"
+end
+
+function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tankSlot, round)
     local pull = self.pull
     if not (pull and item and item.boss == pull.boss.boss) then
         if self.capture then self:Trace("missContext") end
@@ -912,6 +1018,7 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
     end
     local index = self.capture and self.capture.indices[item]
     if pull.dead and not (pull.watchRaid and item.raidWide) or item.source == "unavailable" then
+        if index and pull.dead then self:Decision(item,"dead") end
         if self.capture then self:Trace(pull.dead and "missDead" or "missUnavailable", item.id, nil, index) end
         return
     end
@@ -921,9 +1028,17 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
     local candidate = edge == "candidate" or edge == "snowHint" or novaTone
     local moveHint = edge == "moveHint"
     local veilImpact = edge == "success" and item.uid == "3052.3490.veil"
-    local play = not moveHint and (not candidate or novaTone) and not visualOnly and WantsSound(self, sound, item)
+    local prepare = edge == "prepare" and soundOnly and self:Preparation(item)
+    -- 开读、成功和画面跟随可能都经过这里。已单独确认的声音只允许从确认入口发出。
+    local checked = pull.cueOnly and pull.cueOnly[item]
+    local play = (not checked or edge == "confirmedCue" or edge == "avoidPair" or prepare)
+        and not moveHint and (not candidate or novaTone) and not visualOnly
+        and (prepare or edge ~= "prepare" and WantsSound(self, sound, item))
     local show = view and not soundOnly and pull.display[item]
     if self.capture then
+        if index and item.source ~= "timeline" and not item.visualOnly then
+            self:Decision(item, play and "send" or (visualOnly or moveHint or candidate) and "silent" or "disabled")
+        end
         -- Keep a provisional cue out of the rule's matched bit, including
         -- when the bounded event history can no longer retain the example.
         if candidate then
@@ -938,11 +1053,22 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
         if self.capture then self:Trace("missDisabled", item.id, nil, index) end
         return
     end
-    local reason = evidence or reasons[edge] or reasons[item.source]
-    local submitted
+    local reason = evidence or prepare and reasons.estimate or reasons[edge] or reasons[item.source]
+    local submitted, ticket
     if play then
-        local ok, why = sound:Notify(item, (novaTone or veilImpact) and edge or item.source or edge)
-        if soundOnly then submitted = API.Public(ok) == true end
+        local ok, why
+        if prepare then
+            ok, why, ticket = sound:Prepare(item, prepare.text)
+        else
+            local raven = item == pull.items.raven and (edge == "lock" or edge == "hit")
+            local mode
+            if edge == "timer" or edge == "estimate" then mode = "advance"
+            elseif edge == "confirmedCue" and item == pull.items.passion and evidence == reasons.candidate then
+                mode = NovaVoice(pull, sound)
+            end
+            ok, why, ticket = sound:Notify(item, (novaTone or veilImpact or raven or edge == "avoidPair") and edge or item.source or edge, round, mode)
+        end
+        if soundOnly or novaTone then submitted = API.Public(ok) == true end
         if self.capture then pcall(TraceSubmission, ok, why, item.id, index, reason, seconds) end
     end
     if show then
@@ -962,7 +1088,8 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
         end
     end
     self.emitted = self.emitted + 1
-    if soundOnly then return submitted or false end
+    if soundOnly or novaTone then return submitted or false, ticket end
+    return nil, ticket
 end
 
 function Context:Hide(item, tankSlot)
@@ -1038,7 +1165,10 @@ local function RestoreEditor()
     if ui.raidEditor then ui.raidEditor:Hide(); ui.raidEditor.reopen:Hide() end
     if ui.raidPreviewInput then ui.raidPreviewInput:Hide() end
     ui.raidFullPreview, ui.raidAnimating = nil, nil
-    if YHUD.View and YHUD.View.SetDesignerClassLayer then YHUD.View:SetDesignerClassLayer(true, false) end
+    if ui.designerMode ~= "battleground" and YHUD.View and YHUD.View.SetDesignerClassLayer then
+        YHUD.View:SetDesignerClassLayer(true, false)
+    end
+    if ui.RefreshMonitorModules then ui:RefreshMonitorModules() end
 end
 
 local function SetFeedbackMap(map)
@@ -1357,10 +1487,23 @@ local function InstanceEvent(room, event)
     elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         local pull = Context.pull
         if pull then
+            local wasDead = pull.dead
             pull.dead = event == "PLAYER_DEAD" or API.Dead()
             if Context.capture then Context:Trace("dead", nil, pull.dead and 1 or 0) end
             if pull.dead and pull.boss.map == 2981 and Context.ClearHyjalCasts then Context:ClearHyjalCasts(pull) end
+            if pull.dead and pull.diseaseAt then
+                YUI.Monitor:CancelTask(pull, "raid.disease")
+                pull.diseaseAt = nil
+            end
+            if pull.dead and pull.charmedPeer then
+                YUI.Monitor:CancelTask(pull, "raid.attraction")
+                pull.charmedPeer, pull.charmAt = nil, nil
+            end
+            if pull.dead then pull.ravenAt, pull.ravenSource = nil, nil end
             if pull.dead and pull.deep and pull.deep.sonya then Context:ClearSonyaCasts(pull) end
+            if pull.dead and pull.deep then pull.deep.pulseUnit, pull.deep.pulsePair = nil, nil end
+            -- 旁观时也可能收到新的开读，复活前再撤掉其个人复查。重复存活通知不动新条。
+            if (pull.dead or wasDead) and Context.ResetRaidTargets then Context:ResetRaidTargets(pull) end
             if pull.dead and YHUD.RaidView then YHUD.RaidView:Reset() end
         end
         Broadcast(Context, true)
@@ -1370,13 +1513,44 @@ local function InstanceEvent(room, event)
         local snapshot = Context.snapshot
         if snapshot and snapshot.rank then UpdateRank(snapshot, API.PlayerRank()) end
         local pull = Context.pull
-        if pull and pull.swapObserver and event ~= "ADDON_RESTRICTION_STATE_CHANGED" then
-            local slots = pull.swapObserver.slots
-            for i=1,2 do
-                local slot = slots and slots[i]
-                if slot and slot.token and not API.IsOtherTank(slot.token) then
-                    Context:ClearTank(pull.swapObserver, 32, i)
+        if pull and pull.swapObserver and snapshot and event ~= "ADDON_RESTRICTION_STATE_CHANGED" then
+            -- 原生获得音也绑定在团队位置上。只复查已绑定的位置，失效时同步撤销声音与界面。
+            -- 新成员仍等名单合并后再加入，不在这里扫描全团。
+            local retained
+            local prior = snapshot.heldSound or snapshot.otherTanks
+            local current, revoke, eligible
+            if prior[2] then
+                -- 后面的位置可能才是原来的副坦，先比完再撤。只有一位时不需要临时名单。
+                current = {}
+                for _, unit in ipairs(prior) do
+                    revoke, eligible = API.TankDisqualified(unit, current, room.tankOwners)
+                    if revoke then current[unit] = false else current[unit] = eligible end
                 end
+            end
+            for i, unit in ipairs(prior) do
+                if current then revoke, eligible = current[unit] == false, current[unit]
+                else revoke, eligible = API.TankDisqualified(unit) end
+                if not eligible then
+                    for index, slot in ipairs(pull.swapObserver.slots) do
+                        if slot.token == unit then Context:ClearTank(pull.swapObserver, 32, index) end
+                    end
+                    if revoke and room.tankOwners then room.tankOwners[unit] = false end
+                    if revoke and not retained then
+                        retained = {}
+                        for j = 1, i-1 do retained[j] = prior[j] end
+                    elseif not revoke and retained then retained[#retained+1] = unit end
+                elseif retained then retained[#retained+1] = unit end
+            end
+            local sound = retained and Sound()
+            if sound then
+                -- 旧栏位暂时留空，不能把第二位提前移到第一位。完整名单恢复时即使位置相同也要重绑。
+                local limited = {}
+                for key, value in pairs(snapshot) do limited[key] = value end
+                limited.otherTanks, limited.heldSound = retained, nil
+                snapshot.heldSound = retained
+                Context.publishing = true
+                sound:SetContext(limited)
+                Context.publishing = nil
             end
         end
         if event == "ADDON_RESTRICTION_STATE_CHANGED" then
@@ -1885,9 +2059,17 @@ do
     end
     function Context:SampleSignal(...) record(signal,...) end
 
-    -- U 只存荒野之王确实收到的新增光环或模型变化。沿用本次事件已经读到的公开值，
+    -- U 记录新增光环、模型变化、喊话时刻、合格板和配对结果。沿用已读到的公开值，
     -- 不再查单位。记录同毫秒已有的 I 行数，回放时恢复先后，不能拿框体变化反推输入。
     local function validWild(edge,slot,id,span,left,npc,who,form)
+        if edge == 22 then
+            return slot == 10 and id == 0 and span == 0 and left == 0 and npc == 0 and who == 0 and form == -2
+        elseif edge == 23 or edge == 24 then
+            return slot and slot >= 11 and slot <= 50 and id == 0 and span == 0
+                and (npc == 0 or npc == 256654) and who and who <= 128 and (npc ~= 0 or who == 0)
+                and (edge == 23 and form == -2 and left == 0 or edge == 24 and
+                    (form == 0 and left == 0 or form == 1 and npc == 256654 and left and left > 0 and left <= 3200))
+        end
         if not (slot and id and span and left and npc and who and form)
             or who > 128 or (npc ~= 0 and npc ~= 250079 and npc ~= 256466)
             or (npc == 0 and who ~= 0) or span > 7200000 or left > 7200000 then return false end
@@ -1895,7 +2077,9 @@ do
             return slot == 1 and id == 0 and span == 0 and left == 0 and (form == -2 or form == 0 or form == 1)
         end
         if edge ~= 20 or form ~= -2 then return false end
-        if slot == 1 then return id == 1269150 or id == 1268774 or id == 1268815 or id == 1268826 end
+        if slot == 1 then
+            return id == 1269150 or id == 1268774 or id == 1268815 or id == 1268826 or id == 1269047 and npc == 250079
+        end
         return (slot == 10 or slot >= 51 and slot <= 90) and (id == 1327369 or id == 1269603) and npc == 0
     end
     local function positiveMs(n)
@@ -1905,10 +2089,11 @@ do
         if boss ~= 3349 then return end
         unit,now,guid = public(unit),Numeric(now),public(guid)
         local slot = unit == "boss1" and 1 or unit == "player" and 10 or peers[unit] and peers[unit]+50
+        if plates[unit] then slot = 10 + tonumber(unit:sub(10)) end
         if not slot or not now then return end
         edge = integer(edge)
         id = edge == 21 and 0 or integer(id)
-        npc = slot == 1 and integer(npc) or 0
+        npc = (slot == 1 or edge == 23 or edge == 24) and integer(npc) or 0
         local who = npc > 0 and guid and c.actors[guid] or 0
         local span = positiveMs(Numeric(duration))
         local left = positiveMs(Numeric(ends) and ends-now)
@@ -1960,12 +2145,19 @@ do
             or a < -3 or b < -3 or d < -3 then return false end
         if kind == "edge" then
             -- 中断共用 5，缺少公开编号时也只进入未分类。
+            if a == 10 then
+                return (set == topics[3491] or set == topics[3483]) and id == 0 and d == 3 and b >= 0 and b <= 3500
+            end
             return a ~= 0 and a <= 9 and (id == 0 and a >= 5 or id ~= 0 and a <= 5)
                 and b <= 600000 and d ~= 0 and d <= 4
         end
         if id == 0 then return false end
         if kind == "aura" then return a ~= 0 and a <= 3 and b <= 1 and d <= 600000 end
         if kind == "target" then return a <= 1 and b <= 1 and d <= 1 end
+        if a == 18 then
+            return set == topics[3489] and d <= 600000 and d >= -1
+                and (id == 1292328 and b == 8 or (id == 1292327 or id == 1308207) and b >= 1 and b <= 7)
+        end
         if a == 16 or a == 17 then
             if b < 1 or b > 6 or d > 600000 then return false end
             if a == 16 then return id == 1298428 or id == 267197 and b == 6 end
@@ -2018,6 +2210,8 @@ do
             or kind == "edge" and d+3 or 0
         if run.boss == 3486 and kind == "proof" and id == 1298801 and a == 2 and b >= 1 and b <= 8 then
             lane = b -- 召唤、复苏、组合与独立证据分开计数，沿用全场额度。
+        elseif run.boss == 3489 and kind == "proof" and a == 18 then
+            lane = b
         elseif run.boss == 1084 and kind == "proof" then
             -- 区分每种表情和距离结果。保留前 16 次同编号咆哮的间隔，仍受全场额度限制。
             if id == 1297517 and a == 10 and (b == 0 or b == 1) then lane = b + 1
@@ -2043,8 +2237,8 @@ do
         end
         local ms = math.min(Elapsed(c),7200000)
         local changed = row and (row[6] ~= b or row[7] ~= d)
-        -- 未分类的五种边缘 × 四种来源都有位置，额外四格才允许保留重复例。
-        local extraLimit = bucket == "anonymous" and 5 or quota/2
+        -- 匿名换号只占姓名板一类。优先保留其他来源的首次样本。
+        local extraLimit = bucket == "anonymous" and ((run.boss == 3491 or run.boss == 3483) and 4 or 5) or quota/2
         local rolling = kind == "edge" or kind == "proof" and critical(id,a,b)
         if not group or used < extraLimit and group.size < 4 and (ms-row[1] >= 150 or group.size == 1 and changed) then
             if not group then
@@ -2221,6 +2415,32 @@ do
         end
         return table.concat(fields,",")
     end
+    local function decisionLine(run)
+        local rev, rows = integer(rawget(run,"raidRevision")), rawget(run,"decisions")
+        if (rev ~= 48 and rev ~= 49 and rev ~= 51 and rev ~= 52 and rev ~= 57 and rev ~= 58 and rev ~= 67 and rev ~= RAID_REVISION) or not plain(rows) or #rows < 1 or #rows > 32 or public(rawget(run,"witnessRoleChanged"))
+            or public(rawget(run,"recovered")) or not integer(run.boss) or run.boss == 0 then return end
+        local full = public(rawget(run,"decisionFull"))
+        if full and #rows ~= 32 then return end
+        local tails = rawget(run, "decisionLast")
+        if not plain(tails) then tails = nil end
+        local fields, seen, last = {"Z",tails and 2 or 1,full and 1 or 0,#rows}, {}, 0
+        for i=1,#rows do
+            local code = Numeric(rawget(rows,i))
+            if not code or code%1 ~= 0 or code < 0 or code >= 7200001*4096 then return end
+            local ms, key = math.floor(code/4096), code%4096
+            local index, kind = math.floor(key/32), key%32
+            if ms < last or seen[key] or index < 1 or index > 64 or kind < 1 or kind > 29
+                or not plain(run.config) or not plain(rawget(run.config,index)) then return end
+            last, seen[key] = ms, true
+            fields[#fields+1], fields[#fields+2], fields[#fields+3] = ms, index, kind
+            if tails then
+                local t = Numeric(rawget(tails,i)) or ms
+                if t < ms or t > 7200000 or t%1 ~= 0 then return end
+                fields[#fields+1] = t
+            end
+        end
+        return table.concat(fields,",")
+    end
     -- L,1,略去的专项行数,按 I 行顺序的公开等级（0 为未记录）。不改变旧版 I
     -- 的宽度、骷髅标志或个体序号。只写敌对读条，损坏的级别绝不原样导出。
     local function append(run,lines,inputBytes,firstEvent)
@@ -2268,11 +2488,13 @@ do
             lines[#lines+1] = "L,1,"..omitted..(count > 0 and ","..table.concat(levels,",") or "")
         end
         local extra = witnessLine(run)
-        if extra then
-            local bytes = (inputBytes or 128*132) + #extra
-            for i=1,#lines do bytes = bytes + #lines[i]+1 end
-            if bytes <= 65536 then lines[#lines+1] = extra end
+        local bytes = inputBytes or 128*132
+        for i=1,#lines do bytes = bytes + #lines[i]+1 end
+        if extra and bytes + #extra <= 65536 then
+            lines[#lines+1], bytes = extra, bytes + #extra + 1
         end
+        local decisionsLine = decisionLine(run)
+        if decisionsLine and bytes + #decisionsLine <= 65536 then lines[#lines+1] = decisionsLine end
     end
     function Context:AppendSamples(run,lines,inputBytes,firstEvent) pcall(append,run,lines,inputBytes,firstEvent) end
 end

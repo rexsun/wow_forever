@@ -140,6 +140,12 @@ OSG.policy = {
     label = "YUI: Newly learned spells added to the action bars", when = { "YUI" },
     reason = "Empty action-bar slots are filled by hand; YUI's automatic rank upgrades of spells already on the bars stay on.",
   },
+  -- v384: on by default, per character; it also replaces Blizzard's score display in battlegrounds.
+  {
+    id = "yui.battleground", adapter = "YUI", key = "Battleground",
+    label = "YUI: Battleground monitor", when = { "YUI", "GearInsight_Forever" },
+    reason = "GearInsight's battleground helper already shows the flag carriers, base timers, queue countdown and win forecast; YUI must not draw a second set or hide Blizzard's score display.",
+  },
   -- v374: on by default, priced from Auctionator by wrapping Auctionator's own tooltip function.
   {
     id = "yui.disenchantvalue", adapter = "YUI", key = "DisenchantValue",
@@ -233,6 +239,9 @@ local gearInsightGroup = {
   -- 1.15.5 adds an open mode, off by default, that invites anyone who whispers the keyword.
   { id = "raidautoinv", key = "RaidAutoInv", label = "Raid auto-invite by keyword or roster, auto-reply whispers and auto-arranged groups",
     reason = "YUI owns chat and group tools; invites, replies and group moves stay manual." },
+  -- 1.15.16: a second auto-invite in a module of its own; off by default, held as the same backstop.
+  { id = "whisperinv", key = "WhisperInv", label = "Whisper auto-invite for 5-man, raid and world groups, with auto-reply whispers",
+    reason = "YUI owns chat and has its own optional keyword auto-invite; GearInsight must not invite whoever whispers a keyword, convert the party to a raid or whisper replies on its own." },
   -- 1.14.13: loads with the Group module and opens its panel at every instance entry.
   { id = "lockout", key = "Lockout", label = "Instance cap tracker and its panel at every instance entry",
     reason = "YUI's Dungeon Lockout info-bar module owns the hourly instance count." },

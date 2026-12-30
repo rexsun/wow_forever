@@ -89,7 +89,7 @@ test("the shipped policy has no errors", function()
   local w = Stubs.Fresh(ADDON_ROOT, {})
   local problems = w.ns.ValidatePolicy(w.ns.policy, w.ns.adapters)
   eq(#problems, 0, "policy problems: " .. table.concat(problems, "; "))
-  eq(#w.ns.policy, 99, "rule count")
+  eq(#w.ns.policy, 101, "rule count")
 end)
 
 test("no rule names an addon removed from the pack", function()
@@ -687,6 +687,7 @@ assert(loadfile(TESTS_ROOT .. "dbm.lua"))()(test, eq, ok, Stubs, CurrentLoaded, 
 assert(loadfile(TESTS_ROOT .. "yui_v374.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "yui_v379.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "yui_v383.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
+assert(loadfile(TESTS_ROOT .. "yui_v384.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
 assert(loadfile(TESTS_ROOT .. "gearinsight_pvploader.lua"))()(test, eq, ok, Stubs)
 
 for _, t in ipairs(tests) do

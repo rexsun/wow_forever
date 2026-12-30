@@ -66,6 +66,14 @@ YUI.Locale:Register("EllesmereUIEnhancement", "zhTW", {
     ["settings.damage_meter.mythic_reset.tooltip"] = "大秘境開始時自動清空全部傷害統計，不彈框。",
     ["settings.damage_meter.raid_prompt"] = "進入團本時詢問重置",
     ["settings.damage_meter.dungeon_prompt"] = "進入副本時詢問重置（非團本）",
+    ["settings.damage_meter.theme_corners"] = YUI.IsForever and "職業圖示和進度條跟隨主題圓角（含仇恨統計）" or "職業圖示和進度條跟隨主題圓角",
+    ["settings.damage_meter.theme_corners.tooltip"] = YUI.IsForever
+        and "同時套用於傷害統計和獨立仇恨統計。職業圖示、寵物圖示和進度條各自顯示圓角。僅適用於 EUI 自訂風格，保留細線、既有列圓角和可見的自訂邊框。切回直角或關閉後恢復原本外觀。"
+        or "僅適用於 EUI 自訂風格。圓角主題下，圖示和進度條各自顯示圓角。使用細線、列圓角或可見的自訂邊框時保留原樣。切回直角或關閉後恢復原本外觀。",
+    ["settings.damage_meter.boss_only"] = "只顯示 BOSS 片段",
+    ["settings.damage_meter.boss_only.tooltip"] = "從遊戲仍保留的紀錄中篩選帶 (!) 的首領戰，最多顯示最近 20 場。保留目前和整體，不影響統計或重置。",
+    ["settings.damage_meter.boss_raid_only"] = "僅限團隊副本",
+    ["settings.damage_meter.boss_raid_only.tooltip"] = "只在團隊副本內篩選 BOSS 片段。離開團隊副本後恢復原選單。取消勾選後，所有場景都篩選 BOSS 片段。",
     ["settings.damage_meter.dungeon_prompt.tooltip"] = "進入非團本副本時詢問是否清空全部傷害統計；暫時出本再進不重複詢問。登入和重載介面不詢問。",
     ["settings.damage_meter.raid_prompt.tooltip"] = "進入團本時詢問是否清空全部傷害統計；暫時出本再進不重複詢問。登入和重載介面不詢問。",
     ["confirm.damage_meter_reset.title"] = "重置傷害統計",

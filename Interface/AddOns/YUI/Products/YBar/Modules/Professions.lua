@@ -73,8 +73,39 @@ function Module:OnInitialize()
     self.menuOwner, self.menuCleanupOwner = {}, {}
 end
 
+local function GetProfessionCooldowns()
+    local assistant = YUI.ProfessionAssistant
+    return assistant and assistant.Cooldowns
+end
+
+local function GetCooldownPreferencesProvider()
+    local assistant = YUI.ProfessionAssistant
+    local settings = YUI.Settings
+    if assistant and assistant.Cooldowns and type(assistant.OpenCooldownPreferences) == "function"
+        and settings and type(settings.OpenSpecMultiSelectDropdown) == "function" then
+        return assistant
+    end
+end
+
+local function CloseCooldownPreferences(menu)
+    local settings = YUI.Settings
+    if menu.cooldownSettings and settings and type(settings.CloseSpecMultiSelectDropdown) == "function" then
+        settings:CloseSpecMultiSelectDropdown(menu)
+    end
+end
+
 local function ShowProfessionMenu(anchor)
     if SecurityAPI.InCombatLockdown() then return end
+    local cooldowns = YUI.IsForever and GetProfessionCooldowns()
+    if Module.cooldownGroup then
+        local options, groupName
+        if cooldowns and cooldowns.GetGroupRows then options, groupName = cooldowns:GetGroupRows(Module.cooldownGroup) end
+        if options and #options > 0 then
+            Module:ShowForeverMenu(anchor, {}, false, false, options, groupName)
+            return
+        end
+        Module.cooldownGroup = nil
+    end
     local allProfs = {}
     local cooking, enchanting = false, false
     local p1, p2, p3, p4, p5, p6, p7 = API.GetProfessions()
@@ -119,14 +150,15 @@ local function ShowProfessionMenu(anchor)
         end
     end
 
-    if #allProfs > 0 then
-        if YUI.IsForever then
-            Module:ShowForeverMenu(anchor, allProfs, cooking, enchanting)
+    if YUI.IsForever then
+        local rows = cooldowns and cooldowns:GetRows()
+        if #allProfs > 0 or (rows and #rows > 0) then
+            Module:ShowForeverMenu(anchor, allProfs, cooking, enchanting, rows)
         else
-            YBar:CreatePopIconMenu(anchor, allProfs, {columns = 1, colWidth = 200, iconSize = 24, fontSize = 16, itemHeight = 32, gui2 = true})
+            Module:HideForeverMenu()
         end
-    elseif YUI.IsForever then
-        Module:HideForeverMenu()
+    elseif #allProfs > 0 then
+        YBar:CreatePopIconMenu(anchor, allProfs, {columns = 1, colWidth = 200, iconSize = 24, fontSize = 16, itemHeight = 32, gui2 = true})
     end
 end
 
@@ -144,6 +176,22 @@ end
 local function MenuTooltipKey(row, state)
     return row.kind .. ":" .. row.text .. ":" .. (row.rText or "") .. ":" .. tostring(row.disabled)
         .. (row.kind == "craft" and (":" .. tostring(state.tools) .. ":" .. tostring(state.recipeLearned)) or "")
+        .. (row.kind == "cooldown" and (":" .. row.status .. ":" .. table.concat(row.details, ":")) or "")
+end
+
+local function CooldownStatusColor(row)
+    if row.ready then return "color.state.success" end
+    return row.state == "unknown" and "color.text.disabled" or "color.text.secondary"
+end
+
+local function AddCooldownDetails(row)
+    local missingOffset = row.missingOffset or 0
+    for i, detail in ipairs(row.details) do
+        local isMissing = i > missingOffset and i <= missingOffset + (row.missingCount or 0)
+        local color = isMissing and "color.state.warning" or "color.text.secondary"
+        local r, g, b = GUI2:GetColor(color)
+        GameTooltip:AddLine("  " .. detail, r, g, b, true)
+    end
 end
 
 function Module:HideForeverMenu()
@@ -189,6 +237,11 @@ function Module:OnMenuEnter(host, owner)
         if row.disabled then GameTooltip:AddLine(T("professions.forever.no_kits", "背包中没有可用的营火工具包。"), errorR, errorG, errorB) end
     elseif row.kind == "assistant" then
         GameTooltip:AddLine(T("professions.forever.assistant_hint", "打开现有分解助手。"), 1, 1, 1)
+    elseif row.kind == "cooldown" then
+        local r, g, b = GUI2:GetColor(CooldownStatusColor(row))
+        GameTooltip:AddLine(row.status, r, g, b)
+        AddCooldownDetails(row)
+        if not row.disabled then GameTooltip:AddLine(row.hint, 1, 1, 1) end
     else
         GameTooltip:AddLine(row.rText, 1, 1, 1)
     end
@@ -216,6 +269,8 @@ function Module:EnsureProfessionMenu()
         menu.closer:SetScript("OnClick", function() self:HideForeverMenu() end)
         menu:SetScript("OnHide", function()
             self:CancelMenuRefresh()
+            CloseCooldownPreferences(menu)
+            self.cooldownGroup = nil
             YUI.Event:OffOwner(self.menuOwner)
             self.menuListeners = 0
             self.menuTooltipButton, self.menuTooltipKey = nil, nil
@@ -259,18 +314,40 @@ function Module:CreateProfessionMenuRow(menu)
             if mouseButton ~= "LeftButton" then return end
             local row = owner.professionRow
             if row.disabled then return end
-            if row.kind == "profession" or row.kind == "assistant" or row.kind == "craft" then self:HideForeverMenu()
+            if row.groupID or row.kind == "cooldownBack" then
+                self.cooldownGroup = row.groupID
+                ShowProfessionMenu(self.menuAnchor)
+                return
+            end
+            if row.kind == "profession" or row.kind == "assistant" or row.kind == "craft"
+                or row.kind == "cooldown" then self:HideForeverMenu()
             else self:ScheduleMenuRefresh() end
         end,
     })
     return button
 end
 
-function Module:ShowForeverMenu(anchor, professions, cooking, enchanting)
+local function PlaceCooldownHeader(menu, y)
+    if menu.cooldownTitleY ~= y then
+        menu.cooldownTitleY = y
+        menu.cooldownTitle:ClearAllPoints()
+        menu.cooldownTitle:SetPoint("TOPLEFT", menu, "TOPLEFT", 12, -y - 3)
+        if menu.cooldownSettings then
+            menu.cooldownSettings:ClearAllPoints()
+            menu.cooldownSettings:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -8, -y)
+        end
+    end
+    return y + 24
+end
+
+function Module:ShowForeverMenu(anchor, professions, cooking, enchanting, cooldownRows, cooldownTitle)
     if not self.runtimeAttached or SecurityAPI.InCombatLockdown() then return end
     self.menuOwner = self.menuOwner or {}
     self.menuCleanupOwner = self.menuCleanupOwner or {}
     local rows = {}
+    if cooldownTitle then
+        rows[1] = {key = "cooldownBack", kind = "cooldownBack", text = LC["common.back"] or "Back"}
+    end
     if cooking then
         self.campfireState = API.ReadCampfire(self.campfireState)
         local state = self.campfireState
@@ -297,12 +374,48 @@ function Module:ShowForeverMenu(anchor, professions, cooking, enchanting)
             end}}
     end
     local quickCount = #rows
+    if cooldownRows then
+        for _, row in ipairs(cooldownRows) do rows[#rows + 1] = row end
+    end
+    local cooldownEnd = #rows
     for _, row in ipairs(professions) do rows[#rows + 1] = row end
     local menu = self:EnsureProfessionMenu()
     local y = 8
     local width = MENU_MIN_WIDTH
+    local showSettings = GetCooldownPreferencesProvider() ~= nil
+    local showCooldownHeader = cooldownEnd > quickCount or showSettings
+    if showCooldownHeader and not menu.cooldownTitle then
+        menu.cooldownTitle = YBar:CreateThemedText(menu, {fontPath = DEFAULT_FONT, fontSize = 13,
+            wordWrap = false, colorKey = "color.text.secondary", justifyH = "LEFT"})
+    end
+    if showSettings and not menu.cooldownSettings then
+        menu.cooldownSettings = GUI2.Form:CreateButton(menu, {
+            text = T("professions.forever.cooldown_settings", "Reminder settings"), width = 118, height = 20, tone = "neutral",
+            onClick = function()
+                if not self.runtimeAttached or not menu:IsShown() or SecurityAPI.InCombatLockdown() then return end
+                local assistant = GetCooldownPreferencesProvider()
+                if assistant then
+                    YUI.HideGameTooltip()
+                    assistant:OpenCooldownPreferences(menu.cooldownSettings, menu)
+                end
+            end,
+        })
+        menu.cooldownTitleY = nil
+    end
+    if menu.cooldownSettings and menu.cooldownSettings:IsShown() ~= showSettings then
+        if not showSettings then CloseCooldownPreferences(menu) end
+        menu.cooldownSettings:SetShown(showSettings)
+    end
+    if showCooldownHeader then
+        if WriteText(menu.cooldownTitle, cooldownTitle or T("professions.forever.cooldowns", "Profession Cooldowns")) then
+            menu.cooldownTitleWidth = menu.cooldownTitle:GetStringWidth()
+        end
+        if showSettings then width = math.max(width, math.ceil(menu.cooldownTitleWidth + menu.cooldownSettings:GetWidth() + 28)) end
+    end
+    local showDivider = (cooldownEnd > 0 or showCooldownHeader) and #professions > 0
     for i, row in ipairs(rows) do
-        if quickCount > 0 and i == quickCount + 1 then
+        if showCooldownHeader and i == quickCount + 1 then y = PlaceCooldownHeader(menu, y) end
+        if showDivider and i == cooldownEnd + 1 then
             if menu.dividerY ~= y then
                 menu.dividerY = y
                 menu.divider:ClearAllPoints(); menu.divider:SetPoint("TOPLEFT", menu, "TOPLEFT", 10, -y - 4)
@@ -321,7 +434,15 @@ function Module:ShowForeverMenu(anchor, professions, cooking, enchanting)
         button.professionRow = row
         local text = row.disabled and Colored(row.text, "color.text.disabled") or row.text
         local textChanged = WriteText(button.text, text)
-        local valueChanged = WriteText(button.rText, row.rText or "")
+        local value = row.rText or ""
+        if row.kind == "cooldown" then
+            value = Colored(row.ready and row.status or value, CooldownStatusColor(row))
+            if row.condition then
+                local color = (row.missingCount or 0) > 0 and "color.state.warning" or "color.text.secondary"
+                value = value .. " · " .. Colored(row.condition, color)
+            end
+        end
+        local valueChanged = WriteText(button.rText, value)
         if textChanged or valueChanged or not button.contentWidth then
             button.contentWidth = math.ceil(button.text:GetStringWidth() + button.rText:GetStringWidth() + MENU_TEXT_INSET)
         end
@@ -342,6 +463,7 @@ function Module:ShowForeverMenu(anchor, professions, cooking, enchanting)
         if not button:IsShown() then button:Show() end
         y = y + height + 4
     end
+    if showCooldownHeader and #rows == quickCount then y = PlaceCooldownHeader(menu, y) end
     for i = #rows + 1, #menu.buttons do if menu.buttons[i]:IsShown() then menu.buttons[i]:Hide() end end
     for i = 1, #rows do
         local button = menu.buttons[i]
@@ -353,8 +475,10 @@ function Module:ShowForeverMenu(anchor, professions, cooking, enchanting)
     if menu:GetWidth() ~= width then menu:SetWidth(width); menu.divider:SetWidth(width - 20) end
     local height = y + 4
     if menu:GetHeight() ~= height then menu:SetHeight(height) end
-    if quickCount > 0 then if not menu.divider:IsShown() then menu.divider:Show() end
-    elseif menu.divider:IsShown() then menu.divider:Hide() end
+    if menu.cooldownTitle and menu.cooldownTitle:IsShown() ~= showCooldownHeader then
+        menu.cooldownTitle:SetShown(showCooldownHeader)
+    end
+    if menu.divider:IsShown() ~= showDivider then menu.divider:SetShown(showDivider) end
     local _, anchorY = anchor:GetCenter()
     local above = not anchorY or anchorY <= UIParent:GetHeight() / 2
     if self.menuAnchor ~= anchor or menu.above ~= above then
@@ -420,6 +544,7 @@ local function ConfigureProfessionActions(btn, info, preferExtraSpell)
         right = {
             kind = "custom",
             onClick = function(_, _, owner)
+                Module.cooldownGroup = nil
                 ShowProfessionMenu(owner)
             end,
         },
@@ -456,9 +581,20 @@ local function ConfigureProfessionActions(btn, info, preferExtraSpell)
     end
 end
 
-local function ProfessionButtonOnEnter(host, owner)
-    owner = owner or host
-    if YBar and YBar.OnModuleEnter then YBar:OnModuleEnter(owner:GetParent()) end
+local function AddProfessionCooldownSummary()
+    local cooldowns = YUI.IsForever and GetProfessionCooldowns()
+    local rows = cooldowns and cooldowns:GetRows()
+    if not rows or #rows == 0 then return end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(T("professions.forever.cooldowns", "Profession Cooldowns"), 1, 1, 1)
+    for _, row in ipairs(rows) do
+        local r, g, b = GUI2:GetColor(CooldownStatusColor(row))
+        GameTooltip:AddDoubleLine(row.text, row.status, 1, 1, 1, r, g, b)
+        if row.ready then AddCooldownDetails(row) end
+    end
+end
+
+local function ShowProfessionButtonTooltip(host, owner)
     local tooltipAnchor = "ANCHOR_TOP"
     local bar = Module.parent
 
@@ -466,10 +602,17 @@ local function ProfessionButtonOnEnter(host, owner)
         tooltipAnchor = "ANCHOR_BOTTOM"
     end
 
-    if owner.info and owner.info.skillLine then
-        GameTooltip:SetOwner(host, tooltipAnchor)
+    local learned = owner.info and owner.info.skillLine
+    GameTooltip:SetOwner(host, tooltipAnchor)
+    GameTooltip:ClearLines()
+    if learned then
         GameTooltip:AddLine(string.format("|c%s%s|r (%s)", YBar.Colors_Hex.HEADER_TEXT_COLOR, owner.info.name,
             RankText(owner.info.skillLevel, owner.info.maxSkillLevel)), 1, 1, 1)
+    else
+        GameTooltip:AddLine(T("professions.tooltip.unlearned", "尚未学习 %s", owner.info and owner.info.name or ""), 1, 1, 1)
+    end
+    AddProfessionCooldownSummary()
+    if learned then
         GameTooltip:AddLine(" ")
 
         local headerColor = CreateColor(1, 0.82, 0)
@@ -481,13 +624,14 @@ local function ProfessionButtonOnEnter(host, owner)
         GameTooltip:AddLine(format("%s%s: |r%s%s|r", white, LC["common.right_click"], gold, T("professions.action.open_all", "打开所有专业")))
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(format("|cff808080%s: %s|r", LC["common.alt_left_click"], LC["common.open_settings"]))
-        GameTooltip:Show()
-    else
-        GameTooltip:SetOwner(host, tooltipAnchor)
-        GameTooltip:AddLine(T("professions.tooltip.unlearned", "尚未学习 %s", owner.info and owner.info.name or ""), 1, 1, 1)
-        GameTooltip:Show()
     end
+    GameTooltip:Show()
+end
 
+local function ProfessionButtonOnEnter(host, owner)
+    owner = owner or host
+    if YBar and YBar.OnModuleEnter then YBar:OnModuleEnter(owner:GetParent()) end
+    ShowProfessionButtonTooltip(host, owner)
     YBar:ApplyBarItemHover(owner)
 end
 
@@ -560,12 +704,31 @@ local function ProfessionsOnEvent(event)
     local frame = Module.frame
     if not frame or not Module.runtimeAttached then return end
 
-    if event == "YUI_WORLD_READY" then
+    if event == "YUI_PROFESSION_COOLDOWNS_CHANGED" then
+        local cooldowns = GetProfessionCooldowns()
+        local count = cooldowns and cooldowns:GetCount() or 0
+        if Module.cooldownBadge ~= count then Module:UpdateProfessions() end
+        Module:ScheduleMenuRefresh()
+        local tooltipOwner = GameTooltip:IsShown() and GameTooltip:GetOwner()
+        if tooltipOwner then
+            for _, button in ipairs(Module.buttons) do
+                if tooltipOwner == button.actionHost then
+                    ShowProfessionButtonTooltip(tooltipOwner, button)
+                    break
+                end
+            end
+        end
+    elseif event == "YUI_WORLD_READY" then
         Module:UpdateBarItem(frame)
     elseif event == "PLAYER_REGEN_ENABLED" then
         if Module.needsUpdate then
             Module.needsUpdate = false
-            Module:UpdateBarItem(frame)
+            local cooldowns = YUI.IsForever and GetProfessionCooldowns()
+            if Module.cooldownBadge ~= (cooldowns and cooldowns:GetCount() or 0) then
+                Module:UpdateProfessions()
+            else
+                Module:UpdateBarItem(frame)
+            end
         end
     else
         if not Module.refreshTimer then
@@ -594,7 +757,10 @@ function Module:AttachRuntime()
     YUI.Event:On("SKILL_LINES_CHANGED", ProfessionsOnEvent, self)
     YUI.Event:On("CHAT_MSG_SKILL", ProfessionsOnEvent, self)
     YUI.Event:On("PLAYER_REGEN_ENABLED", ProfessionsOnEvent, self)
-    if YUI.IsForever then YUI.Event:On("SPELLS_CHANGED", ProfessionsOnEvent, self) end
+    if YUI.IsForever then
+        YUI.Event:On("SPELLS_CHANGED", ProfessionsOnEvent, self)
+        YUI.Event:On("YUI_PROFESSION_COOLDOWNS_CHANGED", ProfessionsOnEvent, self)
+    end
 
     self:UpdateBarItem(self.frame, self.parent)
 end
@@ -646,6 +812,8 @@ function Module:UpdateProfessions(skipLayout)
     local fontPath = YBar:ResolveFontPath(font, DEFAULT_FONT)
     local prof1, prof2 = API.GetProfessions()
     local professions = {prof1 or -1, prof2 or -1}
+    local cooldowns = YUI.IsForever and GetProfessionCooldowns()
+    self.cooldownBadge = cooldowns and cooldowns:GetCount() or 0
 
     local prev = nil
     local totalWidth = 0
@@ -705,7 +873,11 @@ function Module:UpdateProfessions(skipLayout)
         btn.text:ClearAllPoints()
         btn.text:SetPoint("LEFT", btn.iconSlot or btn.icon, "RIGHT", 4, 0)
         btn.icon:SetTexture(icon)
-        btn.text:SetText(btn.info.displayName or name)
+        local label = btn.info.displayName or name
+        if i == 1 and self.cooldownBadge > 0 then
+            label = label .. string.format(" |cffffd100+%d|r", self.cooldownBadge)
+        end
+        btn.text:SetText(label)
 
         -- 计算宽度
         local textWidth = btn.text:GetStringWidth()

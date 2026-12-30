@@ -832,6 +832,8 @@ local CLASS_TOOL_SELECT = [[
     if not owner:GetAttribute("class-tool-interactive") then return false end
     if self:GetAttribute("class-tool-cast-only") then
         if button ~= "LeftButton" then return false end
+        if owner:GetAttribute("class-tool-enhancement") and (not self:GetAttribute("class-tool-ready")
+            or IsAltKeyDown() or SecureCmdOptionParse("[nocombat] allow") ~= "allow") then return false end
         panel:Hide()
         return
     end
@@ -858,6 +860,26 @@ local CLASS_TOOL_SELECT = [[
     if selectOnRight then return false end
 ]]
 
+local ENHANCEMENT_HOVER = [[
+    if not self:GetAttribute("class-tool-interactive") or IsAltKeyDown() or IsShiftKeyDown() then return end
+    local other = self:GetFrameRef("other-hand-panel")
+    if other then other:Hide() end
+    if (self:GetAttribute("class-tool-choices") or 0) > 0 then self:GetFrameRef("class-tool-panel"):Show() end
+]]
+local ENHANCEMENT_CLICK = [[
+    self:GetFrameRef("class-tool-panel"):Hide()
+    if (button ~= "LeftButton" and button ~= "Keybind") or not self:GetAttribute("class-tool-interactive")
+        or not self:GetAttribute("class-tool-ready") or SecureCmdOptionParse("[nocombat] allow") ~= "allow"
+        or (button == "LeftButton" and (IsAltKeyDown() or IsShiftKeyDown())) then return false end
+]]
+
+local HUNTER_TRACKING_HOVER = [[
+    if not self:GetAttribute("class-tool-interactive") or IsAltKeyDown() or IsShiftKeyDown() then return end
+    local pet = self:GetFrameRef("hunter-pet-panel")
+    if pet then pet:Hide() end
+    self:GetFrameRef("class-tool-panel"):Show()
+]]
+
 function Factory:CreateClassTool(holder, id, key, hoverMenu, targetCraft)
     if self:InCombat() then return end
     local button = CreateFrame("CheckButton", self:FrameName("ClassTool", id, key), holder,
@@ -866,9 +888,22 @@ function Factory:CreateClassTool(holder, id, key, hoverMenu, targetCraft)
     button:RegisterForClicks("AnyUp")
     button:SetAttribute("useOnKeyDown", false)
     local panel = self:CreateMageScrollPanel(holder)
+    local open = CLASS_TOOL_OPEN
     if hoverMenu then
         button:SetAttribute("class-tool-hover-menu", true)
         panel:EnableMouse(true)
+        if hoverMenu == "enhancement" then
+            button:SetAttribute("class-tool-enhancement", true)
+            button:SetAttribute("_onenter", ENHANCEMENT_HOVER)
+            open = ENHANCEMENT_CLICK
+        elseif id == "aspects" and key == "tracking" then
+            button:SetAttribute("_onenter", HUNTER_TRACKING_HOVER)
+            open = [[
+                self:GetFrameRef("class-tool-panel"):Hide()
+                if button == "RightButton" and self:GetAttribute("tracking-native")
+                    and SecureCmdOptionParse("[nocombat] allow") == "allow" then return false end
+            ]]
+        end
     end
     if targetCraft then
         button:SetAttribute("class-tool-target-craft", true)
@@ -877,7 +912,7 @@ function Factory:CreateClassTool(holder, id, key, hoverMenu, targetCraft)
     button:SetFrameRef("class-tool-panel", panel)
     local post = targetCraft and CLASS_TOOL_TARGET_CRAFT_DONE
         or id == "paladinTools" and key == "teamBlessing" and BLESSING_CAST_DONE
-    button:WrapScript(button, "OnClick", CLASS_TOOL_OPEN, post or nil)
+    button:WrapScript(button, "OnClick", open, post or nil)
     self:SetButtonMeta(button, { barId = id, tool = key })
     self:PrepareClassToolPanel(panel, button, id .. key)
     return button, panel
@@ -1349,6 +1384,12 @@ function Factory:ApplyTotemBindings(controller, bindings)
 end
 
 
+function Factory:LinkHunterPanels(button, panel, pet)
+    if self:InCombat() or not pet.toggle then return end
+    button:SetFrameRef("hunter-pet-panel", pet.panel)
+    pet.toggle:SetFrameRef("hunter-tracking-panel", panel)
+end
+
 local PET_UTILITY_CLICK_PRE = [[
     if button ~= "LeftButton" and button ~= "Keybind" then return false end
     if button == "LeftButton" and (IsAltKeyDown() or IsShiftKeyDown()) then return false end
@@ -1365,6 +1406,8 @@ local PET_UTILITY_CLICK_PRE = [[
 local PET_UTILITY_CLICK_POST = [[
     self:SetAttribute("type", nil)
     if message == "toggle" and self:GetAttribute("yab-pet-utilities-enabled") then
+        local tracking = self:GetFrameRef("hunter-tracking-panel")
+        if tracking then tracking:Hide() end
         local panel = self:GetFrameRef("petUtilities")
         if panel:IsShown() then panel:Hide() else panel:Show() end
         self:SetAttribute("yab-pet-toggle-this-press", true)

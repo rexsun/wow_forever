@@ -823,6 +823,9 @@ SlashCmdList.GEARINSIGHTFOREVER = function(msg)
     elseif cmd == "qun" or rawCmd == "群" then   -- 11-25 /gi 群：微信群二维码，真函数在资讯子插件 PageNews.lua（不走 ExtraSlash 占位：省内核表项）；DD 包没有 = 不响应
         if ns.ModLoad then ns.ModLoad("info") end
         if ns.WxGroupSlash then ns.WxGroupSlash() end
+    elseif cmd == "ai" or rawCmd == "密语组队" or rawCmd == "雷达" then
+        pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_AutoInv")
+        if ns.AutoInv then ns.AutoInv.Slash(rest ~= "" and rest or rawCmd) end
     elseif ns.ExtraSlash and ns.ExtraSlash[cmd] then ns.ExtraSlash[cmd](rest, rawRest)   -- 10-12 support / route / site（Offsite.lua、Route.lua 自己挂）
     elseif ns.ExtraSlash and rawCmd ~= "" and ns.ExtraSlash[rawCmd] then ns.ExtraSlash[rawCmd](rest, rawRest)   -- 中文命令（/gi 支持、/gi 报告）
     elseif cmd == "card" or cmd == "qr" then ns.Print(ns.L("战绩卡二维码已下线", "The beta card QR has been removed"))   -- 11-05 用户「删了吧，关闭」

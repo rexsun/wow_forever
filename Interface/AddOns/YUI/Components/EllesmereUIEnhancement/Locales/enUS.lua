@@ -66,6 +66,14 @@ YUI.Locale:Register("EllesmereUIEnhancement", "enUS", {
     ["settings.damage_meter.mythic_reset.tooltip"] = "Automatically clears all damage meter data when a Mythic Keystone starts, without prompting.",
     ["settings.damage_meter.raid_prompt"] = "Ask to Reset on Raid Entry",
     ["settings.damage_meter.dungeon_prompt"] = "Ask to Reset on Dungeon Entry",
+    ["settings.damage_meter.theme_corners"] = YUI.IsForever and "Match damage and threat meter corners to the theme" or "Match class icon and bar corners to the theme",
+    ["settings.damage_meter.theme_corners.tooltip"] = YUI.IsForever
+        and "Round class icons, pet icons and bars separately in Damage Meters and the standalone Threat Meter. Only applies to the EUI style. Thin lines, custom row corners and visible custom borders keep their original look. Switch to square corners or turn this off to restore the original appearance."
+        or "Only applies to the EUI style. The rounded theme rounds icons and bars separately. Thin lines, custom row corners and visible custom borders keep their original look. Switch to square corners or turn this off to restore the original appearance.",
+    ["settings.damage_meter.boss_only"] = "Show Boss Segments Only",
+    ["settings.damage_meter.boss_only.tooltip"] = "Show up to 20 of the latest fights marked (!) in the game's available history. Current and Overall stay available. Tracking and resets are unchanged.",
+    ["settings.damage_meter.boss_raid_only"] = "Raids Only",
+    ["settings.damage_meter.boss_raid_only.tooltip"] = "Filter boss segments only inside raid instances. Leaving a raid restores the original menu. Uncheck to filter boss segments everywhere.",
     ["settings.damage_meter.dungeon_prompt.tooltip"] = "Asks to clear all damage meter data on non-raid dungeon entry. Leaving and re-entering the same dungeon does not prompt again. Login and UI reload do not prompt.",
     ["settings.damage_meter.raid_prompt.tooltip"] = "Asks to clear all damage meter data on raid entry. Leaving and re-entering the same raid does not prompt again. Login and UI reload do not prompt.",
     ["confirm.damage_meter_reset.title"] = "Reset Damage Meter",

@@ -43,3 +43,5 @@ copy: Copy
 funnel: Funnel
 eye: Eye
 arrow-down-to-line: ArrowDownToLine
+mail: Mail
+arrow-left-right: ArrowLeftRight

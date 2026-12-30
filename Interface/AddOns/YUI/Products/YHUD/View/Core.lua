@@ -1223,7 +1223,7 @@ function View:SyncMonitorVisibilityConditions(conditions)
     if not next(handles) then self.monitorContextHandles = nil end
 end
 
-function View:Disable()
+function View:Disable(classOnly)
     self.countdownDecimalThresholdPending = nil
     if YHUD.QueuedAttack then YHUD.QueuedAttack:Disable() end
     if YHUD.PressFeedback then YHUD.PressFeedback:Disable() end
@@ -1232,11 +1232,13 @@ function View:Disable()
     self.layoutNativeSnapshot = nil
     self.preview = false
     self.layoutEditMode = false
-    self.designerSurfaceVisible = true
-    if self.ClearDesignResourceValuePreview then
-        self:ClearDesignResourceValuePreview()
+    if not (classOnly and self.designMode) then
+        self.designerSurfaceVisible = true
+        if self.ClearDesignResourceValuePreview then
+            self:ClearDesignResourceValuePreview()
+        end
+        self:SetDesignMode(false)
     end
-    self:SetDesignMode(false)
     self.designRuntimeRestoreRequired = nil
     if YHUD.Sound and YHUD.Sound.Reset then YHUD.Sound:Reset() end
     if self.ReleaseFilteredAuraDisplays then
@@ -1258,14 +1260,16 @@ function View:Disable()
     end
     if self.ReleaseBuffTimerStackDisplays then self:ReleaseBuffTimerStackDisplays() end
     for groupId, runtime in pairs(self.groups) do
-        if self.InvalidateResourcePrefixLayout then
-            self:InvalidateResourcePrefixLayout(groupId, true)
+        if not (classOnly and runtime.runtimeOwned) then
+            if self.InvalidateResourcePrefixLayout then
+                self:InvalidateResourcePrefixLayout(groupId, true)
+            end
+            runtime.visibilityAllowed = true
+            runtime.visibilityReason = "disabled"
+            runtime.presentationGroupPlan = nil
+            runtime.presentationGeometry = nil
+            runtime.frame:Hide()
         end
-        runtime.visibilityAllowed = true
-        runtime.visibilityReason = "disabled"
-        runtime.presentationGroupPlan = nil
-        runtime.presentationGeometry = nil
-        runtime.frame:Hide()
     end
     self.presentationPlan = nil
     self.layoutProjectionContext = nil

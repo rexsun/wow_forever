@@ -50,5 +50,6 @@ YUI.Locale:Register("TradeHistory", "zhTW", {
     ["party.copy"] = "複製暱稱",
     ["party.whisper"] = "密語",
     ["party.filter"] = "只看此人",
+    ["party.mail"] = "查看與此人的郵件記錄",
     ["item.unknown"] = "未知物品",
 })

@@ -9,11 +9,12 @@ local function BeforePosition(a,b)
     return a.slot<b.slot
 end
 
-local function Snapshot(actions,bank,locks,preview,packQuestItems)
-    local ids=preview and preview.ids or bank and A.BankBags("bank") or A.GetCarryBags(false)
+local function Snapshot(actions,bank,locks,preview,packQuestItems,bankIDs)
+    local ids=bankIDs or preview and preview.ids or bank and A.BankBags("bank") or A.GetCarryBags(false)
     local bags=preview and preview.bags or B.Model.bags
     local rejected=not preview and actions.sortRound and actions.sortRound.rejectedRoutes
     local runtime,seen,domains=B.Runtime,{},{}
+    local missing
     for _,id in ipairs(ids) do
         local bag=bags[id]
         if bag and not seen[id] and runtime.readable[id]==true
@@ -24,6 +25,9 @@ local function Snapshot(actions,bank,locks,preview,packQuestItems)
             local priority=key=="reagent" and 1 or family~=0 and 2 or 0
             domains[#domains+1]={bag=bag,key=key,priority=priority,slots={},items={},empty={},
                 rejected=rejected and rejected[id]}
+        elseif bankIDs and not seen[id] and (actions.sortRound or A.BankBagInstalled(id,true)~=false) then
+            missing=missing or {}
+            missing[id]=true
         end
     end
     table.sort(domains,function(a,b)
@@ -35,6 +39,11 @@ local function Snapshot(actions,bank,locks,preview,packQuestItems)
         local bag=domain.bag
         for slot=1,bag.capacity do
             local item=bag.slots[slot]
+            if bankIDs and item and (not item.loaded or not item.link) and not actions:SortProtected(item) then
+                missing=missing or {}
+                missing[bag.id]=true
+                break
+            end
             if not locks[bag.id..":"..slot] and (not item or item.loaded~=false and item.link
                 and item.itemID and item.count and item.count>0 and not item.held and not item.empty
                 and not actions:SortProtected(item,packQuestItems) and A.Fits(item,bag)) then
@@ -50,7 +59,33 @@ local function Snapshot(actions,bank,locks,preview,packQuestItems)
             end
         end
     end
-    return domains,items
+    return domains,items,missing
+end
+
+-- Validate in the existing planner walk. Keep only the confirmed containers,
+-- never their contents. Bank tab and socket changes cancel the active sort.
+function B.Actions:BankSortSnapshot(retryTabs)
+    local active=self.sortRound and self.sortRound.bankIDs
+    local ids=active or A.BankBags("bank",true)
+    if not ids and retryTabs then ids=A.BankBags("bank",true) end
+    if not ids or #ids==0 then return nil end
+    local domains,items,missing=Snapshot(self,true,B:GetConfig().locks,nil,nil,ids)
+    if missing or #domains==0 then return nil,missing end
+    local snapshot={domains=domains,items=items}
+    if not active then
+        local ready,capacity={},0
+        for index,domain in ipairs(domains) do
+            ready[index]=domain.bag.id
+            capacity=capacity+domain.bag.capacity
+        end
+        snapshot.ids,snapshot.capacity=ready,capacity
+    end
+    return snapshot
+end
+
+local function SortInputs(actions,bank,locks,directional,prepared)
+    if prepared then return prepared.domains,prepared.items end
+    return Snapshot(actions,bank,locks,nil,directional)
 end
 
 local function MakeStep(source,target,amount,combine)
@@ -615,12 +650,12 @@ local function ProjectMaterialWaves(domains,waves)
     return items,reserved
 end
 
-function B.Actions:BeginCategoryMerges(limit,allowMaterialWaves,bank)
+function B.Actions:BeginCategoryMerges(limit,allowMaterialWaves,bank,prepared)
     local config=B:GetConfig()
     local player=B.View.windows.player
     local layout=bank and config.bankView.layout or (player and player.layout or config.layout)
     if layout~="category" then return end
-    local domains,items=Snapshot(self,bank,config.locks)
+    local domains,items=SortInputs(self,bank,config.locks,nil,prepared)
     local groups=IndexPartials(items)
     local prioritySteps,phase,waves=PlanPriorityCompaction(domains,items,groups,limit,allowMaterialWaves)
     if prioritySteps then
@@ -666,13 +701,13 @@ function B.Actions:PlanCategoryMergeGroup(group,limit)
     return steps
 end
 
-function B.Actions:PlanSortRound(bank,limit,allowMaterialWaves,direction,bankPlacement)
+function B.Actions:PlanSortRound(bank,limit,allowMaterialWaves,direction,bankPlacement,prepared)
     if limit==nil then limit=12 end
     if type(limit)~="number" or not (limit>=1) then return {} end
     limit=math.floor(math.min(limit,32))
     local config=B:GetConfig()
     local directional=YUI.IsForever and not bank and direction
-    local domains,items=Snapshot(self,bank,config.locks,nil,directional)
+    local domains,items=SortInputs(self,bank,config.locks,directional,prepared)
     local reverse=directional=="reverse"
     local steps,phase,waves=PlanCompaction(domains,items,limit,allowMaterialWaves,reverse)
     if #steps>0 then return steps,phase,waves end

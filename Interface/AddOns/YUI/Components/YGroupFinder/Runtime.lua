@@ -1963,6 +1963,11 @@ function Finder:FormatWhisperTemplate(template, player)
                 local equipped = YUI.API.PaperDoll.ReadAverageItemLevel("player").equipped
                 player.ilvl = not YUI.API.Security.IsSecretValue(equipped) and type(equipped) == "number"
                     and math.floor(equipped + 0.5) or false
+                -- 国服密语可能拦截半角 64，只替换本次模板中的装等占位符。
+                local unit = YUI.API.Unit
+                if player.ilvl == 64 and unit and unit.GetForeverRegion and unit.GetForeverRegion() == "cn" then
+                    player.ilvl = "６４"
+                end
             end
             value = player.ilvl
         elseif tag == "class" then

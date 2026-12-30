@@ -677,8 +677,8 @@ local entries = {
     ["VC-1d5b6ccc"] = { listOrder = 310036, names = { enUS = "Tranquility", zhCN = "宁静", zhTW = "寧靜" }, clients = { forever = true }, class = "DRUID", icon = 136107 },
     ["VC-52cb413f"] = { listOrder = 310037, names = { enUS = "Barkskin", zhCN = "树皮", zhTW = "樹皮" }, clients = { forever = true }, class = "DRUID", icon = 136097 },
     ["VC-faa317ff"] = { listOrder = 310038, names = { enUS = "Frenzied Regeneration", zhCN = "狂暴回复", zhTW = "狂暴回復" }, clients = { forever = true }, class = "DRUID", icon = 132091 },
-    ["VC-4e40fc7c"] = { listOrder = 100072, names = { enUS = "Blood Fury ready", zhCN = "血性就绪", zhTW = "血性就緒" }, clients = { mainline = true, forever = true }, icon = "text:血性" },
-    ["VC-72ee6ebf"] = { listOrder = 100073, names = { enUS = "Berserking ready", zhCN = "狂暴就绪", zhTW = "狂暴就緒" }, clients = { forever = true }, icon = "text:狂暴" },
+    ["VC-4e40fc7c"] = { listOrder = 100072, names = { enUS = "Blood Fury ready", zhCN = "血性就绪", zhTW = "血性就緒" }, clients = { mainline = true, forever = true }, icon = 135726 },
+    ["VC-72ee6ebf"] = { listOrder = 100073, names = { enUS = "Berserking ready", zhCN = "狂暴就绪", zhTW = "狂暴就緒" }, clients = { forever = true }, icon = 135727 },
     ["VC-fd7726a7"] = { listOrder = 100074, names = { enUS = "Fireblood ready", zhCN = "焰血就绪", zhTW = "焰血就緒" }, clients = { mainline = true }, icon = "text:焰血" },
     ["VC-d2b817b4"] = { listOrder = 100075, names = { enUS = "Stoneform ready", zhCN = "石像就绪", zhTW = "石像就緒" }, clients = { mainline = true }, icon = "text:石像" },
     ["VC-be6867eb"] = { listOrder = 100076, names = { enUS = "Rocket Jump ready", zhCN = "火箭跳就绪", zhTW = "火箭跳就緒" }, clients = { mainline = true }, icon = "text:火箭跳" },
@@ -686,7 +686,7 @@ local entries = {
     ["VC-350c158c"] = { listOrder = 100078, names = { enUS = "Haymaker ready", zhCN = "重拳就绪", zhTW = "重拳就緒" }, clients = { mainline = true }, icon = "text:重拳" },
     ["VC-cf514070"] = { listOrder = 100079, names = { enUS = "Ancestral Call ready", zhCN = "先祖就绪", zhTW = "先祖就緒" }, clients = { mainline = true }, icon = "text:先祖" },
     ["VC-b606a55c"] = { listOrder = 100080, names = { enUS = "War Stomp ready", zhCN = "践踏就绪", zhTW = "踐踏就緒" }, clients = { mainline = true }, icon = "text:践踏" },
-    ["VC-88715ffd"] = { listOrder = 100081, names = { enUS = "Berserking ready", zhCN = "巨魔就绪", zhTW = "巨魔就緒" }, clients = { mainline = true }, icon = "text:巨魔" },
+    ["VC-88715ffd"] = { listOrder = 100081, names = { enUS = "Berserking ready", zhCN = "巨魔就绪", zhTW = "巨魔就緒" }, clients = { mainline = true }, icon = 135727 },
     ["VC-105e84ea"] = { listOrder = 100082, names = { enUS = "Darkflight ready", zhCN = "夜行就绪", zhTW = "夜行就緒" }, clients = { mainline = true }, icon = "text:夜行" },
 }
 local ok, code = S:RegisterEntries("yui", entries)

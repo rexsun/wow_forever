@@ -247,7 +247,7 @@ function LogModel.Receive(store, receipt, character, now)
     return record.id
 end
 
-function LogModel.Filter(store, filter, now, characterLabels)
+function LogModel.Filter(store, filter, now, characterLabels, matchesParty)
     local rows, goldIn, goldOut = {}, 0, 0
     local query = string.lower(filter.query or "")
     local from = filter.from or (filter.days and filter.days > 0 and now - filter.days * 86400) or 0
@@ -262,7 +262,9 @@ function LogModel.Filter(store, filter, now, characterLabels)
         local matches = (not filter.direction or filter.direction == "all" or entry.direction == filter.direction)
             and (not filter.character or filter.character == "all" or character == filter.character)
             and entry.at >= from and (not filter.to or entry.at < filter.to)
-        if matches and query ~= "" then
+        if matches and filter.partyKey then
+            matches = matchesParty(entry, filter.partyKey)
+        elseif matches and query ~= "" then
             local haystack = entry.party .. " " .. entry.character .. " " .. entry.subject
             for _, item in ipairs(entry.items) do haystack = haystack .. " " .. (item.name or item.link or "") end
             matches = string.find(string.lower(haystack), query, 1, true) ~= nil

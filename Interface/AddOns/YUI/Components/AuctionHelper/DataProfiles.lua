@@ -17,10 +17,28 @@ Profiles.VISIBLE_TABS = 4
 Profiles.MAX_CATEGORIES_PER_TAB = 24
 Profiles.MAX_ROWS_PER_CATEGORY = 32
 Profiles.MAX_ITEMS_PER_ROW = 8
-Profiles.MAX_ITEMS = 400
+-- 无限服内置清单 470 项，复制后额外保留两行。
+Profiles.MAX_ITEMS = YUI.IsForever and 486 or 400
 Profiles.OFFICIAL_ID_PREFIX = "official:"
 Profiles.officialProfiles = {}
 Profiles.officialById = {}
+
+-- 空白模板只用于新建，不加入内置清单，也不参与默认方案回退。
+if YUI.IsForever then
+    Profiles.blankTemplate = {
+        id = "blank",
+        nameKey = "profiles.source.blank",
+        tabs = {
+            {
+                nameKey = "forever.custom.tab",
+                icon = "consumable",
+                categories = {
+                    { nameKey = "forever.custom.category", color = "3366CC", rows = {} },
+                },
+            },
+        },
+    }
+end
 
 Profiles.ICON_PRESETS = {
     {
@@ -469,14 +487,22 @@ function Profiles:Select(db, profileID, defaultName)
     return profile
 end
 
-function Profiles:Create(db, name, source, defaultName)
+function Profiles:NormalizeProfileName(name)
+    return NormalizeText(name, nil, 64)
+end
+
+function Profiles:Create(db, name, source, defaultName, firstItem)
     local catalog = self:Ensure(db, defaultName)
     if not catalog then return nil, "not_ready" end
-    name = NormalizeText(name, nil, 64)
+    name = self:NormalizeProfileName(name)
     if not name then return nil, "invalid_name" end
 
     local template
-    if source == "current" then
+    if self.blankTemplate and source == self.blankTemplate.id then
+        template = self.blankTemplate
+    elseif firstItem then
+        return nil, "source_not_found"
+    elseif source == "current" then
         template = FindAvailableProfile(self, catalog, catalog.activeId)
     elseif type(source) == "string" and self.officialById[source] then
         template = self.officialById[source]
@@ -491,9 +517,52 @@ function Profiles:Create(db, name, source, defaultName)
     profile.nameKey = nil
     profile.official = nil
     profile.revision = nil
+    if firstItem then
+        profile.tabs[1].categories[1].rows[1] = { firstItem }
+    else
+        catalog.activeId = profile.id
+    end
     catalog.profiles[#catalog.profiles + 1] = profile
-    catalog.activeId = profile.id
     return profile
+end
+
+function Profiles:QuickItem(source)
+    local ids = type(source) == "table" and source.ids
+    if type(ids) ~= "table" or #ids ~= 1 or not IsInteger(ids[1]) then return nil end
+    return NormalizeItem(source)
+end
+
+-- 侧栏持有当前方案的引用。这里只在确认时检查目标并追加，不用 Ensure 重建整个目录。
+function Profiles:AppendQuickItem(db, profile, category, item)
+    local catalog = db.shoppingProfiles
+    if not YUI.IsForever or not catalog or not profile or self:IsOfficial(profile)
+        or FindProfile(catalog, profile.id) ~= profile then return nil, "invalid" end
+
+    local count, rows = 0, nil
+    for _, tab in ipairs(profile.tabs) do
+        for _, group in ipairs(tab.categories) do
+            if group == category then rows = group.rows end
+            for _, row in ipairs(group.rows) do
+                count = count + #row
+                for _, entry in ipairs(row) do
+                    for _, id in ipairs(entry.ids) do
+                        if id == item.ids[1] then return nil, "duplicate" end
+                    end
+                end
+            end
+        end
+    end
+    if not rows then return nil, "invalid" end
+    if count >= self.MAX_ITEMS or #rows > self.MAX_ROWS_PER_CATEGORY then return nil, "full" end
+    local last = rows[#rows]
+    if last and #last < self.MAX_ITEMS_PER_ROW then
+        last[#last + 1] = item
+    elseif #rows < self.MAX_ROWS_PER_CATEGORY then
+        rows[#rows + 1] = { item }
+    else
+        return nil, "full"
+    end
+    return true
 end
 
 function Profiles:Duplicate(db, profileID, requestedName, defaultName)
@@ -518,7 +587,7 @@ function Profiles:Rename(db, profileID, requestedName, defaultName)
     if self.officialById[profileID] then return nil, "official_profile" end
     local profile = catalog and FindProfile(catalog, profileID)
     if not profile then return nil, "profile_not_found" end
-    local name = NormalizeText(requestedName, nil, 64)
+    local name = self:NormalizeProfileName(requestedName)
     if not name then return nil, "invalid_name" end
     profile.name = UniqueName(catalog, name, profileID)
     return profile

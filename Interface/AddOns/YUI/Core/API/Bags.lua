@@ -562,9 +562,21 @@ function A.BankTabs(kind)
     end
     return result
 end
-function A.BankBags(kind)
+local function ReadPurchasedPersonalBankTabs()
+    local character=Enum and Enum.BankType and Enum.BankType.Character
+    if character~=nil then return Number(Call(C_Bank and C_Bank.FetchNumPurchasedBankTabs,character)) end
+end
+function A.BankBags(kind,requireComplete)
     local ids={}
     for _,tab in ipairs(A.BankTabs(kind)) do ids[#ids+1]=tab.id end
+    if requireComplete and YUI.IsForever and kind=="bank" then
+        -- The tab list can lag the purchase count when the banker first opens.
+        local first=A.FirstPersonalBankBag()
+        if not first or #ids==0 or #ids~=ReadPurchasedPersonalBankTabs() then return nil end
+        for _,id in ipairs(ids) do
+            if id<first or id>=first+#ids then return nil end
+        end
+    end
     return ids
 end
 function A.IsBankBagSocketContainer(id)
@@ -582,10 +594,6 @@ end
 function A.FirstPersonalBankBag()
     local indices=YUI.IsForever and Enum and Enum.BagIndex
     return indices and Number(indices.CharacterBankTab_1)
-end
-local function ReadPurchasedPersonalBankTabs()
-    local character=Enum and Enum.BankType and Enum.BankType.Character
-    if character~=nil then return Number(Call(C_Bank and C_Bank.FetchNumPurchasedBankTabs,character)) end
 end
 local bankPanelHook,finishedPersonalBank,trackedPersonalBank,personalBankHiddenCallback
 local bankWindowShownCallbacks={}
@@ -670,7 +678,7 @@ function A.BankBagContainer(slot)
     local purchased=first and Number(Call(C_Bank.FetchNumPurchasedBankTabs,bankType))
     if purchased and slot>=2 and slot<=purchased then return first+slot-1,container end
 end
-function A.BankBagInstalled(bag)
+function A.BankBagInstalled(bag,verifyEmpty)
     bag=Number(bag)
     local first=Enum and Enum.BagIndex and Number(Enum.BagIndex.CharacterBankTab_1)
     if not first or not bag or bag<=first then return end
@@ -678,6 +686,8 @@ function A.BankBagInstalled(bag)
     local _,container=A.BankBagContainer(slot)
     if not container then return end
     local item,err=A.Slot(container,slot)
+    -- A missing socket item alone cannot rule out an installed bag during loading.
+    if verifyEmpty and not item and Number(Call(C_Container and C_Container.GetContainerNumSlots,bag))~=0 then return nil end
     if not err then return item~=nil end
 end
 function A.BankSocketQuality(container,slot,item)
@@ -853,7 +863,14 @@ end
 function A.InitCharacterBankButton(button,bag,slot)
     local bankType=Enum and Enum.BankType and Number(Enum.BankType.Character)
     if A.InCombat() or bankType==nil or not button.Init then return false end
-    button:Init(bankType,bag,slot)
+    -- 1.60.2 的 Camelot 模板继承 ContainerGridBaseTemplate，银行类型在格子初始化后设置。
+    if YUI.IsForever and type(button.Grid_OnLoad)=="function" then
+        if type(button.SetBankType)~="function" then return false end
+        button:Init({containerId=bag,containerSlotId=slot})
+        button:SetBankType(bankType)
+    else
+        button:Init(bankType,bag,slot)
+    end
     return true
 end
 function A.CurrentGuildTab()
@@ -1371,6 +1388,111 @@ function A.RecheckNativeSlotLock(button,bag,slot)
     local ok=pcall(button.UpdateExtended,button)
     return ok and S.SafeBoolean(Call(button.IsExtended,button))==false
 end
+-- SetBagItem already runs FinalizeItemTooltip. Keep the full container path
+-- for special actions, unreadable slots and protected UI.
+local function OrdinaryComparison(button,item,tip,entering)
+    if not YUI.IsForever or not TooltipComparisonManager or not TooltipUtil or not TooltipUtil.ShouldDoItemComparison
+        or not item.guid or item.guid=="" or item.guidRetained or item.locked or item.held or A.InCombat()
+        or Number(Call(button.GetBagID,button))~=item.bag or Number(Call(button.GetID,button))~=item.slot then
+        return false,"enterSlotFallback"
+    end
+    if not tip or Call(tip.IsForbidden,tip)~=false or Call(tip.IsProtected,tip)~=false
+        or S.SafeBoolean(tip.supportsItemComparison)~=true or S.IsSecretValue(tip.waitingForData) or tip.waitingForData then
+        return false,"enterTooltipFallback"
+    end
+    if Call(TooltipUtil.ShouldDoItemComparison,tip)~=true then return false,"enterCompareOff" end
+    if A.CursorBusy() or Call(SpellIsTargeting)~=false or not MerchantFrame or Call(MerchantFrame.IsShown,MerchantFrame)~=false
+        or Call(InRepairMode)~=false or Call(IsModifiedClick,"DRESSUP")~=false
+        or S.IsSecretValue(button.readable) or button.readable then return false,"enterInputFallback" end
+    if not entering then return C_NewItems and Call(C_NewItems.IsNewItem,item.bag,item.slot)==false end
+    return true
+end
+
+function A.CanUseBagEnter(button)
+    local mixin=ContainerFrameItemButtonMixin
+    return YUI.IsForever and mixin and type(mixin.OnUpdate)=="function"
+        and button.OnEnter==mixin.OnEnter and button.OnUpdate==mixin.OnUpdate and button.UpdateTooltip==mixin.OnUpdate
+        and type(ContainerFrameItemButton_CalculateItemTooltipAnchors)=="function"
+end
+
+local function OutsideScreen(shopping,tip,width)
+    if not Visible(shopping) or Call(shopping.GetOwner,shopping)~=tip then return false end
+    local left,right=Number(Call(shopping.GetLeft,shopping)),Number(Call(shopping.GetRight,shopping))
+    return left and right and (left<0 or right>width)
+end
+
+-- The native OnEnter still handles tutorials, hovered item location, artifact
+-- notifications and the EnterButton event. Only replace its ordinary draw.
+function A.EnterBagComparison(button,item,stats)
+    local tip=GameTooltip
+    local ordinary,reason=OrdinaryComparison(button,item,tip,true)
+    if not ordinary then return false,false,reason end
+    if not button.NewItemTexture or not button.BattlepayItemTexture or not button.flashAnim or not button.newitemglowAnim
+        or not C_NewItems or not C_NewItems.RemoveNewItem then return false,false,"enterEffectFallback" end
+    local fresh=Call(C_NewItems.IsNewItem,item.bag,item.slot)
+    local flash=Call(button.flashAnim.IsPlaying,button.flashAnim)
+    local glow=Call(button.newitemglowAnim.IsPlaying,button.newitemglowAnim)
+    if fresh==nil or flash==nil or glow==nil then return false,false,"enterEffectFallback" end
+    local tutorial=not Call(GetCVarBitfield,"closedInfoFrames",LE_FRAME_TUTORIAL_MOUNT_EQUIPMENT_SLOT_FRAME)
+        and Call(C_PlayerInfo and C_PlayerInfo.CanPlayerUseMountEquipment)
+    if tutorial==nil or tutorial and (not ItemLocation or not ItemLocation.CreateFromBagAndSlot
+        or not CollectionsMicroButton_SetAlertShown) then return false,false,"enterTutorialFallback" end
+    -- Preserve the container's first-hover effects independently of its
+    -- second comparison request. The outer OnEnter still owns hover events.
+    if stats and (fresh or flash or glow or Call(button.NewItemTexture.IsShown,button.NewItemTexture)~=false
+        or Call(button.BattlepayItemTexture.IsShown,button.BattlepayItemTexture)~=false) then
+        stats.enterNewItemEffects=(stats.enterNewItemEffects or 0)+1
+    end
+    tip:SetOwner(button,"ANCHOR_NONE")
+    A.ClearNewItem(item.bag,item.slot)
+    button.NewItemTexture:Hide()
+    button.BattlepayItemTexture:Hide()
+    if flash or glow then
+        button.flashAnim:Stop()
+        button.newitemglowAnim:Stop()
+    end
+    ContainerFrameItemButton_CalculateItemTooltipAnchors(button,tip)
+    if Call(tip.SetBagItem,tip,item.bag,item.slot)~=true then return false,false,"enterDataFallback" end
+    -- The finalizer positions comparisons before all main-tooltip providers
+    -- finish. Let the native manager choose a new side if later text pushed one offscreen.
+    local width=Number(Call(GetScreenWidth))
+    local reposition=width and width>0 and GameTooltip_ShowCompareItem and Call(tip.GetOwner,tip)==button
+        and (OutsideScreen(ShoppingTooltip1,tip,width) or OutsideScreen(ShoppingTooltip2,tip,width))
+    if reposition then GameTooltip_ShowCompareItem(tip) end
+    ResetCursor()
+    if tutorial then
+        if stats then stats.enterMountTutorial=(stats.enterMountTutorial or 0)+1 end
+        local location=ItemLocation:CreateFromBagAndSlot(item.bag,item.slot)
+        if location and location:IsValid() and (not CollectionsJournal or not CollectionsJournal:IsShown()) then
+            CollectionsMicroButton_SetAlertShown(1)
+        end
+    end
+    return true,not reposition,reposition and "enterReposition" or nil
+end
+
+function A.RefreshBagComparison(button,update,item,equipmentChanged)
+    local tip,manager=GameTooltip,TooltipComparisonManager
+    if not ContainerFrameItemButtonMixin or update~=ContainerFrameItemButtonMixin.OnUpdate
+        or not OrdinaryComparison(button,item,tip) or not Visible(tip)
+        or Call(tip.GetOwner,tip)~=button or S.IsSecretValue(manager.tooltip) or manager.tooltip~=tip
+        or S.IsSecretValue(manager.anchorFrame) or manager.anchorFrame~=tip then return false end
+    if equipmentChanged then
+        manager:Clear(tip)
+        return false
+    end
+    if not Visible(ShoppingTooltip1) or Call(ShoppingTooltip1.GetOwner,ShoppingTooltip1)~=tip then return false end
+    local info=Call(tip.GetPrimaryTooltipInfo,tip)
+    if not ReadableTable(info) or String(info.getterName)~="GetBagItem" then return false end
+    local args,data=info.getterArgs,info.tooltipData
+    if not ReadableTable(args) or Number(args[1])~=item.bag or Number(args[2])~=item.slot
+        or not ReadableTable(data) or S.IsSecretValue(data.guid) then return false end
+    if data.guid then
+        if data.guid~=item.guid then return false end
+    elseif not item.link or String(data.hyperlink)~=item.link then return false end
+    if Call(tip.SetBagItem,tip,item.bag,item.slot)~=true then return false end
+    ResetCursor()
+    return true
+end
 function A.RegisterItemTooltip(callback)
     local processor=TooltipDataProcessor
     local itemType=Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item
@@ -1378,26 +1500,102 @@ function A.RegisterItemTooltip(callback)
     processor.AddTooltipPostCall(itemType,callback)
     return true
 end
+local function TooltipItemID(value)
+    if not S.IsSecretValue(value) and type(value)=="number" and value>0 and value<math.huge and value%1==0 then return value end
+end
+local function TooltipLinkID(link)
+    if S.IsSecretValue(link) or type(link)~="string" then return end
+    local id=link:match("|Hitem:(%d+)[:|]") or link:match("^item:(%d+):") or link:match("^item:(%d+)$")
+    if id then return TooltipItemID(tonumber(id)) end
+end
+local itemIDGetters={
+    GetItemByID=true,GetInventoryItemByID=true,GetOwnedItemByID=true,GetToyByItemID=true,GetHeirloomByItemID=true,
+}
+local function ReadTooltipItemID(tooltip,info,data)
+    if not ReadableTable(data) then return end
+    local id=TooltipItemID(data.id)
+    if id then return id end
+    if S.IsSecretValue(data.id) or S.IsSecretValue(data.hyperlink) or S.IsSecretValue(info.getterName) then return end
+    id=TooltipLinkID(data.hyperlink)
+    if id then return id end
+    -- Only these getters take an item identifier. Other numbers can be bag slots, recipe or action IDs.
+    local getter=info.getterName
+    if getter=="GetItemKey" or getter=="GetHyperlink" or itemIDGetters[getter] then
+        local args=info.getterArgs
+        if ReadableTable(args) then
+            local key=args[1]
+            if getter=="GetHyperlink" then return TooltipLinkID(key) end
+            if getter=="GetItemKey" and ReadableTable(key) then return TooltipItemID(key.itemID) end
+            return TooltipItemID(key)
+        end
+    end
+    if not S.IsSecretValue(data.guid) and tooltip.GetItem then
+        local ok,_,link=pcall(tooltip.GetItem,tooltip)
+        if ok then return TooltipLinkID(link) end
+    end
+end
 function A.GetProfessionTooltipItemID(tooltip,owner,info,data)
-    if not ReadableTable(info) or info.append then return end
+    if not ReadableTable(info) or S.IsSecretValue(info.append) or info.append or S.IsSecretValue(info.excludeLines) then return end
     -- The native quality picker filters the price and quality lines on a real item tooltip.
-    if info.excludeLines and info.getterName~="GetItemByID" then return end
+    if info.excludeLines and String(info.getterName)~="GetItemByID" then return end
     local professions=ProfessionsFrame
     if not owner or not Visible(professions) then return end
     while owner and owner~=professions do
         if S.SafeBoolean(Call(owner.IsForbidden,owner))~=false then return end
         owner=Call(owner.GetParent,owner)
     end
-    if not owner or not ReadableTable(data) then return end
-    local itemID=Number(data.id)
-    if itemID and itemID>0 and itemID%1==0 then return itemID end
-    local link=String(data.hyperlink)
-    if not link then
-        local ok,_,itemLink=pcall(tooltip.GetItem,tooltip)
-        if ok then link=String(itemLink) end
+    if owner then return ReadTooltipItemID(tooltip,info,data) end
+end
+function A.InventoryTooltipContext(tooltip,data)
+    local info=tooltip.processingInfo
+    if not ReadableTable(info) or S.IsSecretValue(info.append) then return end
+    -- 追加段及重入前的外层回调不属于当前主物品，保留内层已绘制的提示。
+    if info.append then return nil,nil,true end
+    if S.IsSecretValue(info.tooltipData) or S.IsSecretValue(data) or S.IsSecretValue(info.excludeLines) then return end
+    if not rawequal(info.tooltipData,data) then return nil,nil,true end
+    if tooltip.GetPrimaryTooltipInfo then
+        local primary=tooltip:GetPrimaryTooltipInfo()
+        if S.IsSecretValue(primary) then return end
+        if primary~=info then return nil,nil,true end
     end
-    itemID=link and tonumber(link:match("|Hitem:(%d+)[:|]") or link:match("^item:(%d+):") or link:match("^item:(%d+)$"))
-    if itemID and itemID>0 then return itemID end
+    local owner=tooltip:GetOwner()
+    if S.IsSecretValue(owner) or not owner or (owner.IsForbidden and owner:IsForbidden())
+        or (owner.IsVisible and S.SafeBoolean(owner:IsVisible())~=true) then return end
+    return owner,info
+end
+function A.GetInventoryTooltipItemID(tooltip,owner,info,data)
+    local excluded=info.excludeLines
+    if excluded then
+        local kind=Enum and Enum.TooltipDataLineType
+        if tooltip~=GameTooltip or not kind or not kind.SellPrice or not kind.ProfessionCraftingQuality
+            or not ReadableTable(excluded) or #excluded~=2
+            or S.IsSecretValue(excluded[1]) or S.IsSecretValue(excluded[2])
+            or excluded[1]~=kind.SellPrice or excluded[2]~=kind.ProfessionCraftingQuality then return end
+        return A.GetProfessionTooltipItemID(tooltip,owner,info,data)
+    end
+    return ReadTooltipItemID(tooltip,info,data)
+end
+
+-- 普通配方列表只触发悬停通知，不生成物品提示。沿用原生列表选取的已学等级。
+local recipeEnter="Professions.RecipeListOnEnter"
+function A.WatchRecipeInventory(owner,callback)
+    if not YUI.IsForever or not EventRegistry or not EventRegistry.RegisterCallback or not EventRegistry.UnregisterCallback then return false end
+    if callback then return pcall(EventRegistry.RegisterCallback,EventRegistry,recipeEnter,callback,owner) end
+    return pcall(EventRegistry.UnregisterCallback,EventRegistry,recipeEnter,owner)
+end
+function A.RecipeInventoryItem(row,element)
+    if not Visible(ProfessionsFrame) or S.IsSecretValue(row) or not row or row:IsForbidden() or S.SafeBoolean(row:IsVisible())~=true
+        or not ReadableTable(element) or not ReadableTable(element.recipeInfo) then return end
+    local resolve=Professions and Professions.GetHighestLearnedRecipe
+    if type(resolve)~="function" then return end
+    local ok,recipe=pcall(resolve,element.recipeInfo)
+    if not ok or S.IsSecretValue(recipe) then return end
+    if recipe==nil then recipe=element.recipeInfo end
+    if not ReadableTable(recipe) or S.IsSecretValue(recipe.name) then return end
+    local id,name=TooltipItemID(recipe.recipeID),String(recipe.name)
+    if not id or not name then return end
+    local schematic=Call(C_TradeSkillUI and C_TradeSkillUI.GetRecipeSchematic,id,false)
+    if ReadableTable(schematic) then return TooltipItemID(schematic.outputItemID),name end
 end
 function A.UpdateCooldown(button,item)
     if button.UpdateCooldown and not item.empty and not item.held then button:UpdateCooldown(true)

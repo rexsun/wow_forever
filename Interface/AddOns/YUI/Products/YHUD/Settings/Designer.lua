@@ -142,6 +142,16 @@ function Designer:GetProfile()
     return session.draft.profile
 end
 
+-- 只在会话内保留首次进入各专精时的目标，切回原专精时仍能识别未保存的修改。
+local function RememberNativeCategories(draft, specKey)
+    if not YHUD.SnapshotNativeCategoryTargets then return end
+    local baselines = draft.nativeCategoryBaselines or {}
+    draft.nativeCategoryBaselines = baselines
+    if not baselines[specKey] then
+        baselines[specKey] = YHUD:SnapshotNativeCategoryTargets(draft.profile)
+    end
+end
+
 function Designer:PlanNativeCategorySync()
     local session, code = EnsureSession(self)
     if not session then return nil, code end
@@ -165,7 +175,8 @@ function Designer:PlanNativeCategorySync()
     end
     return configSets:PlanNativeCategorySync(
         session.draft.profile,
-        session.runtimeSpecKey
+        session.runtimeSpecKey,
+        session.draft
     )
 end
 
@@ -549,6 +560,7 @@ function Designer:SwitchViewSpec(specKey)
     if not profile then return nil, code end
 
     session.viewSpecKey = specKey
+    RememberNativeCategories(session.draft, specKey)
     -- Retain the legacy alias until every Designer consumer has moved to the
     -- explicit view/runtime keys.
     session.specKey = specKey
@@ -877,6 +889,13 @@ function Designer:ReconcileNativeSettings()
     local canonical, summary = ProfileModel:PrepareDraft(draft)
     if not canonical then return nil, summary end
 
+    local baseline = draft.nativeCategoryBaselines
+        and draft.nativeCategoryBaselines[session.viewSpecKey]
+    local before = baseline and YHUD:SnapshotNativeCategoryTargets(draft.profile)
+    -- 原生列表重建会恢复上次保存的分组。先在本次重建用的副本上保留尚未保存的移动。
+    if baseline and draft.changed and draft.dirtySpecs[session.viewSpecKey] then
+        YHUD.ConfigSets:CaptureDraftOfficialOverrides(draft.profile, session.viewSpecKey, canonical)
+    end
     local result, report = CDMCatalog:ReconcileContext(
         canonical,
         session.viewSpecKey,
@@ -900,6 +919,16 @@ function Designer:ReconcileNativeSettings()
     if not adopted then return nil, code end
     draft.changed = changed
     draft.revision = revision + 1
+    if baseline then
+        -- 暴雪面板主动增删或调整的目标归入基线，保留其余未保存的编辑。
+        local after = YHUD:SnapshotNativeCategoryTargets(draft.profile)
+        for id, target in pairs(after) do
+            if before[id] ~= target then baseline[id] = target end
+        end
+        for id in pairs(before) do
+            if not after[id] then baseline[id] = nil end
+        end
+    end
 
     local profile = draft.profile
     if ProfileModel.NormalizeSpecialOverflowOrders then
@@ -931,7 +960,8 @@ local function FinishOpenFromItem(
     options,
     activeReference,
     specKey,
-    generation
+    generation,
+    replacing
 )
     local code, detail
     local runtimeEquivalent = activeReference
@@ -990,12 +1020,11 @@ local function FinishOpenFromItem(
         if normalized == nil then return nil, code end
         if normalized > 0 then runtimeEquivalent = false end
     end
-    Catalog:SetSelected(item.set.id, item)
-
     local runtimeSpecKey
     if options.runtimeSpecAvailable ~= false then
         runtimeSpecKey = options.runtimeSpecKey or specKey
     end
+    RememberNativeCategories(draft, specKey)
     local session = {
         setId = item.set.id,
         name = item.set.name,
@@ -1018,6 +1047,13 @@ local function FinishOpenFromItem(
         generation = generation,
     }
     UpdatePreviewState(session)
+    -- 目标已读完并通过草稿校验，才交接会话。此前取消或失败仍能继续编辑原方案。
+    if replacing then
+        if self.session ~= replacing then return nil, "stale-pack-job" end
+        local closed, closeCode = self:Cancel()
+        if not closed then return nil, closeCode end
+    end
+    Catalog:SetSelected(item.set.id, item)
     self.session = session
     return session
 end
@@ -1102,8 +1138,8 @@ function Designer:Open(setId, options)
     )
 end
 
-function Designer:StartOpen(setId, options)
-    if self:IsOpen() then
+function Designer:StartOpen(setId, options, replacing)
+    if self:IsOpen() and self.session ~= replacing then
         if type(options) == "table" and type(options.onComplete) == "function" then
             options.onComplete(nil, "designer-already-open")
         end
@@ -1137,16 +1173,15 @@ function Designer:StartOpen(setId, options)
         specKey,
         runtimeSpecKey
     )
+    local function IsCurrent()
+        return self.session == replacing and self.openGeneration == generation
+            and (type(options.isCurrent) ~= "function" or options.isCurrent() == true)
+    end
     return Catalog:StartGet(resolvedId, {
         specKey = specKey,
         runtimeProfile = runtimeProfile,
         generation = generation,
-        isCurrent = function()
-            return self.session == nil
-                and self.openGeneration == generation
-                and (type(options.isCurrent) ~= "function"
-                    or options.isCurrent() == true)
-        end,
+        isCurrent = IsCurrent,
         onProgress = options.onProgress,
         onComplete = function(item, resultCode, resultDetail)
             if not item then
@@ -1155,7 +1190,7 @@ function Designer:StartOpen(setId, options)
                 end
                 return
             end
-            if self.openGeneration ~= generation or self.session ~= nil then
+            if not IsCurrent() then
                 if type(options.onComplete) == "function" then
                     options.onComplete(nil, "stale-pack-job")
                 end
@@ -1174,7 +1209,8 @@ function Designer:StartOpen(setId, options)
                 openOptions,
                 activeReference,
                 specKey,
-                generation
+                generation,
+                replacing
             )
             if type(options.onComplete) == "function" then
                 options.onComplete(session, resultCode, resultDetail)
@@ -2895,17 +2931,28 @@ function Designer:StartSwitch(setId, resolution, options)
 
     local chain = { finished = false, cancelled = false }
     local underlying
+    local draft, revision = session.draft, session.draft.revision
+    local savedData
+    local function RetainSavedDraft()
+        -- 保存已经提交。仅在目标读取中断时，更新下次保存失败所需的回滚基线。
+        if not savedData or Designer.session ~= session or draft.closed then return end
+        draft.storageSnapshot = savedData
+        draft.runtimeSnapshot = { profile = YHUD:CopyValue(draft.root) }
+        draft.packBaseline = savedData.profile.specDocuments
+    end
     function chain:Cancel()
         if self.finished or self.cancelled then return false end
         self.cancelled = true
         if underlying and type(underlying.Cancel) == "function" then
             underlying:Cancel()
         end
+        RetainSavedDraft()
         return true
     end
     local function Complete(result, resultCode, resultDetail)
         if chain.finished or chain.cancelled then return end
         chain.finished = true
+        if not result then RetainSavedDraft() end
         if type(options.onComplete) == "function" then
             options.onComplete(result, resultCode, resultDetail)
         end
@@ -2913,22 +2960,19 @@ function Designer:StartSwitch(setId, resolution, options)
     local function OpenTarget()
         if chain.cancelled then return end
         underlying = self:StartOpen(setId, {
-            isCurrent = options.isCurrent,
+            isCurrent = function()
+                return not chain.cancelled and not chain.finished
+                    and session.draft == draft and draft.revision == revision and not session.saving
+                    and (type(options.isCurrent) ~= "function" or options.isCurrent() == true)
+            end,
             onProgress = options.onProgress,
             onComplete = Complete,
-        })
-    end
-    local function DiscardAndOpen()
-        local discarded, discardCode = self:Cancel()
-        if not discarded then
-            Complete(nil, discardCode)
-            return
-        end
-        OpenTarget()
+        }, session)
     end
 
     if session.draft.changed == true and resolution == "save" then
         local saveJob = self:StartSave({
+            keepSessionForReload = true,
             onProgress = options.onProgress,
             onComplete = function(result, resultCode, resultDetail)
                 if chain.cancelled then return end
@@ -2936,12 +2980,14 @@ function Designer:StartSwitch(setId, resolution, options)
                     Complete(nil, resultCode, resultDetail)
                     return
                 end
+                savedData = result.data
+                draft.changed = false
                 OpenTarget()
             end,
         })
         if underlying == nil then underlying = saveJob end
     else
-        DiscardAndOpen()
+        OpenTarget()
     end
     return chain
 end

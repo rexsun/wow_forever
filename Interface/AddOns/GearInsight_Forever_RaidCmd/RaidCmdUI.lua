@@ -162,7 +162,7 @@ function U.MyLines(key)
 end
 
 -- ---------- 任务卡小窗 ----------
-function U.Card(title, lines, act)      -- act = { 按钮上的字, 点了干什么 }：卡片右下角多一个按钮（机制复盘「发到团队频道」）
+function U.Card(title, lines, act, permOff)      -- act = { 按钮上的字, 点了干什么 }（机制复盘「发到团队频道」）；permOff = { 永久关闭字, 回调 }
     if not (CreateFrame and UIParent) then return end
     if not card then
         local c = CreateFrame("Frame", "GIFRaidCmdCard", UIParent)
@@ -194,7 +194,7 @@ function U.Card(title, lines, act)      -- act = { 按钮上的字, 点了干什
     card.title:SetText("|cffffd200" .. tostring(title) .. "|r")
     card.body:SetText(table.concat(lines, "\n"))
     local h = card.body.GetStringHeight and tonumber(card.body:GetStringHeight()) or 0
-    card:SetHeight(math.max(96, 48 + (h > 0 and h or #lines * 18)) + (act and 28 or 0))
+    card:SetHeight(math.max(96, 48 + (h > 0 and h or #lines * 18)) + ((act or permOff) and 28 or 0))
     if act and not U.cardBtn then
         U.cardBtn = ns.Button(card, "", 130, 20)
         U.cardBtn:SetPoint("BOTTOMRIGHT", -8, 6)
@@ -206,7 +206,19 @@ function U.Card(title, lines, act)      -- act = { 按钮上的字, 点了干什
             U.cardBtn:SetScript("OnClick", function() pcall(act[2]) end)
         end
     end
+    if permOff and not U.cardPerm then
+        U.cardPerm = R.TextButton(card, "", 82, 20)
+        U.cardPerm:SetPoint("BOTTOMLEFT", 8, 6)
+    end
+    if U.cardPerm then
+        U.cardPerm:SetShown(permOff ~= nil)
+        if permOff then
+            U.cardPerm:SetText(permOff[1])
+            U.cardPerm:SetScript("OnClick", function() pcall(permOff[2]) end)
+        end
+    end
     U.cardAct = act
+    U.cardPermAct = permOff
     card:Show()
     U.cardSeq = (U.cardSeq or 0) + 1
     local seq = U.cardSeq
@@ -216,7 +228,7 @@ end
 function U.HideCard()
     U.cardSeq = (U.cardSeq or 0) + 1
     if card then card:Hide() end
-    U.cardTitle, U.cardLines, U.cardAct = nil, nil, nil
+    U.cardTitle, U.cardLines, U.cardAct, U.cardPermAct = nil, nil, nil, nil
 end
 function U.CardShown() return card and card:IsShown() and true or false end
 function U.TaskCard(a, tasks, pots)

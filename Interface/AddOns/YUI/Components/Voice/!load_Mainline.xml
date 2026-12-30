@@ -1,5 +1,6 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
     <Include file="!load_Common.xml"/>
+    <Script file="RaidVoices.lua"/>
     <Script file="Presets.lua"/>
     <Script file="PresetData_Mainline.lua"/>
     <Script file="Sounds_Common.lua"/>

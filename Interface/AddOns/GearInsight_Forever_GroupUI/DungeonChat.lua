@@ -2076,6 +2076,12 @@ function ns.BuildDungeonPanel(host, w, h)
     P.vSeek:SetPoint("TOPLEFT", 10, -6)
     P.vRec = seg(P, L("组队", "Recruit"), 96, function() DC.view = "recruit"; if ns.LfgSolo and ns.LfgSolo.Kick then ns.LfgSolo.Kick() end; DC.Render() end)
     P.vRec:SetPoint("LEFT", P.vSeek, "RIGHT", 6, 0)
+    P.vAI = seg(P, L("密语自动组", "Auto-Invite"), 92, function()
+        pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_AutoInv")
+        if ns.AutoInv and ns.AutoInv.Open then ns.AutoInv.Open(DC.view == "seek" and "radar" or "invite") end
+    end)
+    P.vAI:SetPoint("LEFT", P.vRec, "RIGHT", 10, 0)
+    tip(P.vAI, L("密语自动组队 / 求组雷达", "Auto Whisper Group & Radar"), L("一键开启 5人本/团本/野外密语自动拉人、职责缺口防拉爆、以及求组频道关键词弹窗雷达（/gi 密语组队）", "Open whisper auto-invite (5-man/raid/world) and LFG keyword radar (/gi autoinv)"))
     local innerW = w - 20
 
     -- 求组

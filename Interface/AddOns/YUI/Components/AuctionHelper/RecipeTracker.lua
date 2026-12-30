@@ -9,6 +9,8 @@ local Tracker = {}
 ns.AuctionHelperRecipeTracker = Tracker
 local UNKNOWN_ICON = 134400
 local CONTENT_TOP = 6
+local HEADER_ICON = { size = 20, shape = "theme", border = "thin", zoom = .08, animate = false }
+local NATIVE_HEADER_ICON = { size = 20, shape = "roundedSquare", border = "none", zoom = .05, animate = false }
 
 function Tracker:IsAvailable()
     local tradeSkill = C_TradeSkillUI
@@ -60,11 +62,18 @@ local function StyleRecipeText(text)
     text:SetTextColor(color and color.r or 1, color and color.g or 1, color and color.b or 1)
 end
 
-local function BindRecipeText(text)
-    text.RefreshTheme = StyleRecipeText
+local function BindRecipeText(text, headingOwner)
+    local style = StyleRecipeText
+    if headingOwner then
+        -- 原生合计标题交给画布，避免主窗口回填字体时把金色标题重刷为白色。
+        style = function(label)
+            if not headingOwner.nativeCanvas then StyleRecipeText(label) end
+        end
+    end
+    text.RefreshTheme = style
     -- 主面板应用外观字体后，重新应用业务文字样式。
-    text.yuiAuctionAfterFont = StyleRecipeText
-    StyleRecipeText(text)
+    text.yuiAuctionAfterFont = style
+    style(text)
 end
 
 function Tracker:UpdateRecipeText(text, recipe)
@@ -420,6 +429,25 @@ function Tracker:InstallPurchaseHooks()
     end
 end
 
+-- 分隔纹独占窗口底部，滚动内容与命中区都在它上方。换回深色时收回留白。
+local function LayoutCanvas(self, native)
+    self.tail:SetShown(native)
+    if self.totalBlock and not native then
+        StyleRecipeText(self.totalBlock.title)
+        StyleRecipeText(self.totalBlock.sources)
+    end
+    if self.nativeCanvas == native then return end
+    self.nativeCanvas = native
+    self.scroll:SetPoint("BOTTOMRIGHT", -32, native and 28 or 8)
+    for _, block in ipairs(self.blocks) do
+        block.iconSlot:SetIconAppearance(native and NATIVE_HEADER_ICON or HEADER_ICON)
+        block.rim:SetShown(native)
+        block.stripe:SetShown(native)
+    end
+    local maximum = math.max(0, self.content:GetHeight() - self.scroll:GetHeight())
+    if self.scroll:GetVerticalScroll() > maximum then self.scroll:SetVerticalScroll(maximum) end
+end
+
 function Tracker:Create(config)
     if not self:IsAvailable() then return end
     local self = setmetatable({
@@ -441,10 +469,20 @@ function Tracker:Create(config)
     self.panel = panel
     local title = config.createText(panel, L["tracker.title"], 14)
     title:SetPoint("TOP", 0, -5)
+    local controls = ns.IsForever and ns.AuctionHelperControls
+    local tabContext
     appearance:Register(panel, {
         blizzardWindow = "auctionhouse",
         themeProvider = config.themeProvider, heading = title,
-        headingColorKey = "color.text.accent", role = "settings",
+        headingColorKey = "color.text.accent", role = "settings", nativeBorderOverflow = true,
+        onRefresh = controls and function(_, context)
+            tabContext = context
+            if self.canvas then
+                self.canvas:RefreshSkin()
+                LayoutCanvas(self, context.source == "native")
+            end
+            if self.tabs and self.tabs.RefreshSkin then self.tabs:RefreshSkin() end
+        end,
     })
 
     local function SmallButton(parent, text, tooltip, onClick)
@@ -499,30 +537,49 @@ function Tracker:Create(config)
     end
     self.toggle:Hide()
 
+    -- 扩出标题金边需要的 4 像素，内容向内抵消，保留原来的列位置与名称宽度。
+    self.contentInset = controls and 4 or 0
     local scroll = GUI2:CreateScrollFrame(panel, { child = false })
-    scroll:SetPoint("TOPLEFT", 18, hasReagentQuality and -88 or -62)
+    scroll:SetPoint("TOPLEFT", 18 - self.contentInset, hasReagentQuality and -88 or -62)
     scroll:SetPoint("BOTTOMRIGHT", -32, 8)
     local content = GUI2:CreateFrame(scroll)
-    content:SetSize(210, 1)
+    content:SetSize(210 + self.contentInset, 1)
     scroll:SetScrollChild(content)
     self.scroll, self.content = scroll, content
 
-    local tabContext = appearance:Resolve(config.themeProvider(), { blizzardWindow = "auctionhouse" })
-    local accent = tabContext.accent
-    self.tabs = GUI2.Form:CreateUnderlineTabs(panel, {
+    tabContext = tabContext or appearance:Resolve(config.themeProvider(), { blizzardWindow = "auctionhouse" })
+    local function TrackerSkin() return tabContext end
+    if controls then
+        self.canvas = controls:Canvas(panel, TrackerSkin)
+        self.canvas:Label(title, "gold")
+        self.tail = self.canvas:Slice(panel, "tail", "ARTWORK", 0)
+        self.tail:SetSize(132, 16)
+        self.tail:SetPoint("BOTTOM", 0, 10)
+        LayoutCanvas(self, tabContext.source == "native")
+    end
+    local tabOptions = {
         width = 210, height = 24,
         items = {
             { text = L["tracker.tab_individual"], value = "individual" },
             { text = L["tracker.tab_total"], value = "total" },
         },
-        value = self.mode, overflow = "scroll", contentAlignment = "CENTER", gap = 4,
-        itemPaddingX = 8, minItemWidth = 54, indicatorOffsetY = -2, indicatorHeight = 3,
-        indicatorColor = accent, selectedColor = accent, hoverColor = accent,
+        value = self.mode, indicatorOffsetY = -2,
         onChange = function(_, value) self:SetMode(value) end,
-    })
+    }
+    if controls and controls.Tabs then
+        tabOptions.height, tabOptions.gap, tabOptions.equalWidth = 26, 2, true
+        tabOptions.indicatorHeight, tabOptions.indicatorOverhang = 2, 0
+        self.tabs = controls:Tabs(panel, tabOptions, TrackerSkin)
+    else
+        local accent = tabContext.accent
+        tabOptions.overflow, tabOptions.contentAlignment, tabOptions.gap = "scroll", "CENTER", 4
+        tabOptions.itemPaddingX, tabOptions.minItemWidth, tabOptions.indicatorHeight = 8, 54, 3
+        tabOptions.indicatorColor, tabOptions.selectedColor, tabOptions.hoverColor = accent, accent, accent
+        self.tabs = GUI2.Form:CreateUnderlineTabs(panel, tabOptions)
+        for _, button in ipairs(self.tabs.buttons) do appearance:ApplyFont(button.text, tabContext) end
+        self.tabs:Relayout()
+    end
     self.tabs:SetPoint("TOP", panel, "TOP", 0, -30)
-    for _, button in ipairs(self.tabs.buttons) do appearance:ApplyFont(button.text, tabContext) end
-    self.tabs:Relayout()
 
     if hasReagentQuality then
         self.highestToggle = GUI2.Form:CreateCheckbox(panel, {
@@ -546,9 +603,17 @@ function Tracker:Create(config)
         block.header = GUI2:CreateFrame(block)
         block.header:SetSize(190, 20)
         block.header:SetPoint("TOPLEFT")
-        block.iconSlot = GUI2:CreateIconSlot(block.header, { size = 20, shape = "theme", animate = false })
+        block.iconSlot = GUI2:CreateIconSlot(block.header, self.nativeCanvas and NATIVE_HEADER_ICON or HEADER_ICON)
         block.iconSlot:SetPoint("LEFT", block.header, "LEFT", 0, 0)
         block.icon = block.iconSlot.icon
+        if self.canvas then
+            block.stripe = self.canvas:Slice(block.header, "stripe", "BACKGROUND", 0)
+            block.stripe:SetPoint("TOPLEFT", 0, 1)
+            block.stripe:SetPoint("BOTTOMRIGHT", 0, -1)
+            block.stripe:SetShown(self.nativeCanvas)
+            block.rim = self.canvas:Rim(block.iconSlot, block.iconSlot, 4)
+            block.rim:SetShown(self.nativeCanvas)
+        end
         block.name = config.createText(block.header, "", 14)
         block.name:SetPoint("LEFT", block.header, "LEFT", 24, 0)
         block.name:SetHeight(20)
@@ -777,6 +842,7 @@ function Tracker:Search(itemID, loaded, slot)
     local house = self.config.auctionHouse
     local bar = house.SearchBar
     if not house:IsVisible() or not bar or not bar.SearchBox or not bar.SearchButton then return end
+    if not loaded and self.config.shoppingSearch then self.config.shoppingSearch:Cancel() end
     self:ClearSearch()
     local data = slot and self:GetMaterial(slot)
     if data and not data.ready then
@@ -865,7 +931,7 @@ function Tracker:Render()
         if layout then
             block.recipe = recipe
             block:ClearAllPoints()
-            block:SetPoint("TOPLEFT", 0, -y)
+            block:SetPoint("TOPLEFT", self.contentInset, -y)
             block.name:SetText(recipe.name)
             block.close.ResetColor()
             block:Show()
@@ -903,17 +969,22 @@ function Tracker:RenderTotal(layout)
     if not block then
         block = GUI2:CreateFrame(self.content)
         block:SetWidth(210)
-        block:SetPoint("TOPLEFT", 0, -CONTENT_TOP)
+        block:SetPoint("TOPLEFT", self.contentInset, -CONTENT_TOP)
         block.buttons, block.checks = {}, {}
         block.title = self.config.createText(block, L["tracker.total_materials"], 12)
         block.title:SetPoint("TOPLEFT")
         block.title:SetHeight(20)
         block.title:SetJustifyV("MIDDLE")
-        BindRecipeText(block.title)
         block.sources = self.config.createText(block, L["tracker.sources"], 12)
         block.sources:SetHeight(20)
         block.sources:SetJustifyV("MIDDLE")
-        BindRecipeText(block.sources)
+        -- 只给固定标题套用画布文字，产物名和来源复选框仍由品质色管理。
+        if self.canvas then
+            self.canvas:Label(block.title, "gold")
+            self.canvas:Label(block.sources, "cream")
+        end
+        BindRecipeText(block.title, self.canvas and self)
+        BindRecipeText(block.sources, self.canvas and self)
         block.empty = self.config.createText(block, L["tracker.none_selected"], 12)
         block.empty:SetPoint("TOPLEFT", 0, -26)
         self.totalBlock = block

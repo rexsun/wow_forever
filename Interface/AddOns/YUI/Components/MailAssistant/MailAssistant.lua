@@ -1564,6 +1564,49 @@ local MAIL_LOG_AUCTION_SENDERS = {
     ["拍賣場"] = true, ["聯盟拍賣場"] = true, ["部落拍賣場"] = true, ["中立拍賣場"] = true,
 }
 
+-- 部分系统发件人也有两个单词，旧记录没有发件人类型可供判断。
+local HISTORY_SYSTEM_NAMES = {
+    ["the postmaster"] = true, ["mail system"] = true, ["system mail"] = true,
+    ["game master"] = true, ["blizzard entertainment"] = true, ["customer support"] = true,
+    ["unknown player"] = true, ["unknown sender"] = true, ["unknown recipient"] = true,
+    ["unknown address"] = true, ["unknown character"] = true, ["unknown name"] = true,
+    ["系统 邮件"] = true, ["系統 郵件"] = true,
+}
+for name in pairs(MAIL_LOG_AUCTION_SENDERS) do HISTORY_SYSTEM_NAMES[string_lower(name)] = true end
+
+-- 联查只接受明确的完整双名。不能像联系人显示那样把“名-未知服”猜成“名 姓”。
+local function HistoryAddressKey(value)
+    value = NonEmptyString(value)
+    if not value or #value > 64 + 1 + 128 then return nil end
+    if value:find("-", 1, true) then
+        local name, realm = string_match(value, "^([^-]+)%-([^-]+)$")
+        if not name or #realm > 128 then return nil end
+        realm = NormalizeRealm(realm)
+        if not realm then return nil end
+        local region = GetForeverRegion()
+        local savedRegion = GetSavedRegion(realm, region, runtime.regionalLegacyRealm)
+        if savedRegion then
+            if savedRegion ~= region then return nil end
+        elseif runtime.regionalStore or string_lower(realm) ~= string_lower(GetCurrentRealm() or "") then
+            -- 完成大区初始化后已核过本服，即使服名为空也不再逐条查询。
+            return nil
+        end
+        value = name
+    end
+    if #value > 64 or not SplitForeverName(value) or string_match(value, "[%c%p%d]") then return nil end
+    if value == _G.AUCTION_HOUSE or value == _G.UNKNOWNOBJECT or value == _G.UNKNOWN then return nil end
+    local key = string_lower(value)
+    if HISTORY_SYSTEM_NAMES[key] then return nil end
+    return key, value
+end
+
+function MailAssistant:GetHistoryPartyKey(party, character)
+    if not YUI.IsForever then return nil end
+    -- 交易只传原生双名。邮件还要核实记录角色，防止无后缀的对方借用当前服身份。
+    if type(character) ~= "nil" and not HistoryAddressKey(character) then return nil end
+    return HistoryAddressKey(party)
+end
+
 function MailAssistant:GetMailLogPartyActions(entry, contact, classFile)
     if entry.direction == "in" and (MAIL_LOG_AUCTION_SENDERS[entry.party] or entry.party == _G.AUCTION_HOUSE) then return nil end
     if contact and IsValidContactName(contact.name) and not IsCurrentCharacter(contact)
@@ -3246,6 +3289,7 @@ function MailAssistant:SetEnabled(enabled)
     end
     runtime.enabled = enabled
     if self.MailLog then self.MailLog:SetEnabled(enabled) end
+    if YUI.TradeHistory and YUI.TradeHistory.RefreshLinks then YUI.TradeHistory:RefreshLinks() end
     if self.Inbox then self.Inbox:SetEnabled(enabled) end
     if enabled then
         self:AttachEvents()

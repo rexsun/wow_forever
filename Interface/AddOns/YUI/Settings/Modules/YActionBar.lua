@@ -168,7 +168,9 @@ local SETTING_FIELDS = {
     "travelTextOffsetX", "travelTextOffsetY",
     "teamClassIconOffsetX", "teamClassIconOffsetY",
     "flyoutDirection",
+    "itemFlyoutSize", "itemFlyoutLabelSize", "itemReminderFontSize", "itemReminderRaidOnly",
     "itemBarDisabled",
+    "hideClassEnhancements",
     "showExperienceFoodBadge",
     "redLimit",
     "blueLimit",
@@ -234,7 +236,12 @@ DEFAULT_SETTING_CAPABILITIES.teamClassIconOffsetX,DEFAULT_SETTING_CAPABILITIES.t
 DEFAULT_SETTING_CAPABILITIES.travelTextOffsetX, DEFAULT_SETTING_CAPABILITIES.travelTextOffsetY = false, false
 DEFAULT_SETTING_CAPABILITIES.aspectOrder = false
 DEFAULT_SETTING_CAPABILITIES.flyoutDirection = false
+DEFAULT_SETTING_CAPABILITIES.itemFlyoutSize = false
+DEFAULT_SETTING_CAPABILITIES.itemFlyoutLabelSize = false
+DEFAULT_SETTING_CAPABILITIES.itemReminderFontSize = false
+DEFAULT_SETTING_CAPABILITIES.itemReminderRaidOnly = false
 DEFAULT_SETTING_CAPABILITIES.itemBarDisabled = false
+DEFAULT_SETTING_CAPABILITIES.hideClassEnhancements = false
 DEFAULT_SETTING_CAPABILITIES.showExperienceFoodBadge = false
 DEFAULT_SETTING_CAPABILITIES.redLimit = false
 DEFAULT_SETTING_CAPABILITIES.blueLimit = false
@@ -915,8 +922,13 @@ local function SyncConfigSnapshot(db, barId, scope)
     if manager and manager.RefreshConfigSnapshot then
         manager:RefreshConfigSnapshot(barId, db)
     end
-    if manager and manager.runtimeActive then
-        if manager.QueueSettingsRefresh then
+    if scope == "itemReminder" then
+        local context = yab and yab.ItemBarContext
+        if context and context.RefreshReminderPolicy then context:RefreshReminderPolicy() end
+    elseif manager and manager.runtimeActive then
+        if scope == "itemFlyout" and yab.ItemBars then
+            yab.ItemBars:QueueFlyoutRefresh(barId)
+        elseif manager.QueueSettingsRefresh then
             manager:QueueSettingsRefresh(barId, scope or "full")
         else
             if manager.ApplyVisibility then
@@ -1464,6 +1476,9 @@ local function GetPreviewBindingText(barId, index, realButton, classToolKey)
     if not (keybinds and keybinds.GetBindingText) then
         return ""
     end
+    if barId == "consumables" and keybinds.GetConsumablePreviewBindingText then
+        return keybinds:GetConsumablePreviewBindingText(index) or ""
+    end
     local factory = yab.SecureFactory
     local meta = realButton and factory and factory.GetButtonMeta and factory:GetButtonMeta(realButton)
     local buttonKey = meta and meta.buttonKey
@@ -1944,6 +1959,8 @@ SpecialSettings.itemPreview = {
     potion = { icon = 134712 },
     elixir = { icon = 134873 },
     flask = { icon = 134821, durationText = "60m" },
+    mainHand = { icon = 135252, durationText = "30m" },
+    offHand = { icon = 135259, durationText = "30m" },
 }
 
 SpecialSettings.ammoPreviewCount = 199
@@ -2033,9 +2050,9 @@ local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButt
         if adapter.ReadActionState then adapter:ReadActionState(slot, state) end
         if adapter.ReadActionGlow then adapter:ReadActionGlow(slot, state) end
     elseif yab.ClassBars and IsClassBarSamplePreview(barId) then
-        local spellID, sampleKey = yab.ClassBars:GetSampleSpellID(barId, index, cfg)
+        local spellID, sampleKey, itemIcon = yab.ClassBars:GetSampleSpellID(barId, index, cfg)
         local info = spellID and YUI.API.Spell.GetInfo(spellID)
-        state.texture = info and (PreviewSafety:Value(info.originalIconID) or PreviewSafety:Value(info.iconID))
+        state.texture = itemIcon or info and (PreviewSafety:Value(info.originalIconID) or PreviewSafety:Value(info.iconID))
         state.classToolKey, state.classToolSpell = sampleKey, spellID
         if barId == "paladinBlessings" and sampleKey and sampleKey~="manage" then
             state.classToolClass=sampleKey
@@ -2083,6 +2100,8 @@ local function BuildPreviewButtonState(db, barId, cfg, snapshot, index, realButt
         state.hasAction = state.texture ~= nil
     elseif SpecialSettings:IsItemBar(barId) then
         SpecialSettings:ApplyItemBarPreviewSample(state, barId, cfg, index)
+        -- 消耗品预览按配置排满，实际按钮缺货补位后，同一位置可能属于另一个键位。
+        if barId == "consumables" then copyRealText = false end
     elseif barId == "questItems" then
         local items = yab and yab.QuestItems
         local entry = items and items.bound and items.bound[realButton]
@@ -4507,8 +4526,10 @@ function SpecialSettings:RenderClassToolsOptions(parent, width, onRerender)
             local show = id ~= "aspects" or yab.ClassBars:IsAspectOptionAvailable(key)
             if show and (not gemSlot or gemSlot == 1) then
                 local spell = yab.ClassToolData.preview[id] and yab.ClassToolData.preview[id][key]
+                local definition = yab.ClassToolData.catalog[id] and yab.ClassToolData.catalog[id][key]
                 local info = spell and YUI.API.Spell.GetInfo(spell)
                 local icon = key == "ammo" and self:GetAmmoPreviewIcon()
+                    or definition and definition.previewIcon
                     or info and (PreviewSafety:Value(info.originalIconID) or PreviewSafety:Value(info.iconID)) or 134400
                 local labelKey = id == "totems" and key == "water" and "water_totem" or key
                 local label = key == "ammo" and T("class_tools.show_ammo", T("class_tools.ammo"))
@@ -4516,6 +4537,7 @@ function SpecialSettings:RenderClassToolsOptions(parent, width, onRerender)
                     or key:match("^aspect%d+$") and info and info.name or T("class_tools." .. labelKey)
                 fields[#fields + 1] = {type="checkbox", height=24,
                     label="|T" .. tostring(icon) .. ":16:16:0:0:64:64:4:60:4:60|t " .. label,
+                    tooltip=definition and definition.sharpening and T("class_tools.enhancement_help") or nil,
                     get=function() return yab.ClassTools:IsButtonEnabled(id, key, cfg) end,
                     set=function(value)
                         yab.ClassTools:SetButtonEnabled(id, key, value == true)
@@ -4695,9 +4717,11 @@ function SpecialSettings:RenderItemBarOptions(parent, barId, cfg, width)
     local fields = {}
     for _, key in ipairs(yab.SpecialBars.itemBarKeys[barId]) do
         local icon = self.itemPreview[key].icon
+        local label = key == "elixir" and yab.Client.id == "forever" and T("item_bars.elixir_scrolls")
+            or T("item_bars.button." .. key)
         fields[#fields + 1] = {
             type = "checkbox",
-            label = "|T" .. icon .. ":16:16:0:0:64:64:4:60:4:60|t " .. T("item_bars.button." .. key),
+            label = "|T" .. icon .. ":16:16:0:0:64:64:4:60:4:60|t " .. label,
             height = 24,
             get = function()
                 return yab.SpecialBars:GetItemBarCategoryCount(cfg, key) > 0
@@ -4720,7 +4744,36 @@ function SpecialSettings:RenderItemBarOptions(parent, barId, cfg, width)
         columns = 3, labelPosition = "top", columnGap = 12, minColumnWidth = 132, rowHeight = 24, rowGap = 4,
     })
     local y = -12 - height
-    if barId == "consumables" then
+    if IsSettingSupported(barId, "itemReminderRaidOnly") then
+        y = y - 12 - RenderAligned(parent, { {
+            type = "checkbox", label = T("item_bars.reminder"),
+            checkboxText = T("item_bars.reminder_raid_only"), tooltip = T("item_bars.reminder_raid_only_help"),
+            default = false,
+            get = function() return cfg.itemReminderRaidOnly == true end,
+            set = function(value)
+                local enabled = value == true
+                if enabled == (cfg.itemReminderRaidOnly == true) then return end
+                local db = yab:GetDB()
+                if GetBarConfig(db, barId) ~= cfg then return end
+                cfg.itemReminderRaidOnly = enabled
+                SyncConfigSnapshot(db, barId, "itemReminder")
+                PatchConfigSetSetting(barId, "itemReminderRaidOnly", enabled)
+            end,
+        } }, 20, y - 12, width, 1)
+    elseif barId == "consumables" then
+        if IsSettingSupported(barId, "hideClassEnhancements") then
+            y = y - 12 - RenderAligned(parent, { {
+                type = "checkbox",
+                label = T("item_bars.hide_class_enhancements"),
+                get = function() return cfg.hideClassEnhancements ~= false end,
+                set = function(value)
+                    local enabled = value == true
+                    if enabled ~= (cfg.hideClassEnhancements ~= false) then
+                        SetSetting(cfg, "hideClassEnhancements", enabled, "structure")
+                    end
+                end,
+            } }, 20, y - 12, width, 1)
+        end
         local limits = {}
         for _, option in ipairs({ { "redLimit", "item_bars.red_limit" }, { "blueLimit", "item_bars.blue_limit" } }) do
             local field = option[1]
@@ -4755,6 +4808,235 @@ function SpecialSettings:RenderItemBarOptions(parent, barId, cfg, width)
         end
     end
     return -y + 8
+end
+
+function SpecialSettings:RenderItemFlyoutOptions(parent, barId, cfg, x, y, width, group)
+    local rules = GetYAB().SpecialBars
+    local fields, samples = {}, {}
+    local insetLeft, insetRight, insetY = 9, 10, 3
+    local function Value(field)
+        return rules:NormalizeItemFlyoutSize(field, cfg[field])
+    end
+    local function DefaultSize(field)
+        if field == "itemFlyoutSize" then return cfg.size or 36 end
+        return GUI2:GetMetric("font.size.sm", 11)
+    end
+    local function EffectiveSize(field)
+        local value = Value(field)
+        return value > 0 and value or DefaultSize(field)
+    end
+    local function UpdateSample(field)
+        local size = EffectiveSize(field)
+        for _, sample in ipairs(samples) do
+            if field == "itemFlyoutSize" then
+                sample.icon:SetIconAppearance({ size = size })
+            elseif sample.label then
+                GUI2:ApplyFontAppearance(sample.label, { font = sample.font, size = size, outline = "outlineShadow" })
+                sample.tag:SetSize(math.ceil(sample.label:GetStringWidth()) + insetLeft + insetRight,
+                    math.max(size, math.ceil(sample.label:GetStringHeight())) + 2 * insetY)
+            end
+        end
+    end
+    local function AddSize(field, modeKey, defaultKey, sizeKey, tooltip)
+        local limit = rules.itemFlyoutLimits[field]
+        local committed = Value(field)
+        local previous = committed > 0 and committed or nil
+        local function Commit()
+            local value = Value(field)
+            if value == committed or GetBarConfig(GetDB(), barId) ~= cfg then return end
+            committed = value
+            SyncConfigSnapshot(GetDB(), barId, "itemFlyout")
+            PatchConfigSetSetting(barId, field, value, "settings:" .. field)
+        end
+        local slider = {
+            type = "slider", label = T(sizeKey), tooltip = tooltip, disabled = committed == 0,
+            min = limit.min, max = limit.max, step = 1, default = DefaultSize(field),
+            get = function() return EffectiveSize(field) end,
+            set = function(value)
+                local size = Value(field)
+                if size == 0 or value == size or rules:NormalizeItemFlyoutSize(field, value) == 0 then return end
+                cfg[field] = value
+                UpdateSample(field)
+            end,
+            onCommit = function() Commit() end,
+        }
+        fields[#fields + 1] = {
+            type = "dropdown", label = T(modeKey), tooltip = tooltip, default = "default",
+            options = {
+                { text = T(defaultKey), value = "default" },
+                { text = T("item_bars.flyout_custom"), value = "custom" },
+            },
+            get = function() return Value(field) == 0 and "default" or "custom" end,
+            set = function(mode)
+                local follow = mode == "default"
+                if follow == (Value(field) == 0) then return end
+                if follow then previous = Value(field) end
+                cfg[field] = follow and 0 or previous or ClampNumber(DefaultSize(field), limit.min, limit.max)
+                slider.disabled = follow
+                if slider.widget then
+                    slider.widget:SetValue(EffectiveSize(field), true)
+                    slider.widget:SetDisabled(follow)
+                end
+                if slider.labelRegion then
+                    GUI2:SetTextColorKey(slider.labelRegion, follow and "color.text.disabled" or "color.text.primary")
+                end
+                UpdateSample(field)
+                Commit()
+            end,
+        }
+        fields[#fields + 1] = slider
+        return slider
+    end
+    local buttonSize
+    local hasLabels = IsSettingSupported(barId, "itemFlyoutLabelSize")
+    if group == "text" then
+        AddSize("itemFlyoutLabelSize", "item_bars.flyout_label_mode", "item_bars.flyout_label_default",
+            "item_bars.flyout_label_size", T("item_bars.flyout_label_help"))
+    else
+        buttonSize = AddSize("itemFlyoutSize", "item_bars.flyout_mode", "item_bars.flyout_follow", "item_bars.flyout_size")
+    end
+    y = RenderFieldBlock(parent, fields, x, y, width, 2, 8)
+    local preview = {
+        type = "custom", label = T("item_bars.flyout_preview"),
+        render = function(host, _, bodyWidth)
+            local row = GUI2:CreateFrame(host, { width = bodyWidth, height = 68 })
+            local style = GetPreviewSnapshot(GetDB(), barId, cfg)
+            local function AddSample(key, text)
+                local previous = samples[#samples]
+                local sample = {}
+                if text then
+                    sample.tag = GUI2:CreateSolidRoundedSurface(row, {
+                        surface = "color.surface.popup", radiusKey = "layout.radius.badge",
+                        mouse = false, frameLevel = row:GetFrameLevel(),
+                    })
+                    sample.tag:SetAlpha(.92)
+                    if previous then sample.tag:SetPoint("LEFT", previous.icon, "RIGHT", 24, 0)
+                    else sample.tag:SetPoint("LEFT", row, "LEFT", 0, 0) end
+                    sample.label = GUI2:CreateText(row, text, "font.size.sm", "color.text.primary", "RIGHT")
+                    sample.font = sample.label:GetFont()
+                    sample.label:SetWordWrap(false)
+                    sample.label:SetPoint("LEFT", sample.tag, "LEFT", insetLeft, 0)
+                end
+                sample.icon = GUI2:CreateIconSlot(row, {
+                    variant = "bare", icon = self.itemPreview[key].icon, size = EffectiveSize("itemFlyoutSize"),
+                    shape = style.skin, border = style.border, borderColor = style.borderColor, zoom = style.iconZoom,
+                })
+                if text then sample.icon:SetPoint("LEFT", sample.tag, "RIGHT", 2, 0)
+                else sample.icon:SetPoint("LEFT", row, "LEFT", 0, 0) end
+                samples[#samples + 1] = sample
+            end
+            if hasLabels then
+                if bodyWidth >= 360 then AddSample("trinket1", T("item_bars.trinket.tag.forest")) end
+                AddSample("set", T("item_bars.equipment_set_sample"))
+                UpdateSample("itemFlyoutLabelSize")
+            else
+                AddSample("potion")
+            end
+            return row
+        end,
+    }
+    y = RenderFieldBlock(parent, { preview }, x, y, width, 1, 4, { rowHeight = 68, bodyWidth = width - 128 })
+    if not buttonSize then return y end
+    return y, function()
+        if Value("itemFlyoutSize") ~= 0 then return end
+        if buttonSize.widget then buttonSize.widget:SetValue(buttonSize.get(), true) end
+        UpdateSample("itemFlyoutSize")
+    end
+end
+
+function SpecialSettings:RenderItemReminderOptions(parent, barId, cfg, x, y, width)
+    local rules, field = GetYAB().SpecialBars, "itemReminderFontSize"
+    local limit = rules.itemFlyoutLimits[field]
+    local function IsCurrent()
+        -- 拖动时只核对当前档案，避免设置页 GetDB() 每步都重新规范化。
+        return GetBarConfig(GetYAB():GetDB(), barId) == cfg
+    end
+    local function Size()
+        local value = rules:NormalizeItemFlyoutSize(field, cfg[field])
+        return value > 0 and value or limit.default
+    end
+
+    local layout = ALIGNED_LAYOUT
+    local labelWidth = layout.labelWidth + layout.labelGap
+    local columnWidth = math.floor((width - layout.columnGap) / 2)
+    local inline = columnWidth >= labelWidth + layout.minBodyWidth
+    local previewWidth = inline and columnWidth or width
+    local progressHeight = 3
+    local previewHeight = limit.max * 2 + 20 + progressHeight
+    local notice = GUI2:CreatePanel(parent, {
+        surface = "color.surface.popup", border = "color.popup.border", radiusKey = "layout.radius.badge",
+    })
+    notice:EnableMouse(false)
+    local sampleName = T("item_bars.reminder_sample_name")
+    local title = GUI2:CreateText(notice, "", "font.size.sm", "color.tooltip.heading", "LEFT")
+    local benefit = GUI2:CreateText(notice, T("item_bars.reminder_sample_gain"), "font.size.sm", "color.tooltip.success", "LEFT")
+    title:SetWordWrap(false)
+    benefit:SetWordWrap(false)
+    local track = GUI2:CreateTexture(notice, { layer = "BACKGROUND", paintKey = "color.control.hover", height = progressHeight })
+    local progress = GUI2:CreateTexture(notice, { layer = "ARTWORK", paintKey = "color.accent.primary", height = progressHeight })
+    track:SetPoint("BOTTOMLEFT")
+    progress:SetPoint("BOTTOMLEFT")
+    if GUI2.AddCornerLayer then
+        GUI2:AddCornerLayer(notice, track)
+        GUI2:AddCornerLayer(notice, progress)
+    end
+    local appearance = { font = title:GetFont(), outline = "outlineShadow" }
+    local function FitLabel(label)
+        GUI2:ApplyFontAppearance(label, appearance)
+        label:SetWidth(0)
+        local measured = math.ceil(label:GetStringWidth())
+        if measured <= previewWidth - 12 then return measured end
+        label:SetWidth(previewWidth - 12)
+        return previewWidth - 12
+    end
+    local function UpdatePreview(size)
+        appearance.size = size
+        local iconSize = math.max(16, size + 3)
+        title:SetText(GUI2.Tooltip:IconText(sampleName, 133612, iconSize))
+        local nameWidth, gainWidth = FitLabel(title), FitLabel(benefit)
+        local lineHeight = math.ceil(math.max(iconSize, title:GetStringHeight(), benefit:GetStringHeight()))
+        title:ClearAllPoints()
+        benefit:ClearAllPoints()
+        local noticeWidth, noticeHeight = nameWidth + gainWidth + 19, lineHeight + 8
+        if noticeWidth <= previewWidth then
+            title:SetPoint("LEFT", notice, "LEFT", 6, progressHeight / 2)
+            benefit:SetPoint("LEFT", title, "RIGHT", 7, 0)
+        else
+            title:SetPoint("TOPLEFT", notice, "TOPLEFT", 6, -4)
+            benefit:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
+            noticeWidth, noticeHeight = math.max(nameWidth, gainWidth) + 12, lineHeight * 2 + 10
+        end
+        notice:SetSize(noticeWidth, noticeHeight + progressHeight)
+        track:SetWidth(noticeWidth)
+        progress:SetWidth(math.floor(noticeWidth * 2 / 3 + .5))
+    end
+
+    local committed = Size()
+    UpdatePreview(committed)
+    local slider = {
+        type = "slider", label = T("item_bars.reminder_font_size"),
+        min = limit.min, max = limit.max, step = 1, default = limit.default, get = Size,
+        set = function(value)
+            local size = rules:NormalizeItemFlyoutSize(field, value)
+            if size == 0 or size == Size() or not IsCurrent() then return end
+            cfg[field] = size == limit.default and 0 or size
+            UpdatePreview(size)
+            local context = GetYAB().ItemBarContext
+            if context and context.RefreshNoticeSize then context:RefreshNoticeSize() end
+        end,
+        onCommit = function()
+            local size = Size()
+            if size == committed or not IsCurrent() then return end
+            committed = size
+            PatchConfigSetSetting(barId, field, cfg[field])
+        end,
+    }
+    local bottom = RenderFieldBlock(parent, { slider }, x, y, width, 1, 4, {
+        bodyWidth = (inline and columnWidth or width) - labelWidth,
+        rowHeight = inline and previewHeight or layout.rowHeight,
+    })
+    notice:SetPoint("LEFT", parent, "TOPLEFT", x + width - previewWidth, (inline and y or bottom) - previewHeight / 2)
+    return inline and bottom or bottom - previewHeight
 end
 
 local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
@@ -4979,7 +5261,7 @@ local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
         return math.abs(y) + (twoColumns and math.max(left:GetHeight(), right:GetHeight()) or left:GetHeight() + right:GetHeight() + 16) + 4
     end
 
-    local layoutFields = {}
+    local layoutFields, refreshFlyoutSize = {}
     local buttonMaximum = barId == "pet" and 10 or 12
     local buttonDefault = barId == "pet" and 10 or 12
     local layoutButtonCount = SpecialSettings:GetLayoutButtonCount(barId, cfg)
@@ -5022,6 +5304,7 @@ local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
             set = function(value)
                 cfg.size = ClampNumber(value, 24, 64, 36)
                 SyncSelectedConfigSnapshot("layout")
+                if refreshFlyoutSize then refreshFlyoutSize() end
             end,
             onCommit = function()
                 PatchConfigSetSetting(
@@ -5158,7 +5441,11 @@ local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
     })
     end
     if selectedGroup == "layout" then
-        y = RenderFieldBlock(parent, layoutFields, x, y, sectionWidth, 2)
+        local hasFlyout = IsSettingSupported(barId, "itemFlyoutSize")
+        y = RenderFieldBlock(parent, layoutFields, x, y, sectionWidth, 2, hasFlyout and 10 or nil)
+        if hasFlyout then
+            y, refreshFlyoutSize = SpecialSettings:RenderItemFlyoutOptions(parent, barId, cfg, x, y, sectionWidth, selectedGroup)
+        end
         return math.abs(y) + 4
     end
 
@@ -5233,7 +5520,14 @@ local function RenderCurrentOptions(parent, cfg, formWidth, onRerender, db)
             y = y - 28
         end
         local height = RenderTextSettingsRows(parent, cfg, barId, x, y, sectionWidth)
-        return math.abs(y) + height + 4
+        y = y - height
+        if IsSettingSupported(barId, "itemFlyoutLabelSize") then
+            y = SpecialSettings:RenderItemFlyoutOptions(parent, barId, cfg, x, y - 10, sectionWidth, selectedGroup)
+        end
+        if barId == "equipmentTools" and IsSettingSupported(barId, "itemReminderFontSize") then
+            y = SpecialSettings:RenderItemReminderOptions(parent, barId, cfg, x, y, sectionWidth)
+        end
+        return math.abs(y) + 4
     end
 
     return math.abs(y) + 4

@@ -19,6 +19,9 @@ local live, preview, sample = Layer(), Layer(), Layer()
 local genericCast = {}
 -- 一条大字和最多三条小字。目标名仅交给原生文字控件，不读回、不测宽。
 local Alerts = { limit = capacity.alert - 1, duration = .16 }
+local timelineInsets = { left = 3, right = 4, gap = 2 }
+local timelineMinFont = 8
+local axisQueuedTextAlpha = .72
 -- 预警不进减益队列。受限的「是否点我」只写给这一格，不能影响其他图标的排列。
 local targetIcon = { kind = "aura" }
 local Unit = YUI.API and YUI.API.Unit
@@ -80,6 +83,7 @@ local function Place(tile, cfg)
         frame:SetPoint("CENTER", screen, "TOPLEFT",
             screen:GetWidth() * cfg.x / (100 * scale), -screen:GetHeight() * cfg.y / (100 * scale))
     end
+    if tile.kind == "timeline" then tile.barPoint = point or "CENTER" end
     -- GUI2 draws inward. Reserve the selected stroke outside the mover
     -- even on hover, without moving icons, labels or drag hit bounds.
     local outline = tile.outline
@@ -236,6 +240,7 @@ local function SkinIcon(slot, cfg, size, visible)
     local w, h = size, size
     if recipe and GUI.GetIconAppearanceSize then w, h = GUI:GetIconAppearanceSize(size, shape) end
     if slot.shape == shape and slot.recipe == recipe and slot.border == border
+        and slot.joinedIcon == slot.useRailCorners
         and slot.iconWidth == w and slot.iconHeight == h and slot.iconVisible == visible then return end
     local host = slot.iconHost or slot.frame
     if slot.iconHost then
@@ -244,6 +249,7 @@ local function SkinIcon(slot, cfg, size, visible)
     end
     icon:SetSize(w, h)
     slot.shape, slot.recipe, slot.border = shape, recipe, border
+    slot.joinedIcon = slot.useRailCorners
     slot.iconWidth, slot.iconHeight, slot.iconVisible = w, h, visible
     if GUI.ApplyIconTexCoord then
         slot.coords = slot.coords or {}
@@ -255,7 +261,7 @@ local function SkinIcon(slot, cfg, size, visible)
             {anchor=icon, width=w, height=h})
     elseif slot.shadow then GUI:HideShapeShadow(slot.shadow) end
     local maskBorder = recipe and border or "none"
-    local asset = GUI.GetIconAppearanceMask and GUI:GetIconAppearanceMask(shape, maskBorder)
+    local asset = not slot.useRailCorners and GUI.GetIconAppearanceMask and GUI:GetIconAppearanceMask(shape, maskBorder)
     if asset and host.CreateMaskTexture then
         if not slot.mask then
             slot.mask = host:CreateMaskTexture()
@@ -430,6 +436,7 @@ local function BuildSlot(parent, kind)
         slot.bar = bar
         bar:SetPoint("RIGHT")
         local bg = Texture(bar, "BACKGROUND")
+        slot.background = bg
         bg:SetAllPoints()
         bg:SetColorTexture(.06, .09, .12, .9)
         GUI:CreateBorder(bar, .08, .1, .12, 1)
@@ -455,11 +462,12 @@ local function BuildSlot(parent, kind)
         slot.fill:SetPoint("TOPLEFT", 1, -1)
         slot.fill:SetPoint("BOTTOMLEFT", 1, 1)
         slot.barWidth = width - 2
+        if not cast then slot.rangeHost = carrier end
         slot.title, slot.timer = Label(carrier, 14, "LEFT"), Label(carrier, 13, "RIGHT")
-        slot.timer:SetPoint("RIGHT", -6, 0)
+        slot.timer:SetPoint("RIGHT", cast and -6 or -timelineInsets.right, 0)
         slot.timer:SetWidth(cast and 55 or 42)
-        slot.title:SetPoint("LEFT", 7, 0)
-        slot.title:SetPoint("RIGHT", slot.timer, "LEFT", -3, 0)
+        slot.title:SetPoint("LEFT", cast and 7 or timelineInsets.left, 0)
+        slot.title:SetPoint("RIGHT", slot.timer, "LEFT", cast and -3 or -timelineInsets.gap, 0)
     end
     return slot
 end
@@ -505,10 +513,10 @@ local function ScaleStep(group, order, from, to, seconds, smoothing)
     anim:SetSmoothing(smoothing)
     anim:SetOrigin("CENTER", 0, 0)
 end
--- 图文各自以中心缩放。受限点名的两层文字共用一个无图标的外框。
+-- 普通提醒各自回弹，点名的两侧图标与文字共用行中心。
 local function NewEntrance(slot, mode, kind)
     local alertPop = mode == "pop" and kind == "alert"
-    local target = alertPop and slot.title or slot.frame
+    local target = alertPop and not slot.pointIcon and slot.title or slot.frame
     local group = target:CreateAnimationGroup()
     if alertPop then
         ScaleStep(group, 1, 1, ALERT_PEAK, POP_RISE, "IN_OUT")
@@ -562,7 +570,7 @@ local function StopEntrance(slot)
     slot.enterRow = nil
 end
 local function PlayEntrance(slot, mode, kind)
-    local key = mode == "pop" and "popGroup" or "fadeGroup"
+    local key = mode == "pop" and (slot.pointIcon and "pointPopGroup" or "popGroup") or "fadeGroup"
     local group = slot[key]
     if group == nil then
         local ok, created = pcall(NewEntrance, slot, mode, kind)
@@ -599,7 +607,443 @@ function Alerts.Reset(slot)
     if slot.shiftAt then slot.shiftGroup:Stop() end
     slot.shiftAt, slot.alertY, slot.alertRow = nil, nil, nil
 end
+-- 时间轴只投影已有进度。装饰与文字共用槽，移动端点跟随原生材质或暂停用的填充。
+local Rail = {}
+do
+    local materials = { line = "YUI Light Line.tga", orbit = "YUI Star Trail.tga", ribbon = "YUI Classic Line.tga" }
+    local function LayerTexture(host, order)
+        local tex = host:CreateTexture(nil, "ARTWORK", nil, order)
+        if GUI.ApplyTexturePixelPolicy then GUI:ApplyTexturePixelPolicy(tex) end
+        return tex
+    end
+    local function Gradient(tex, direction, r, g, b, a, x, y, z, w)
+        if tex.SetGradient and _G.CreateColor then
+            tex:SetTexture("Interface\\Buttons\\WHITE8x8")
+            tex:SetGradient(direction, _G.CreateColor(r, g, b, a), _G.CreateColor(x, y, z, w))
+        else
+            tex:SetColorTexture(r, g, b, a)
+        end
+    end
+    -- 圆角直接裁同一宿主上的各层，不读取原生进度、纹理尺寸或坐标。
+    local function Clip(host, bounds, radius, bits, ...)
+        if bounds.radius == radius and bounds.bits == bits then return end
+        local mask = bounds.railMask
+        if radius <= 0 then
+            if bounds.radius then
+                for i = 1, select("#", ...) do
+                    local layer = select(i, ...)
+                    layer:RemoveMaskTexture(mask)
+                end
+                bounds.radius = nil
+            end
+            return
+        end
+        -- 短填充的有效半径随宽度变化，只在圆角方向变化时重新绑定切片。
+        if not mask or bounds.bits ~= bits then
+            local root = GUI.GetCornerRoot and GUI:GetCornerRoot()
+            if not (root and host.CreateMaskTexture and _G.Enum and Enum.UITextureSliceMode) then return end
+            if not mask then
+                mask = host:CreateMaskTexture()
+                bounds.railMask = mask
+                if GUI.ApplyTexturePixelPolicy then GUI:ApplyTexturePixelPolicy(mask) end
+                mask:SetAllPoints(bounds)
+            end
+            if mask:SetTexture(root .. "mask-4-" .. bits .. ".tga", "CLAMP", "CLAMP", "LINEAR") == false then return end
+            mask:SetTextureSliceMargins(4, 4, 4, 4)
+            mask:SetTextureSliceMode(Enum.UITextureSliceMode.Stretched)
+        end
+        mask:SetScale(radius / 4)
+        if not bounds.radius then
+            for i = 1, select("#", ...) do
+                local layer = select(i, ...)
+                layer:AddMaskTexture(mask)
+            end
+        end
+        bounds.radius, bounds.bits = radius, bits
+    end
+    function Rail.Icon(slot, tile, cfg)
+        -- 默认圆角图标在零间距时与横条共享直边。明确指定的皮肤仍完整交给图标系统。
+        local use = (slot.vertical or slot.styled) and not cfg.skin and (cfg.shape or "roundedSquare") == "roundedSquare"
+            and GUI.GetCornerRoot and GUI:GetCornerRoot() and slot.frame.CreateMaskTexture and _G.Enum and Enum.UITextureSliceMode
+        local radius = use and min(cfg.barRadius or 6, floor(tile.rowHeight / 2)) or 0
+        local bits = slot.styled and tile.iconGap == 0 and 5 or 15
+        Clip(slot.frame, slot.icon, radius, bits, slot.icon)
+        slot.useRailCorners = use and (radius == 0 or slot.icon.radius ~= nil) or nil
+        if slot.warning then Rail.WarningStyle(slot, tile, cfg) end
+    end
+    function Rail.WarningStyle(slot, tile, cfg)
+        local w = slot.warning
+        local curve = min(cfg.barRadius or 6, floor(tile.rowHeight / 2))
+        Clip(w.pulse, w.pulse, curve, 15, w.leftLight, w.rightLight, w.topLight, w.bottomLight)
+        if slot.bar and (tile.iconGap > 0 or slot.offsetIcon) and not w.iconRim then
+            w.iconRim = Texture(w.frame, "OVERLAY")
+            w.iconRim:SetAllPoints(slot.icon)
+        end
+    end
+    local function Plate(slot, ready)
+        local plate = slot.plate
+        if slot.timelineCfg.axisTextBackground == false then
+            if plate then plate:Hide() end
+            return
+        end
+        if not plate then
+            plate = Texture(slot.frame, "BACKGROUND")
+            slot.plate = plate
+            plate:SetAlpha(slot.queued and axisQueuedTextAlpha or 1)
+        end
+        plate:Show()
+        local left = slot.captionLeft
+        if plate.left ~= left then
+            plate:ClearAllPoints()
+            if left then
+                plate:SetPoint("TOPRIGHT", slot.icon, "TOPLEFT", 4, -3)
+                plate:SetPoint("BOTTOMLEFT", slot.frame, "BOTTOMLEFT", 0, 3)
+            else
+                plate:SetPoint("TOPLEFT", slot.icon, "TOPRIGHT", -4, -3)
+                plate:SetPoint("BOTTOMRIGHT", slot.frame, "BOTTOMRIGHT", 0, 3)
+            end
+        elseif plate.color == slot.alertColor and plate.ready == ready then return end
+        plate.left, plate.color, plate.ready = left, slot.alertColor, ready
+        local r,g,b = .04,.05,.10
+        if ready then
+            local x,y,z = RGB(slot.alertColor)
+            r,g,b = r+.22*x,g+.18*y,b+.13*z
+        end
+        Gradient(plate,"HORIZONTAL",r,g,b,left and 0 or .82,r,g,b,left and .82 or 0)
+    end
+    local function NewArt(slot)
+        local host = slot.rangeHost
+        local a = { track = LayerTexture(host,-7), fill = LayerTexture(host,-4),
+            grain = LayerTexture(host,-3), gloss = LayerTexture(host,-2), tip = LayerTexture(host,-1),
+            edge = LayerTexture(host,1), core = LayerTexture(host,2) }
+        slot.art = a
+        a.track:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 1, 1)
+        a.track:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -1, 1)
+        a.grain:SetAllPoints(a.fill)
+        a.gloss:SetAllPoints(a.fill)
+        a.tip:SetPoint("TOPRIGHT", a.fill, "TOPRIGHT")
+        a.tip:SetPoint("BOTTOMRIGHT", a.fill, "BOTTOMRIGHT")
+        a.edge:SetPoint("CENTER", a.fill, "RIGHT")
+        a.core:SetPoint("CENTER", a.edge, "CENTER")
+        a.edge:SetColorTexture(1, 1, 1, 1)
+        if slot.timer then
+            a.badge = LayerTexture(host,3)
+            a.badge:SetAllPoints(slot.timer)
+            Clip(host, a.badge, 4, 15, a.badge)
+            a.badge:Hide()
+        end
+        Gradient(a.gloss, "VERTICAL", .03,.01,.12,.28, 1,1,1,.21)
+        Gradient(a.tip, "HORIZONTAL", 1,1,1,0, 1,1,1,.94)
+        return a
+    end
+    function Rail.Edge(slot)
+        local a = slot.art
+        local anchor = slot.boundAt and slot.driver:GetStatusBarTexture() or slot.fill
+        if a.anchor == anchor then return end
+        a.anchor = anchor
+        a.fill:ClearAllPoints()
+        a.fill:SetPoint("TOPLEFT", a.track, "TOPLEFT")
+        a.fill:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT")
+    end
+    local function Point(tex, width, height, diamond)
+        tex:SetSize(width, height)
+        if tex.SetVertexOffset then
+            local d = diamond and width * .5 or 0
+            tex:SetVertexOffset(1, d, 0)
+            tex:SetVertexOffset(2, 0, d)
+            tex:SetVertexOffset(3, 0, -d)
+            tex:SetVertexOffset(4, -d, 0)
+        end
+    end
+    local function PaintArt(slot, ready)
+        local a = slot.art
+        local palette = HUD:RaidBarPalette(slot.timelineCfg)
+        local from, to = palette.from, palette.to
+        if ready then from, to = slot.alertColor, slot.alertColor end
+        if a.from == from and a.to == to and a.ready == ready then return end
+        a.from, a.to, a.ready = from, to, ready
+        local r,g,b = RGB(from)
+        local x,y,z = RGB(to)
+        if ready then
+            r,g,b = r*.59,g*.37,b*.22
+            x,y,z = .35+.65*x,.35+.65*y,.35+.65*z
+        end
+        Gradient(a.fill, "HORIZONTAL", r,g,b,1, x,y,z,1)
+        a.core:SetColorTexture(x,y,z,1)
+    end
+    function Rail.Style(slot, tile, cfg)
+        local active = cfg.barStyle == "full" or cfg.barStyle == "split"
+        local host, a = slot.rangeHost, slot.art
+        if not active and not slot.styled then return end
+        if active ~= slot.styled then
+            slot.styled = active
+            slot.bandReady = nil
+            if GUI.SetBorderShown then GUI:SetBorderShown(slot.bar, not active) end
+            if a then
+                a.track:SetShown(active)
+                a.fill:SetShown(active)
+                a.gloss:SetShown(active)
+                a.badge:Hide()
+            end
+        end
+        if not active then
+            slot.background:SetColorTexture(.06, .09, .12, .9)
+            a.bg = nil
+            Clip(slot.bar, slot.background, 0, 0, slot.background)
+            slot.timer:ClearAllPoints()
+            slot.timer:SetPoint("RIGHT", -timelineInsets.right, 0)
+            slot.timer:SetJustifyH("RIGHT")
+            slot.title:ClearAllPoints()
+            slot.title:SetPoint("LEFT", timelineInsets.left, 0)
+            slot.title:SetPoint("RIGHT", slot.timer, "LEFT", -timelineInsets.gap, 0)
+            a.grain:Hide()
+            a.tip:Hide()
+            a.edge:Hide()
+            a.core:Hide()
+            return
+        end
+        Rail.ApplyArt(slot, tile, cfg)
+        a = slot.art
+        a.timerWidth, a.badgeWidth = tile.timerWidth, tile.badgeWidth
+        slot.title:ClearAllPoints()
+        slot.title:SetPoint("LEFT", host, "LEFT", timelineInsets.left, a.lift)
+        slot.title:SetPoint("RIGHT", slot.timer, "LEFT", -timelineInsets.gap, 0)
+    end
+    -- 只画条身，倒计时来源、文字和示警时机由各模块负责。
+    function Rail.ApplyArt(slot, tile, cfg)
+        local host, a = slot.rangeHost, slot.art or NewArt(slot)
+        local split, finish = cfg.barStyle == "split", cfg.barFinish or "line"
+        local height = split and (cfg.stripHeight or 7) or tile.rowHeight - 2
+        local radius = min(cfg.barRadius or 6, floor(tile.rowHeight / 2))
+        local bits = tile.iconGap == 0 and 10 or 15
+        local cap = min(radius, height * .5)
+        a.track:SetHeight(height)
+        Clip(slot.bar, slot.background, radius, bits, slot.background)
+        Clip(host, a.track, cap, bits, a.track)
+        Clip(host, a.fill, cap, bits, a.fill, a.grain, a.gloss, a.tip)
+        local palette = HUD:RaidBarPalette(cfg)
+        if a.bg ~= palette.bg then
+            local r,g,b = RGB(palette.bg)
+            slot.background:SetColorTexture(.34*r,.34*g,.34*b,.94)
+            Gradient(a.track, "VERTICAL", .64*r,.64*g,.64*b,.98, .36*r,.36*g,.36*b,.98)
+            a.bg = palette.bg
+        end
+        if a.finish ~= finish then
+            a.finish = finish
+            local path = YUI.Assets and YUI.Assets.Bundle and YUI.Assets:Bundle("sharedmedia-statusbars", materials[finish])
+            a.material = path and a.grain:SetTexture(path) ~= false
+        end
+        local shine = palette.shine * .01
+        a.grain:SetShown(a.material and shine > 0 or false)
+        a.grain:SetAlpha(.46 * shine)
+        a.gloss:SetAlpha(shine)
+        a.tip:SetShown(shine > 0)
+        a.tip:SetAlpha(shine)
+        a.tip:SetWidth(a.fill.radius and (split and 12 or 19) or 1)
+        a.edge:SetShown(split)
+        a.core:SetShown(split and finish ~= "ribbon")
+        if split then
+            local size = min(16, height + 6)
+            Point(a.edge, finish == "ribbon" and 2 or size, size, finish ~= "ribbon")
+            Point(a.core, size - 3, size - 3, true)
+        end
+        a.lift = split and floor((height + 2) / 2) or 0
+    end
+    function Rail.Band(slot, band, width)
+        local track = slot.styled and slot.art.track
+        if not slot.bandPlaced or slot.bandTrack ~= track then
+            slot.bandPlaced = true
+            slot.bandTrack = track
+            band:ClearAllPoints()
+            local anchor, offset = track or slot.rangeHost, track and 0 or 1
+            band:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", -offset, -offset)
+            band:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", -offset, offset)
+            if band.SetDrawLayer then band:SetDrawLayer("ARTWORK", track and -6 or 0) end
+        end
+        Clip(slot.rangeHost, band, track and min(track.radius or 0, width) or 0, 10, band)
+    end
+
+    local function WarningGlowBounds(w, left, right, width)
+        local pulse = w.pulse
+        w.topLight:SetPoint("TOPLEFT", pulse, "TOPLEFT", left, 0)
+        w.topLight:SetPoint("TOPRIGHT", pulse, "TOPRIGHT", right, 0)
+        w.bottomLight:SetPoint("BOTTOMLEFT", pulse, "BOTTOMLEFT", left, 0)
+        w.bottomLight:SetPoint("BOTTOMRIGHT", pulse, "BOTTOMRIGHT", right, 0)
+        w.leftLight:SetPoint("TOPLEFT", pulse, "TOPLEFT", left, 0)
+        w.leftLight:SetPoint("BOTTOMLEFT", pulse, "BOTTOMLEFT", left, 0)
+        w.rightLight:SetPoint("TOPRIGHT", pulse, "TOPRIGHT", right, 0)
+        w.rightLight:SetPoint("BOTTOMRIGHT", pulse, "BOTTOMRIGHT", right, 0)
+        w.leftLight:SetWidth(width)
+        w.rightLight:SetWidth(width)
+    end
+    function Rail.PrepareWarning(slot)
+        local frame = Box(slot.frame, 1, 1)
+        local pulse = Box(frame, 1, 1)
+        pulse:SetAllPoints(frame)
+        local w = { frame=frame, pulse=pulse, rim=LayerTexture(frame,0), light=LayerTexture(pulse,0) }
+        -- 四侧向行内渐隐，零行距时也不把光晕画到相邻技能上。
+        w.leftLight, w.rightLight = LayerTexture(pulse,-1), LayerTexture(pulse,-1)
+        w.topLight, w.bottomLight = LayerTexture(pulse,-1), LayerTexture(pulse,-1)
+        w.topLight:SetHeight(4)
+        w.bottomLight:SetHeight(4)
+        WarningGlowBounds(w, 0, 0, 34)
+        slot.warning = w
+        frame:Hide()
+        w.rim:SetAllPoints(frame)
+        w.light:SetAllPoints(frame)
+        if slot.rangeHost then frame:SetFrameLevel(slot.rangeHost:GetFrameLevel() + 1) end
+        if pulse.CreateAnimationGroup then
+            local group = pulse:CreateAnimationGroup()
+            if group.SetLooping then
+                group:SetLooping("BOUNCE")
+                local fade = group:CreateAnimation("Alpha")
+                fade:SetFromAlpha(1)
+                fade:SetToAlpha(.02)
+                fade:SetSmoothing("IN_OUT")
+                w.group, w.fade = group, fade
+            end
+        end
+    end
+    function Rail.Stop(slot)
+        local w = slot.warning
+        if not w or not w.active then return end
+        if w.running then w.group:Stop(); w.running = nil end
+        w.active = nil
+        w.frame:Hide()
+    end
+    local function WarningRing(texture, host, radius, vertical, fallbackAlpha)
+        local rounded = GUI.ApplyControlSlice and GUI:ApplyControlSlice(texture, "ring", radius, 1)
+        if vertical then
+            -- 没有圆角描边素材时，用细边框保留警示轮廓。
+            texture:SetShown(not not rounded)
+            if not rounded then GUI:CreateBorder(host, 1, 1, 1, 1) end
+            if host.gui2Borders then GUI:SetBorderShown(host, not rounded) end
+        elseif not rounded then
+            texture:SetColorTexture(1, 1, 1, fallbackAlpha)
+        end
+    end
+    local function Warn(slot)
+        local w = slot.warning
+        local cfg, anchor = slot.timelineCfg, slot.frame
+        local radius = max(2, min(cfg.barRadius or 6, floor(slot.iconSize / 2)))
+        local r,g,b = RGB(slot.alertColor)
+        if w.radius ~= radius then
+            w.radius = radius
+            if slot.vertical then w.color = nil end
+            WarningRing(w.rim, w.frame, radius, slot.vertical, .13)
+            WarningRing(w.light, w.pulse, radius, slot.vertical, .16)
+        end
+        if w.color ~= slot.alertColor then
+            w.color = slot.alertColor
+            w.rim:SetVertexColor(r,g,b,.96)
+            w.light:SetVertexColor(.66+.34*r,.66+.34*g,.66+.34*b,1)
+            if slot.vertical and w.frame.gui2Borders then GUI:SetBorderColor(w.frame, r, g, b, .96) end
+            if slot.vertical and w.pulse.gui2Borders then GUI:SetBorderColor(w.pulse, .66+.34*r, .66+.34*g, .66+.34*b, 1) end
+            Gradient(w.leftLight,"HORIZONTAL",r,g,b,.48,r,g,b,0)
+            Gradient(w.rightLight,"HORIZONTAL",r,g,b,0,r,g,b,.48)
+            Gradient(w.topLight,"VERTICAL",r,g,b,0,r,g,b,.52)
+            Gradient(w.bottomLight,"VERTICAL",r,g,b,.52,r,g,b,0)
+        end
+        -- 竖轴描边包住整行，渐变从图标边缘向文字区展开。
+        local pad = slot.vertical and slot.captionWidth > 0 and min(0, slot.captionWidth + 6 - slot.columnWidth) or 0
+        if slot.vertical then
+            local glowWidth = min(34, slot.columnWidth + 8 + pad)
+            if w.glowWidth ~= glowWidth or w.glowIconSize ~= slot.iconSize or w.left ~= slot.captionLeft then
+                local inset = slot.iconSize
+                WarningGlowBounds(w, slot.captionLeft and 0 or inset, slot.captionLeft and -inset or 0, glowWidth)
+                w.glowWidth, w.glowIconSize = glowWidth, inset
+            end
+        end
+        local apart = slot.bar and ((cfg.iconGap or 4) > 0 or slot.offsetIcon == true)
+        if apart then anchor = slot.bar end
+        if w.pad ~= pad or w.left ~= slot.captionLeft or w.anchor ~= anchor then
+            w.pad, w.left, w.anchor = pad, slot.captionLeft, anchor
+            w.frame:ClearAllPoints()
+            w.frame:SetPoint("TOPLEFT", anchor, "TOPLEFT", w.left and -pad or 0, 0)
+            w.frame:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", w.left and 0 or pad, 0)
+        end
+        if w.iconRim then
+            w.iconRim:SetShown(apart)
+            if apart then
+                if w.iconRadius ~= radius and GUI.ApplyControlSlice then
+                    GUI:ApplyControlSlice(w.iconRim, "ring", radius, 1)
+                    w.iconRadius = radius
+                end
+                w.iconRim:SetVertexColor(r,g,b,1)
+            end
+        end
+        local period = cfg.alertPeriod or 14
+        local animate = w.group and not slot.noGlow and (cfg.alertMode or "pulse") == "pulse"
+        if w.running and (not animate or period ~= w.running) then w.group:Stop(); w.running = nil end
+        w.active = true
+        w.frame:Show()
+        w.pulse:SetShown(cfg.alertMode ~= "edge")
+        if animate and not w.running then
+            w.fade:SetDuration(period * .05)
+            w.group:Play()
+            w.running = period
+        end
+    end
+    -- 两个模块共用绘制函数，槽位、遮罩、配色和动画实例都留在各自的行上。
+    HUD.TimerBarArt = {
+        Apply = Rail.ApplyArt, Paint = PaintArt, Clip = Clip,
+        PrepareWarning = Rail.PrepareWarning, WarningStyle = Rail.WarningStyle, Warn = Warn, Stop = Rail.Stop,
+    }
+    function Rail.Ready(slot, ready, warning)
+        if warning and slot.warning and View.surface:IsVisible() then
+            Warn(slot)
+        else
+            Rail.Stop(slot)
+        end
+        if slot.vertical then
+            local cfg = slot.timelineCfg
+            if cfg then
+                Plate(slot, ready)
+                Style(slot.timer, cfg.outline, ready and floor(slot.iconSize * .78) or slot.timerSize,
+                    cfg.texts and cfg.texts.timer)
+            end
+            if ready and not slot.timer.raidCustomColor then
+                local r,g,b = RGB(slot.alertColor)
+                slot.timer:SetTextColor(.5+.5*r,.5+.5*g,.5+.5*b)
+            end
+            return "!"
+        end
+        if not slot.styled then
+            local waitWidth = ready and slot.classicWaitWidth
+            slot.timer:SetWidth(waitWidth or slot.classicTimerWidth)
+            return ready and (waitWidth and T("anytime") or "!")
+        end
+        PaintArt(slot, ready)
+        local a = slot.art
+        local badge = ready and slot.badgeX
+        local timer = slot.timer
+        timer:ClearAllPoints()
+        timer:SetJustifyH(badge and "CENTER" or "RIGHT")
+        timer:SetWidth(badge and a.badgeWidth or a.timerWidth)
+        if badge then
+            timer:SetPoint("LEFT", slot.rangeHost, "LEFT", badge, a.lift)
+            local r,g,b = RGB(slot.alertColor)
+            a.badge:SetColorTexture(.19+.81*r,.19+.81*g,.19+.81*b,1)
+            if not timer.raidCustomColor then
+                if .2126*r + .7152*g + .0722*b > .36 then timer:SetTextColor(.12,.06,.02)
+                else timer:SetTextColor(1,1,1) end
+            end
+        else
+            timer:SetPoint("RIGHT", slot.rangeHost, "RIGHT", -timelineInsets.right, a.lift)
+        end
+        a.badge:SetShown(badge and true or false)
+        return badge and slot.badgeText or ""
+    end
+end
+
+
 local function StopSlot(slot)
+    if slot.barKey then
+        Alerts.Reset(slot)
+        slot.barKey, slot.barWave, slot.barY = nil, nil, nil
+    end
+    if slot.warning then Rail.Stop(slot) end
+    slot.timelineCfg = nil
     StopEntrance(slot)
     if slot.alertRow then
         Alerts.Reset(slot)
@@ -742,17 +1186,48 @@ end
 
 local AXIS_SECONDS = 30
 local AXIS_GRACE = .5
+-- 右端色带的左边界是倒数归零点，右边界是收条时刻。只在绑定变化时布局，
+-- 保留原材质与原生填充，用整高分界线标出警戒起点。
+local function RangeBand(slot, row)
+    local band = slot.band
+    if not row.closesAt then
+        if band and slot.bandWidth then
+            band:Hide()
+            slot.bandLine:Hide()
+            slot.bandWidth = nil
+        end
+        return
+    end
+    local width = min(slot.barWidth, max(1, floor(slot.barWidth * (row.closesAt - row.opensAt) / row.span + .5)))
+    if not band then
+        band = Texture(slot.rangeHost)
+        slot.band = band
+        local line = Texture(slot.rangeHost)
+        line:SetPoint("TOPLEFT", band, "TOPLEFT")
+        line:SetPoint("BOTTOMLEFT", band, "BOTTOMLEFT")
+        line:SetWidth(1)
+        line:SetColorTexture(1, .86, .53, .92)
+        slot.bandLine = line
+    end
+    Rail.Band(slot, band, width)
+    if width == slot.bandWidth then return end
+    slot.bandWidth = width
+    band:SetWidth(width)
+    band:Show()
+    slot.bandLine:Show()
+end
 local function Progress(slot, row, frozen, clock)
+    if slot.rangeHost then RangeBand(slot, row) end
     local driver = slot.driver
     if not driver then return end
-    local span = row.span
-    if not frozen and row.at and span and span > 0 and slot.stalledAt ~= row.at then
-        if slot.boundAt == row.at and (slot.boundSpan == span or row.timeline and not row.startedAt) then return end
+    local span, finish = row.span, row.closesAt or row.at
+    if not frozen and finish and span and span > 0 and slot.stalledAt ~= finish then
+        if slot.boundAt == finish and (slot.boundSpan == span or row.timeline and not row.startedAt) then return end
         slot.stalledAt = nil
         local duration = slot.duration
-        if pcall(duration.SetTimeFromStart, duration, row.at - span, span, 1)
+        if pcall(duration.SetTimeFromStart, duration, finish - span, span, 1)
             and GUI:BindCastTimer(driver, duration, false) then
-            slot.boundAt, slot.boundSpan = row.at, span
+            slot.boundAt, slot.boundSpan = finish, span
             if row.timeline and driver.GetValue then slot.checkFillAt = clock + .25 end
             slot.fill:Hide()
             driver:Show()
@@ -795,15 +1270,17 @@ local function Duration(slot, row, clock, frozen)
 end
 -- 仅在跨过阈值时切换。已有的发光样式和指定数字颜色优先。
 local nearGlow = { glowAppearance = { style = "soft", alpha = .55 } }
-local function AxisUrgency(slot, left)
-    local level = left and left <= 3 and 2 or left and left <= 5 and 1 or 0
+local function AxisUrgency(slot, left, cueLead)
+    -- 提前变红的行不延长发光。第 3 档只变色，避免多技能同时亮起。
+    local red = left and left <= 3 + (cueLead or 0)
+    local level = left and left <= 5 and (red and 2 or 1) or red and 3 or 0
     if slot.urgency == level then return end
     slot.urgency = level
     if slot.autoGlow then
-        if level > 0 then Glow(slot, nearGlow, 1, .71, .28) else StopGlow(slot) end
+        if level == 1 or level == 2 then Glow(slot, nearGlow, 1, .71, .28) else StopGlow(slot) end
     end
     if not slot.timer.raidCustomColor then
-        if level == 2 then slot.timer:SetTextColor(1, .27, .22)
+        if level >= 2 then slot.timer:SetTextColor(1, .27, .22)
         else slot.timer:SetTextColor(1, 1, 1) end
     end
 end
@@ -812,15 +1289,23 @@ end
 local function AxisClockReceipt(row,state,ms)
     local ctx = HUD.RaidContext
     local c = ctx and ctx.capture
-    local axis = c and c.axis and c.axis[row.key]
+    local axis = c and c.axis and (c.axis[row.key] or row.receiptAxis)
     if axis and ctx.RecordDisplay then
         ctx:RecordDisplay(c,axis.index,5,state,axis.id,row.receiptSlot,ms)
     end
 end
 local function PaintTime(slot, kind, row, clock)
     if not slot.timer then return end
-    local left = row.at and max(0, row.at - clock)
-    if slot.vertical then AxisUrgency(slot, left) end
+    local due = row.countdownAt or row.opensAt or row.at
+    local left = due and max(0, due - clock)
+    local ready = (row.opensAt or row.holdUntil) and left == 0
+    -- 有缓冲区按原起点警示。普通倒数最后三秒只点亮警示，继续显示数字。
+    local inWindow = row.countdownAt and clock >= row.opensAt or ready
+    local warning = inWindow or kind == "timeline" and not (row.opensAt or row.holdUntil) and left and left <= 3
+    if slot.vertical then
+        local lead = row.countdownAt and max(0, row.opensAt - clock) or left
+        AxisUrgency(slot, not ready and lead or nil, row.cueLead)
+    end
     if kind == "ring" and row.item.impactDelay and left and left <= row.item.impactDelay + 1e-7 and not slot.impact then
         slot.impact = true
         slot.detail:SetText(T("squallImpact"))
@@ -828,14 +1313,31 @@ local function PaintTime(slot, kind, row, clock)
     local decimal = left and (left <= 9 or kind == "timeline" and not slot.vertical)
     -- Subtract only floating-point noise at an exact display boundary.
     local value = left and ceil(left * (decimal and 10 or 1) - 1e-7)
-    if slot.value ~= value or slot.decimal ~= decimal then
-        slot.value, slot.decimal = value, decimal
-        local text = value and NumberText(decimal and value / 10 or value, decimal) or ""
+    if slot.value ~= value or slot.decimal ~= decimal or slot.ready ~= ready or slot.warningOn ~= warning then
+        if kind == "timeline" and (slot.ready ~= ready or slot.warningOn ~= warning or slot.value == false) then
+            slot.waitText = Rail.Ready(slot, ready, warning)
+        end
+        slot.warningOn = warning
+        slot.value, slot.decimal, slot.ready = value, decimal, ready
+        local text = ready and slot.waitText
+            or value and NumberText(decimal and value / 10 or value, decimal) or ""
+        if row.opensAt and slot.band and slot.bandReady ~= inWindow then
+            slot.bandReady = inWindow
+            if slot.styled then
+                local r,g,b = RGB(slot.alertColor)
+                slot.band:SetColorTexture(r,g,b,inWindow and .53 or .32)
+                slot.bandLine:SetColorTexture(.45+.55*r,.45+.55*g,.45+.55*b,.94)
+            else
+                slot.band:SetColorTexture(1, .68, .20, inWindow and .36 or .18)
+                slot.bandLine:SetColorTexture(1, .86, .53, .92)
+            end
+        end
         if kind == "cast" and value then text = string.format(T("seconds"), text) end
         slot.timer:SetText(text)
         if row.receiptSlot then
             local gap = clock-row.receiptAt
-            if gap > (decimal and row.receiptDecimal and .45 or 1.5) then AxisClockReceipt(row,17,gap*1000) end
+            if not row.receiptReady and gap > (decimal and row.receiptDecimal and .45 or 1.5) then AxisClockReceipt(row,17,gap*1000) end
+            row.receiptReady = ready
             row.receiptAt,row.receiptDecimal = clock,decimal
         end
     end
@@ -848,10 +1350,12 @@ local function PaintTime(slot, kind, row, clock)
             if row.receiptSlot then AxisClockReceipt(row,16) end
             EndBar(slot)
             slot.fill:Show()
+            if slot.styled then Rail.Edge(slot) end
         end
     end
     if slot.fill and not slot.boundAt then
-        local fraction = left and row.span and 1 - min(1, left / row.span) or 0
+        local remaining = row.closesAt and max(0, row.closesAt - clock) or left
+        local fraction = remaining and row.span and 1 - min(1, remaining / row.span) or 0
         local width = max(.01, floor(slot.barWidth * fraction + .5))
         if width ~= slot.width then slot.width = width; slot.fill:SetWidth(width) end
     end
@@ -889,7 +1393,8 @@ local function Accent(slot, kind, cfg, index)
     end
     if not slot.autoGlow then Glow(slot, cfg, r, g, b) end
     if slot.fill then
-        local alpha = cfg.bold and .82 or .56
+        -- 首领时间轴的透明度已由组件控制。原生计时和暂停预览使用同一填充色。
+        local alpha = slot.styled and 0 or kind == "timeline" and 1 or (cfg.bold and .82 or .56)
         if slot.material then slot.fill:SetVertexColor(r, g, b, alpha)
         else slot.fill:SetColorTexture(r, g, b, alpha) end
         if slot.driver then slot.driver:SetStatusBarColor(r, g, b, alpha) end
@@ -910,6 +1415,9 @@ local function Accent(slot, kind, cfg, index)
     else
         TintText(slot.title, texts and texts.title, kind == "alert" and r or nil, g, b)
     end
+    if slot.styled and cfg.color == "#67ddec" then
+        r, g, b = 1, index == 1 and .84 or 1, index == 1 and .56 or 1
+    end
     TintText(slot.timer, texts and texts.timer, kind == "timeline" and not slot.vertical and r or nil, g, b)
     TintText(slot.detail, texts and texts.detail)
     TintText(slot.count, texts and texts.count)
@@ -921,6 +1429,50 @@ local typeColors = {
 local function BarHeight(cfg, height)
     return max(height, TextSize(cfg, "title", 0) + 4, TextSize(cfg, "timer", 0) + 4)
 end
+function Rail.Height(cfg)
+    if cfg.barStyle == "split" then
+        return max(TextSize(cfg, "title", 14), TextSize(cfg, "timer", 13)) + 10 + (cfg.stripHeight or 7)
+    end
+    return BarHeight(cfg, cfg.rowHeight or 24)
+end
+
+-- 轴的位置只由布局决定。编辑器、全局移动框与实战共用同一套尺寸。
+-- 小样按本张卡片的技能总数留位，不看这一帧有多少技能入轴、排队或到期。
+function Rail.AxisSize(cfg, sampleCount)
+    local size, width = cfg.axisSize or 32, cfg.axisWidth or 148
+    local step = BarHeight(cfg, size) + (cfg.rowGap or 6)
+    local lanes = sampleCount and min(sampleCount, capacity.timeline) or capacity.timeline
+    local length = max(sampleCount and 86 or cfg.axisLength or 240, (lanes - 1) * step)
+    local head = step * (sampleCount and min(2, sampleCount) or 2) + 8
+    return size, width, step, length, head
+end
+
+-- 全局编辑只量占位范围，不创建演示技能、订阅战斗事件或启动倒计时。
+function View:GetLayoutPreviewSize(kind, cfg)
+    local w, h
+    if kind == "aura" then
+        local size, height, cols, gap = AuraSize(cfg)
+        w, h = cols * (size + gap) - gap, height
+    elseif kind == "ring" then
+        w, h = cfg.diameter + 7, cfg.diameter + 7
+    elseif kind == "cast" then
+        h = BarHeight(cfg, cfg.rowHeight)
+        w = cfg.barWidth + (cfg.detail and h + cfg.iconGap or 0)
+    elseif kind == "timeline" then
+        if cfg.mode == "axis" then
+            local size, width, _, length, head = Rail.AxisSize(cfg)
+            w, h = width + size + 8, length + size + head
+        else
+            local line = Rail.Height(cfg)
+            w, h = cfg.barWidth + line + cfg.iconGap, capacity.timeline * (line + cfg.rowGap) - cfg.rowGap
+        end
+    else
+        local font = TextSize(cfg, "title", cfg.bold and 32 or 28)
+        w, h = cfg.iconSize + font * 6, max(font + 8, cfg.iconSize + 2)
+    end
+    return (w + 4) * cfg.size / 100, (h + 4) * cfg.size / 100
+end
+
 local function ConfigureComponent(slot, kind, cfg, small)
     if kind == "aura" then
         local w, h = AuraSize(cfg)
@@ -969,17 +1521,53 @@ local function AlertTime(slot, clock)
     slot.tenths = tenths
     slot.digits:SetText(tenths > 0 and NumberText(tenths / 10, true) or "")
 end
+
+function Alerts.PointIconID(icon)
+    if not (_G.issecretvalue and _G.issecretvalue(icon)) and type(icon) == "number" and icon > 0 then return icon end
+end
+
+function Alerts.LayoutPointIcons(slot, icon, font)
+    local left, right = slot.pointLeft, slot.pointRight
+    if not icon then
+        left:Hide()
+        right:Hide()
+        slot.pointIcon, slot.pointFont, slot.pointWidth = nil, nil, nil
+        return 0
+    end
+    if slot.pointIcon == icon and slot.pointFont == font then return slot.pointWidth end
+    local size = floor(font * .9 + .5)
+    if not left then
+        left, right = Icon(slot.frame, size), Icon(slot.frame, size)
+        slot.pointLeft, slot.pointRight = left, right
+    end
+    local gap, lift = max(4, floor(font * .24 + .5)), max(1, floor(font * .08 + .5))
+    left:ClearAllPoints()
+    right:ClearAllPoints()
+    left:SetPoint("RIGHT", slot.title, "LEFT", -gap, lift)
+    right:SetPoint("LEFT", slot.title, "RIGHT", gap, lift)
+    left:SetSize(size, size)
+    right:SetSize(size, size)
+    left:SetTexture(icon)
+    right:SetTexture(icon)
+    left:Show()
+    right:Show()
+    slot.pointIcon, slot.pointFont, slot.pointWidth = icon, font, 2 * (size + gap)
+    return slot.pointWidth
+end
+
 local function AlertLine(slot, row, cfg, clock)
     local title, icon = slot.title, slot.iconHost
     local font = title.raidTextStyle.size
     local extra = 0
     slot.alertEnd = row.countdown and row.at or nil
-    -- 点名行和原生姓名采用相同的纯文字布局。这条分支只量公开的示例或本人提示。
+    local pointIcon = row.targetMode and Alerts.PointIconID(row.icon) or nil
+    local pointWidth = (pointIcon or slot.pointIcon) and Alerts.LayoutPointIcons(slot, pointIcon, font) or 0
+    -- 只量公开的示例或本人提示。受限姓名另由原生文字控件显示。
     if row.targetMode then
         if slot.digits then slot.digits:Hide() end
         title:ClearAllPoints()
         title:SetPoint("CENTER", slot.frame, "CENTER")
-        slot.frame:SetSize(max(150, title:GetStringWidth()+8), font+8)
+        slot.frame:SetSize(max(150, title:GetStringWidth() + pointWidth + 8), font + 8)
         return
     end
     -- 图文独立锚定。即使图标位移不可用，两侧也要留够放大空间。
@@ -1040,11 +1628,17 @@ local function BindSoulHint(slot, cfg, show)
     TintText(slot.soulHint, nil, RGB(cfg.color))
     slot.soulHint:Show()
 end
+-- 受限姓名及设置页标题使用原生行高，格式串只包含公开内容。
+function Alerts.TargetCaption(icon, text)
+    if not Alerts.PointIconID(icon) then return text end
+    local texture = ("|T%d:0:0:0:1|t"):format(icon)
+    return texture .. " " .. text .. " " .. texture
+end
 local function Bind(slot, kind, row, cfg, index, clock, frozen, compact)
     local texts = cfg.texts
     local small = row.smallText or compact
     Style(slot.title, cfg.outline, kind == "alert" and (cfg.bold and 32 or 28) or nil,
-        texts and texts.title, small and SmallSize(cfg, row.targetMode == "all"),
+        texts and texts.title, kind == "timeline" and row.titleCap or small and SmallSize(cfg, row.targetMode == "all"),
         kind == "alert" and cfg.entrance == "pop" or nil)
     ConfigureComponent(slot, kind, cfg, small)
     if slot.icon then
@@ -1058,7 +1652,8 @@ local function Bind(slot, kind, row, cfg, index, clock, frozen, compact)
     local fontSize = slot.vertical and slot.timerSize
         or kind == "ring" and min(40, max(16, floor((slot.diameter - 2 * slot.thickness) * .35)))
         or kind == "aura" and min(22, max(11, floor((cfg.iconSize or 45) * .39)))
-    Style(slot.timer, cfg.outline, fontSize or nil, texts and texts.timer)
+    Style(slot.timer, cfg.outline, fontSize or nil, texts and texts.timer,
+        kind == "timeline" and not slot.vertical and slot.timerFontCap or nil)
     Style(slot.count, cfg.outline, nil, texts and texts.count)
     Style(slot.detail, cfg.outline, nil, texts and texts.detail)
     if slot.title and row ~= genericCast then
@@ -1081,6 +1676,7 @@ local function Bind(slot, kind, row, cfg, index, clock, frozen, compact)
     if slot.count then slot.count:SetText(row.count and row.count > 1 and row.count or "") end
     slot.value, slot.decimal = false, false
     Duration(slot, row, clock, frozen)
+    if slot.styled then Rail.Edge(slot) end
     PaintTime(slot, kind, row, clock)
 end
 
@@ -1169,7 +1765,6 @@ local function AxisSlot(parent)
     f:SetPoint("CENTER")
     local icon = Icon(f, 32)
     if GUI.ApplyTexturePixelPolicy then GUI:ApplyTexturePixelPolicy(icon) end
-    icon:SetVertexColor(.67, .67, .67)
     local slot = { frame = f, carrier = carrier, vertical = true, icon = icon, timer = Label(f, 15), title = Label(f, 14) }
     slot.timer:SetPoint("CENTER", icon, "CENTER")
     if carrier.CreateAnimationGroup then
@@ -1195,17 +1790,111 @@ local function MatchAxisSlots(tile, rows, count)
         end
     end
 end
-local function TimelineTitle(row, cfg)
+function Rail.FitName(measure, prefix, name, space)
+    local fitted, width
+    for nextByte in name:gmatch("[\1-\127\194-\244][\128-\191]*()") do
+        local candidate = name:sub(1, nextByte - 1) .. "…"
+        local measured = TextWidth(measure, prefix .. candidate)
+        if measured > space then break end
+        fitted, width = candidate, measured
+    end
+    return fitted, width
+end
+
+function Rail.CompactTitle(measure, cfg, text, width, space, minSize)
+    local spec = cfg.texts and cfg.texts.title
+    local size = measure.raidTextStyle.size
+    local cap = max(minSize, min(size - 1, floor(size * (space - 4) / (width - 4))))
+    Style(measure, cfg.outline, nil, spec, cap)
+    local fitted = TextWidth(measure, text)
+    while fitted > space and cap > minSize do
+        cap = cap - 1
+        Style(measure, cfg.outline, nil, spec, cap)
+        fitted = TextWidth(measure, text)
+    end
+    Style(measure, cfg.outline, nil, spec)
+    if fitted <= space then return fitted, cap end
+end
+
+local function ShortTimelineName(name)
+    return select(2, name:gsub("[\1-\127\194-\244]", "")) <= 4
+end
+
+-- 先量裸文字，最后再加颜色指令。四字短名优先完整显示。
+local function TimelineTitle(row, cfg, measure, space)
     local meta, title = row.item or row, row.name
     row.enrage = meta.category == "enrage"
-    if row.enrage then return T("enrage") end
-    if row.possible then title = string.format(T("possible"), title) end
-    if row.occurrence then title = title .. " (" .. row.occurrence .. ")" end
-    if cfg.showType ~= false and meta.categoryName and meta.category ~= "timeline" then
-        local color = typeColors[meta.dispel] or typeColors[meta.category] or "82dcf7"
-        title = "|cff" .. color .. meta.categoryName .. "|r " .. title
+    if row.enrage then
+        title = T("enrage")
+        return title, TextWidth(measure, title)
     end
-    return title
+    if row.possible then title = string.format(T("possible"), title) end
+    local name = title
+    local wave = cfg.showWave ~= false and row.occurrence
+    if wave then title = name .. " (" .. wave .. ")" end
+    local category = cfg.showType ~= false and meta.category ~= "timeline" and meta.categoryName
+    local prefix = category and category .. " " or ""
+    local width = TextWidth(measure, prefix .. title)
+    if space and width > space and wave then
+        title = name
+        width = TextWidth(measure, prefix .. title)
+    end
+    local cap
+    if space and width > space and ShortTimelineName(row.name) then
+        local fitted
+        if category then
+            fitted, cap = Rail.CompactTitle(measure, cfg, prefix .. name, width, space,
+                max(timelineMinFont, floor(measure.raidTextStyle.size * .85)))
+            if not fitted then
+                category, prefix = nil, ""
+                width = TextWidth(measure, name)
+            end
+        end
+        if not fitted and width > space then
+            fitted, cap = Rail.CompactTitle(measure, cfg, name, width, space, timelineMinFont)
+        end
+        title, width = name, fitted or width
+    elseif space and width > space then
+        local fitted, fittedWidth = Rail.FitName(measure, prefix, name, space)
+        if fitted then
+            title, width = fitted, fittedWidth
+        elseif category then
+            -- 连类型和技能名的第一个字也放不下时，留出完整的名称列。
+            category = nil
+            width = TextWidth(measure, name)
+            if width > space then
+                fitted, fittedWidth = Rail.FitName(measure, "", name, space)
+                if fitted then title, width = fitted, fittedWidth end
+            end
+        end
+    end
+    if category then
+        local color = typeColors[meta.dispel] or typeColors[meta.category] or "82dcf7"
+        title = "|cff" .. color .. category .. "|r " .. title
+    end
+    return title, width, cap
+end
+-- 按技能及波次保留已有的原生进度。先补足空槽，再交换，避免插队占用仍在场的槽。
+function Rail.MatchBars(tile, rows, count)
+    local slots = tile.slots
+    for i = #slots + 1, count do slots[i] = BuildSlot(tile.frame, "timeline") end
+    for i = 1, count do
+        local row = rows[i]
+        for j = 1, #slots do
+            local slot = slots[j]
+            if slot.barKey == row.key and slot.barWave == row.occurrence then
+                slots[i], slots[j] = slot, slots[i]
+                break
+            end
+        end
+    end
+    for i = 1, count do
+        local slot, row = slots[i], rows[i]
+        if slot.barKey ~= row.key or slot.barWave ~= row.occurrence then
+            if slot.barKey then StopSlot(slot) end
+            slot.barKey, slot.barWave = row.key, row.occurrence
+        end
+    end
 end
 local function PrepareTimeline(tile, cfg, rows, count, inline, clock, incremental)
     local vertical = cfg.mode == "axis" and count > 0
@@ -1223,7 +1912,7 @@ local function PrepareTimeline(tile, cfg, rows, count, inline, clock, incrementa
         local active = 0
         while active < count do
             local row = rows[active + 1]
-            local left = (row.at or clock) - clock
+            local left = (row.opensAt or row.at or clock) - clock
             if left > AXIS_SECONDS + AXIS_GRACE then break end
             -- 新波次只超出几百毫秒时直接停在轴顶。已排队的同一波仍按原时刻入轴。
             if left > AXIS_SECONDS then
@@ -1238,8 +1927,9 @@ local function PrepareTimeline(tile, cfg, rows, count, inline, clock, incrementa
         end
         -- 主轴只给未来 30 秒。第五个近端事件等待空位，不能冒充远期项。
         local nextRow = rows[active + 1]
-        if nextRow and nextRow.at and nextRow.at > clock + AXIS_SECONDS then
-            tile.enterAt = nextRow.at - AXIS_SECONDS
+        local nextAt = nextRow and (nextRow.opensAt or nextRow.at)
+        if nextAt and nextAt > clock + AXIS_SECONDS then
+            tile.enterAt = nextAt - AXIS_SECONDS
             count = min(#rows, active + 2)
         else
             count = active
@@ -1248,40 +1938,85 @@ local function PrepareTimeline(tile, cfg, rows, count, inline, clock, incrementa
         MatchAxisSlots(tile, rows, count)
     end
     if not tile.measure then tile.measure = Label(tile.frame, 14); tile.measure:Hide() end
+    local styled = not vertical and (cfg.barStyle == "full" or cfg.barStyle == "split")
+    local width = cfg.barWidth or 184
+    local padding = timelineInsets.left + timelineInsets.right + timelineInsets.gap
+    if not vertical then
+        local texts = cfg.texts
+        Style(tile.measure, cfg.outline, nil, texts and texts.title, timelineMinFont)
+        local titleReserve = 34 - padding
+        local wide, ranged = false, false
+        for i = 1, count do
+            local row = rows[i]
+            if (row.countdownAt or row.opensAt or row.at or clock) - clock > 99.9 then wide = true end
+            if row.opensAt or row.holdUntil then ranged = true end
+            if ShortTimelineName(row.name) then
+                local name = row.possible and string.format(T("possible"), row.name) or row.name
+                titleReserve = max(titleReserve, TextWidth(tile.measure, name))
+            end
+        end
+        -- 给完整短名保留实际字宽，倒数只在剩余空间不足时缩小。
+        local timerSpec = texts and texts.timer
+        Style(tile.measure, cfg.outline, 13, timerSpec)
+        local size = tile.measure.raidTextStyle.size
+        local digits = wide and "888.8" or "88.8"
+        local limit = max(timelineMinFont, width - padding - titleReserve)
+        local measured = TextWidth(tile.measure, digits)
+        tile.timerFontCap = nil
+        if measured > limit then
+            size = max(timelineMinFont, floor(size * (limit - 4) / (measured - 4)))
+            Style(tile.measure, cfg.outline, 13, timerSpec, size)
+            measured = TextWidth(tile.measure, digits)
+            while measured > limit and size > timelineMinFont do
+                size = size - 1
+                Style(tile.measure, cfg.outline, 13, timerSpec, size)
+                measured = TextWidth(tile.measure, digits)
+            end
+            tile.timerFontCap = size
+        end
+        tile.timerWidth = min(width - padding, measured > 0 and measured or size * 2.7)
+        if styled then
+            tile.badgeText = "! " .. T("anytime")
+            tile.badgeWidth = max(size * 5, TextWidth(tile.measure, tile.badgeText)) + 10
+        elseif ranged then
+            local waiting = TextWidth(tile.measure, T("anytime"))
+            tile.classicWaitWidth = max(tile.timerWidth, waiting > 0 and waiting or size * 4.5)
+        end
+    end
     Style(tile.measure, cfg.outline, nil, cfg.texts and cfg.texts.title)
-    -- 数字列保持独立。以实际字形确定整组最小宽度，倒计时刷新不重新量字。
-    local titleWidth = 0
+    -- 横条宽度由设置决定，倒数单独留位，数字刷新不重新量字。
+    tile.titlePadding = padding
+    local space = not vertical and width - tile.timerWidth - padding
     for i = 1, count do
         local row = rows[i]
         local slot = vertical and tile.slots[i]
         if not (incremental and slot and slot.axisRow == row and row.measured) then
-            row.displayTitle = TimelineTitle(row, cfg)
-            row.measured = TextWidth(tile.measure, row.displayTitle)
+            row.displayTitle, row.measured, row.titleCap = TimelineTitle(row, cfg, tile.measure, space)
         end
-        titleWidth = max(titleWidth, row.measured)
     end
     local gap = cfg.rowGap or 6
     if tile.rail then tile.rail:SetShown(vertical) end
     if not vertical then
-        tile.timerWidth = max(54, TextSize(cfg, "timer", 0) * 4)
-        tile.barWidth = max(cfg.barWidth or 184, titleWidth + tile.timerWidth + 16)
-        tile.rowHeight, tile.iconGap = BarHeight(cfg, cfg.rowHeight or 24), cfg.iconGap or 4
+        Rail.MatchBars(tile, rows, count)
+        tile.barWidth = width
+        tile.rowHeight, tile.iconGap = Rail.Height(cfg), cfg.iconGap or 4
         tile.step = tile.rowHeight + gap
-        if tile.textureKey ~= cfg.fillTexture and GUI.CompileStatusBarStyle then
+        if not styled and tile.textureKey ~= cfg.fillTexture and GUI.CompileStatusBarStyle then
             tile.material = GUI:CompileStatusBarStyle(cfg, tile.material)
             tile.textureKey = cfg.fillTexture
         end
         return count
     end
-    local size, width = cfg.axisSize or 32, max(cfg.axisWidth or 148, titleWidth)
-    tile.step, tile.rowHeight, tile.nameWidth = BarHeight(cfg, size) + gap, size, width
+    local size, width, step, length, head = Rail.AxisSize(cfg, inline and #rows)
+    tile.step, tile.rowHeight, tile.nameWidth = step, size, width
+    tile.length, tile.head = length, head
     tile.left = cfg.axisSide == "left"
-    -- 固定预留两行和分隔线，进出等待区时锚点、主轴长度和速度均不变。
-    local lanes = inline and min(#rows, capacity.timeline) or capacity.timeline
-    tile.length = max(inline and 86 or cfg.axisLength or 240, (lanes - 1) * tile.step)
-    local reserve = inline and min(2, #rows) or 2
-    if inline and #rows == 1 and not tile.enterAt then reserve = 0 end
-    tile.head = reserve > 0 and tile.step * reserve + 8 or 0
+    if inline then
+        -- 小样左右居中，只借用文字侧的空白，避免长标题让整张卡片重新缩放。
+        local w, h = width + size + 12, length + size + head + 4
+        tile.axisScale = max(.05, min(cfg.size / 100, (sample.width-8) / w, (sample.height-4) / h))
+        tile.nameLimit = width + max(0, ((sample.width-8) / tile.axisScale - w) * .5)
+    end
     if not tile.rail then
         tile.rail = Texture(tile.frame, "BACKGROUND")
         tile.rail:SetColorTexture(.74, .84, .94, .75)
@@ -1290,7 +2025,8 @@ local function PrepareTimeline(tile, cfg, rows, count, inline, clock, incrementa
     end
     local rail = tile.rail
     local x, y = size / 2 + (tile.left and width + 8 or 0), -size / 2 - tile.head
-    if not incremental or tile.railX ~= x or tile.railY ~= y or tile.railWidth ~= width then
+    if tile.railX ~= x or tile.railY ~= y or tile.railWidth ~= width
+        or tile.railLength ~= length or tile.railGap ~= gap then
         rail:ClearAllPoints()
         rail:SetPoint("TOP", tile.frame, "TOPLEFT", x, y)
         rail:SetSize(1, tile.length)
@@ -1298,30 +2034,59 @@ local function PrepareTimeline(tile, cfg, rows, count, inline, clock, incrementa
         tile.divider:SetPoint("TOPLEFT", tile.frame, "TOPLEFT", 0, -tile.head + (gap + 8) / 2)
         tile.divider:SetSize(width + size + 8, 1)
         tile.railX, tile.railY, tile.railWidth = x, y, width
+        tile.railLength, tile.railGap = length, gap
     end
     tile.divider:SetShown(count > tile.activeCount)
     return count
 end
-local function ConfigureRow(tile, slot, cfg)
+local function ConfigureRow(tile, slot, cfg, row)
     local height, width = tile.rowHeight, tile.barWidth
     slot.iconSize = height
+    slot.timelineCfg = cfg
+    if not slot.warning then Rail.PrepareWarning(slot) end
+    local color = cfg.alertColor or "#ffac3e"
+    if slot.alertColor ~= color then slot.alertColor, slot.bandReady = color, nil end
     if slot.vertical then
+        -- 行按图标侧锚在轴上，长技能名仅向外延伸，不能反推整个分组的宽度。
+        local width = max(tile.nameWidth, row.measured)
+        if tile.nameLimit then width = min(width, tile.nameLimit) end
+        slot.captionWidth, slot.columnWidth, slot.captionLeft = row.measured, width, tile.left
         local side, other = tile.left and "RIGHT" or "LEFT", tile.left and "LEFT" or "RIGHT"
-        slot.frame:SetSize(tile.nameWidth + height + 8, height)
-        slot.carrier:SetSize(tile.nameWidth + height + 8, height)
+        slot.frame:SetSize(width + height + 8, height)
+        slot.carrier:SetSize(width + height + 8, height)
         slot.icon:ClearAllPoints()
         slot.icon:SetPoint(side, slot.frame, side)
         slot.title:ClearAllPoints()
         slot.title:SetPoint(side, slot.icon, other, tile.left and -8 or 8, 0)
         slot.title:SetJustifyH(side)
-        slot.title:SetWidth(tile.nameWidth)
+        slot.title:SetWidth(width)
         slot.timerSize = min(cfg.bold and 19 or 16, floor(height * .49))
+        Rail.Icon(slot, tile, cfg)
         return
     end
     slot.frame:SetSize(width + height + tile.iconGap, height)
     slot.bar:SetSize(width, height)
     slot.timer:SetWidth(tile.timerWidth)
+    slot.timerFontCap = tile.timerFontCap
     slot.barWidth, slot.width = width - 2, nil
+    Rail.Style(slot, tile, cfg)
+    Rail.Icon(slot, tile, cfg)
+    if slot.styled then
+        slot.badgeX, slot.badgeText = nil, tile.badgeText
+        if width >= 208 and row.measured > 0 and (row.opensAt or row.holdUntil) then
+            local limit = width - 7
+            if cfg.barStyle == "full" and row.closesAt then
+                limit = limit - slot.barWidth * (row.closesAt - row.opensAt) / row.span
+            end
+            if row.measured + 14 + tile.badgeWidth <= limit then
+                slot.badgeX = cfg.barStyle == "full" and row.measured + 14 or limit - tile.badgeWidth
+            end
+        end
+        return
+    end
+    slot.classicTimerWidth = tile.timerWidth
+    slot.classicWaitWidth = (row.opensAt or row.holdUntil) and row.measured + tile.classicWaitWidth + tile.titlePadding <= width
+        and tile.classicWaitWidth or nil
     local mat = tile.material
     if mat and slot.material ~= mat.texture then
         slot.material = mat.texture
@@ -1410,42 +2175,47 @@ local function PositionAxis(tile, rows, count, clock, frozen)
     local length, step = tile.length, tile.step
     local speed = length / AXIS_SECONDS
     local previous, floorY, blocked = -step, 0, false
-    local dirty = false
+    local dirty, reserved = false, false
     tile.pendingSlide = nil
     for i = 1, count do
         local slot, row = tile.slots[i], rows[i]
         local queued = i > tile.activeCount
+        local due = row.opensAt or row.at
         local y, waiting, rest = nil, false, 0
         if queued then
             y = length + 8 + (i - tile.activeCount) * step
         else
-            local desired = row.at and max(0, row.at - clock) * speed or 0
+            local desired = due and max(0, due - clock) * speed or 0
             local limit = length - (tile.activeCount - i) * step
             y = max(desired, previous + step)
             waiting = blocked or y > limit + .001
             y = min(y, limit)
             -- 相贴的图标同一时刻停止，等首项过期再补位。低帧率下也不穿过前一行。
-            if i > 1 and y - previous <= step + speed * .2 then rest = floorY + step end
+            -- 浮动项到达底部后还会停留。后面的整列都要预留位置，直到下一次重排。
+            if i > 1 then
+                reserved = reserved or rows[i-1].closesAt or rows[i-1].holdUntil
+                if reserved or y - previous <= step + speed * .2 then rest = floorY + step end
+            end
             previous, floorY, blocked = y, rest, waiting
-            if not frozen and row.at and (waiting or not slot.motion) then tile.pendingSlide = true end
+            if not frozen and due and (waiting or not slot.motion) and y > rest then tile.pendingSlide = true end
         end
         local slide = not (frozen or queued or waiting) and slot.motion and y > rest + .001
         local finish = slide and clock + (y - rest) / speed or nil
         local base = slide and rest or y
         local same = slot.axisKey == row.key and slot.wave == row.occurrence
-            and not (slot.axisDue and slot.axisDue <= clock and row.at and row.at > slot.axisDue)
+            and not (slot.axisDue and slot.axisDue <= clock and due and due > slot.axisDue)
         local reanchor = slot.base ~= base or slot.left ~= tile.left or slot.size ~= tile.rowHeight
         local changed = not same or reanchor or slot.speed ~= speed
             or math.abs((slot.axisEnd or 0) - (finish or 0)) > .0001
         slot.goal, slot.nextBase, slot.nextEnd = y, base, finish
         slot.reanchor, slot.changed = reanchor, changed or frozen and slot.settleAt
-        slot.axisDue = row.at
+        slot.axisDue = due
         local delta, duration = 0, 0
         if slot.changed then
             dirty = true
             if same and not frozen and slot.motion then
                 delta = AxisPosition(slot, clock) - y
-                duration = min(.22, (finish or row.at or clock) - clock)
+                duration = min(.22, (finish or due or clock) - clock)
                 if math.abs(delta) <= .5 or math.abs(delta) > step + 8 + speed * .5 or duration <= .01 then delta = 0 end
             end
         elseif slot.settleAt and slot.settleAt > clock then
@@ -1473,7 +2243,10 @@ local function PositionAxis(tile, rows, count, clock, frozen)
         end
         if slot.queued ~= queued then
             slot.queued = queued
-            slot.frame:SetAlpha(queued and .72 or 1)
+            local alpha = queued and axisQueuedTextAlpha or 1
+            slot.title:SetAlpha(alpha)
+            slot.timer:SetAlpha(alpha)
+            if slot.plate then slot.plate:SetAlpha(alpha) end
         end
     end
 end
@@ -1553,21 +2326,64 @@ function Alerts.Shift(slot, delta, clock)
     slot.shiftGroup:Play(true)
     slot.shiftAt, slot.shiftDelta = clock, delta
 end
-function Alerts.Position(slot, parent, y, clock, animate)
-    local old = slot.alertY
-    if old == y and animate then return end
+function Alerts.ShiftOrigin(slot, old, clock)
     if slot.shiftAt then
         local t = max(0, 1 - (clock - slot.shiftAt) / Alerts.duration)
         old = old + slot.shiftDelta * t * t * (3 - 2 * t)
         slot.shiftGroup:Stop()
         slot.shiftAt = nil
     end
+    return old
+end
+function Alerts.Position(slot, parent, y, clock, animate)
+    if slot.alertY == y and animate then return end
+    local old = Alerts.ShiftOrigin(slot, slot.alertY, clock)
     slot.alertY = y
     slot.frame:ClearAllPoints()
     slot.frame:SetPoint("CENTER", parent, "CENTER", 0, y)
     if animate and old and math.abs(old - y) > .01 and not slot.noShift
         and not pcall(Alerts.Shift, slot, old - y, clock) then
         slot.noShift = true
+    end
+end
+
+-- 最终行位立即生效。按锚点补偿整组增减的高度，只播放视觉偏移，不延长旧行寿命。
+function Rail.Reflow(tile, count, cfg, clock, animate)
+    local slots, step, point = tile.slots, tile.step, tile.barPoint or "CENTER"
+    local origin = point:find("TOP",1,true) and 0 or point:find("BOTTOM",1,true) and 1 or .5
+    local top = (count - 1) * step * origin
+    animate = animate and cfg.smoothBars ~= false and tile.lastStep == step and tile.lastPoint == point
+    tile.lastStep, tile.lastPoint = step, point
+    local moved = false
+    for i = 1, count do
+        local slot = slots[i]
+        slot.goalY = top - (i - 1) * step
+        if slot.barY ~= slot.goalY then moved = true end
+    end
+    if not moved and animate then return end
+    for i = 1, count do
+        local slot = slots[i]
+        local old = Alerts.ShiftOrigin(slot, slot.barY, clock)
+        slot.deltaY = animate and old and max(-step, min(step, old - slot.goalY)) or 0
+    end
+    -- 插入行随队列一起移动。两侧同时靠拢时，各自最多借半个行距，避免遮住相邻的倒数。
+    local gap = (step - tile.rowHeight) * .5
+    for i = count - 1, 1, -1 do
+        local slot, nextRow = slots[i], slots[i+1]
+        if not slot.barY then slot.deltaY = max(0, nextRow.deltaY) end
+        if slot.deltaY < 0 then slot.deltaY = max(slot.deltaY, min(0, nextRow.deltaY - gap)) end
+    end
+    for i = 1, count do
+        local slot, prev = slots[i], slots[i-1]
+        if prev then
+            if not slot.barY and prev.deltaY < 0 then slot.deltaY = prev.deltaY end
+            if slot.deltaY > 0 then slot.deltaY = min(slot.deltaY, max(0, prev.deltaY + gap)) end
+        end
+        slot.barY = slot.goalY
+        if math.abs(slot.deltaY) > .01 and not slot.noShift
+            and not pcall(Alerts.Shift, slot, slot.deltaY, clock) then
+            slot.noShift = true
+        end
     end
 end
 
@@ -1785,6 +2601,14 @@ do
                 local row = rows[i]
                 if kind == 1 then row = slot.alertRow end
                 local axis = row and row.timeline and c.axis and c.axis[row.key]
+                if not axis and row and row.timeline and (row.closesAt or row.holdUntil) and ctx.pull then
+                    -- 预计到期后，仍在显示的浮动项归属本次战斗的时间轴，不能重开排期。
+                    local index = c.indices[ctx.pull.items.timeline]
+                    if index then
+                        row.receiptAxis = row.receiptAxis or {index=index, id=row.id}
+                        axis = row.receiptAxis
+                    end
+                end
                 local item = row and row.item
                 local index = axis and axis.index or item and c.indices[item]
                 if index then
@@ -1803,6 +2627,7 @@ do
                     local prev = update(ctx,c,list,key,index,kind,id,i,state)
                     prev.pass,prev.at,prev.wave = pass,row.at,row.occurrence
                     if axis then
+                        if row.closesAt or row.holdUntil then row.receiptAxis = axis end
                         row.receiptSlot = state == 1 and i or nil
                         row.receiptAt,row.receiptDecimal = clock,slot.decimal
                     end
@@ -1870,11 +2695,18 @@ SyncAxisVisibility = function(visible)
     end
     local layer = (View.edit or View.ghost) and preview or live
     local tile = layer.tiles.timeline
-    if tile and tile.vertical and tile.frame:IsShown() and (layer == live or Moving("timeline")) then
+    if tile and (tile.vertical or tile.slots[1] and tile.slots[1].barKey)
+        and tile.frame:IsShown() and (layer == live or Moving("timeline")) then
         if visible then
             Render(layer, "timeline", now)
-        else
+        elseif tile.vertical then
             for _, slot in ipairs(tile.slots) do StopSlot(slot) end
+        else
+            for _, slot in ipairs(tile.slots) do
+                Rail.Stop(slot)
+                Alerts.Reset(slot)
+                slot.barY = nil
+            end
         end
     end
     if layer == live and tile and tile.frame:IsShown() then LiveAxis() end
@@ -1945,7 +2777,7 @@ Render = function(layer, kind, clock, incremental, axisReason)
         if incremental and tile.vertical and slot.axisRow == row and slot.axisWidth == tile.nameWidth then
             PaintTime(slot, kind, row, clock)
         else
-            if kind == "timeline" then ConfigureRow(tile, slot, cfg) end
+            if kind == "timeline" then ConfigureRow(tile, slot, cfg, row) end
             Bind(slot, kind, row, cfg, i, clock, frozen)
             if tile.vertical then slot.axisRow, slot.axisWidth = row, tile.nameWidth end
         end
@@ -1975,6 +2807,7 @@ Render = function(layer, kind, clock, incremental, axisReason)
         w = max(w, hint:GetStringWidth() + 4)
         h = h + 2 * (hint.raidTextStyle.size + 10)
     elseif tile.vertical then
+        w = tile.nameWidth + tile.rowHeight + 8
         h = tile.length + tile.rowHeight + tile.head
     elseif kind == "timeline" then h = (count - 1) * tile.step + tile.rowHeight
     elseif kind == "aura" then
@@ -1989,12 +2822,12 @@ Render = function(layer, kind, clock, incremental, axisReason)
                 if rows[1].targetMode then fitW = fitW * ALERT_PEAK end
                 fitH = fitH * ALERT_PEAK
             end
-            f:SetScale(max(.05, min(cfg.size / 100, (sample.width-8) / fitW, (sample.height-4) / fitH)))
+            f:SetScale(tile.vertical and tile.axisScale or max(.05, min(cfg.size / 100, (sample.width-8) / fitW, (sample.height-4) / fitH)))
             f:ClearAllPoints()
             f:SetPoint("CENTER", sample.parent, "CENTER")
         elseif View.drag ~= f then Place(tile, cfg) end
     end
-    f:SetAlpha(cfg.opacity / 100 * (design and View.ghost and .25 or 1))
+    f:SetAlpha(cfg.opacity / 100)
     if design then
         f:SetFrameStrata(View.anchoring and "MEDIUM" or DesignerStrata(View.ghost))
         local input = View.interactive == true
@@ -2025,13 +2858,18 @@ Render = function(layer, kind, clock, incremental, axisReason)
             for i = 1, count do Reveal(tile.slots[i], rows[i], mode, kind) end
         end
     end
-    if tile.vertical then PositionAxis(tile, rows, count, clock, frozen or not f:IsVisible()) end
+    if tile.vertical then PositionAxis(tile, rows, count, clock, frozen or not f:IsVisible())
+    elseif kind == "timeline" and count > 0 then
+        Rail.Reflow(tile, count, cfg, clock, not frozen and not inline and not View.drag and f:IsVisible())
+    end
     if layer == live and kind == "timeline" then LiveAxis() end
     if layer == live then View:DisplayFeedback(kind,clock,axisReason) end
 end
 
 local function Earlier(a, b)
     if a.priority ~= b.priority then return a.priority > b.priority end
+    local left, right = a.opensAt or a.at or math.huge, b.opensAt or b.at or math.huge
+    if left ~= right then return left < right end
     if a.at ~= b.at then return (a.at or math.huge) < (b.at or math.huge) end
     return a.key < b.key
 end
@@ -2056,7 +2894,7 @@ local function NextExample(row, now)
     local elapsed = now - row.origin
     local first, wave = row.first, 1
     local due = first
-    if elapsed >= first then
+    if elapsed >= first + (spec.firstLate or 0) then
         if spec.times and #spec.times > 1 then
             local span = spec.times[#spec.times]
             local offset = elapsed % span
@@ -2076,7 +2914,7 @@ local function NextExample(row, now)
         else
             local period = spec.period or spec.observedPeriod
             if period then
-                wave = floor((elapsed - first) / period) + 2
+                wave = max(2, floor((elapsed - first - (spec.repeatLate or 0)) / period) + 2)
                 due = first + (wave - 1) * period
                 row.span = period
             else
@@ -2085,15 +2923,21 @@ local function NextExample(row, now)
                 row.span = row.loop
             end
         end
+    else
+        row.span = first
     end
     row.at = row.origin + due
+    if spec.firstLate or spec.repeatLate then
+        row.opensAt, row.closesAt = HUD.RaidCatalog:ForecastRange(spec, row.at, wave == 1)
+        if row.closesAt then row.span = row.span + (row.closesAt - row.at) end
+    end
     row.occurrence = spec.id and wave or nil
     row.window = wave > 1 and spec.window or wave == 1 and spec.firstWindow or nil
     row.possible = spec.earlyLead and wave % 3 == 0 or nil
     row.measured = nil
 end
 local function AdvanceSample(row, now)
-    if row.example and row.at <= now then row.entered = nil; NextExample(row, now); return true end
+    if row.example and (row.closesAt or row.at) <= now then row.entered = nil; NextExample(row, now); return true end
     if row.at and row.period and row.at <= now then
         row.entered = nil
         local cycles = floor((now - row.at) / row.period) + 1
@@ -2114,7 +2958,8 @@ local function UpdateLayer(layer, clock)
         local moving = layer ~= preview or Moving(kind)
         if moving then
             for i = #rows, 1, -1 do
-                if rows[i].at and rows[i].at <= clock then
+                local deadline = rows[i].holdUntil or rows[i].closesAt or rows[i].at
+                if deadline and deadline <= clock then
                     if not AdvanceSample(rows[i], clock) then
                         local ctx = HUD.RaidContext
                         if layer == live and kind == "aura" and ctx and ctx.capture and ctx.RecordIcon then
@@ -2240,7 +3085,7 @@ local function AlertCue(item, override)
     if override and override ~= item.voice then return override end
     if item.cue and item.cue ~= "" then return item.cue end
     if item.boss == 3342 and (item.key == "crystal" or item.key == "crystalPrep")
-        or item.boss == 3347 and item.key == "roarPrep" then
+        or item.boss == 3347 and item.key == "roarPrep" or item.uid == "249.1084.fireball" then
         return T(item.key)
     end
     -- 音效的语音栏只描述声音类别。改成大字显示时仍须说明所中的机制。
@@ -2269,6 +3114,17 @@ local function TankName(item, index, reversed)
     if reversed then second = not second end
     return T(second and "tankExact2" or "tankExact"):format(item.name)
 end
+local function CandidateText(item)
+    local key = "raid.view.candidate." .. item.key
+    local text = HUD:T(key)
+    if text and text ~= key and text ~= "" then return text end
+    -- 候选未确认。缺少专用文案时保留不确定性，不借用确认口令或显示词条编号。
+    local name = item.name
+    if type(name) ~= "string" or name == "" or name:sub(1, 5) == "raid." then
+        return HUD:T("raid.view.alert", "?")
+    end
+    return HUD:T("raid.view.possible", "? %s"):format(name)
+end
 local function Record(kind, item, key, at, span, opts, visual)
     local provisional = opts and opts.provisional
     local moveHint = kind == "alert" and opts and opts.moveHint == true
@@ -2276,18 +3132,20 @@ local function Record(kind, item, key, at, span, opts, visual)
     local countdown = kind == "alert" and item.source == "timer" and not provisional
         and (visual and visual.lead or item.lead or 0) > 0
     local text, hint
-    if kind == "alert" and (moveHint or item.key == "guard" or item.key == "totems") then
+    if provisional and not moveHint then hint = CandidateText(item) end
+    if kind == "alert" then
         -- 守卫只报在场状态，实战和预览都不借用坦克口令。
         if moveHint then
             text = T("moveHint")
+        elseif hint then
+            text = hint
         elseif item.key == "guard" then
-            text = T(provisional and "candidate.guard" or "guardAppears")
+            text = T("guardAppears")
         elseif item.key == "totems" then
-            text = provisional and T("candidate.totems") or AlertCue(item)
+            text = AlertCue(item)
+        else
+            text = AlertCue(item, opts and opts.text)
         end
-    else
-        if provisional then hint = T("candidate." .. item.key) end
-        if kind == "alert" then text = hint or AlertCue(item, opts and opts.text) end
     end
     -- 本人和副坦可同时中同一个减益。与原生精确槽一样，关闭技能名也保留副坦标识。
     local tank = kind == "aura" and item.source == "otherTank"
@@ -2614,8 +3472,11 @@ local function TimelineWindow(value)
     if value >= 0 and value < math.huge then return value end
 end
 local function SameForecast(row, candidate, now)
-    return candidate and candidate.uid == row.key and candidate.at == row.at and candidate.at > now
-        and candidate.startedAt == row.startedAt
+    return candidate and candidate.uid == row.key and candidate.at == row.at and candidate.holdUntil == row.holdUntil
+        and (candidate.holdUntil or candidate.closesAt or candidate.at) > now
+        and candidate.opensAt == row.opensAt and candidate.closesAt == row.closesAt
+        and candidate.countdownAt == row.countdownAt
+        and candidate.startedAt == row.startedAt and candidate.cueLead == row.cueLead
         and candidate.name == row.name and candidate.occurrence == row.occurrence
         and TimelineWindow(candidate.window) == row.window and candidate.icon == row.icon
         and candidate.categoryName == row.categoryName and candidate.category == row.category
@@ -2629,7 +3490,7 @@ local function AxisForecast(tile, candidate, now)
         if row and row.timeline and SameForecast(row, candidate, now) then return row end
     end
 end
-function View:SetTimeline(input)
+function View:SetTimeline(input, planned)
     if self.stopped or Faulted() then return end
     local rows = live.rows.timeline
     local now = Now()
@@ -2642,7 +3503,7 @@ function View:SetTimeline(input)
     local why
     if ctx and ctx.capture and ctx.RecordAxis then
         local disabled = not canShow and (self.ctx and self.ctx.dead and 8 or 7) or nil
-        why = ctx:RecordAxis(canShow and input, now, disabled)
+        why = ctx:RecordAxis(canShow and (planned or input), now, disabled)
     end
     if canShow and input then
         local index, same = 0, true
@@ -2661,7 +3522,7 @@ function View:SetTimeline(input)
     for i = #rows, 1, -1 do
         local old = rows[i]
         if old.timeline then
-            if canShow and old.entered and old.at > now then
+            if canShow and old.entered and (old.holdUntil or old.closesAt or old.at) > now then
                 prior = prior or {}
                 prior[old.key] = old
             end
@@ -2670,14 +3531,17 @@ function View:SetTimeline(input)
     end
     if canShow then
         for _, r in ipairs(input or {}) do
-            if r.uid and r.at and r.at > now then
+            local finish = r.closesAt or r.at
+            if r.uid and r.at and (r.holdUntil or finish) > now then
                 local old = prior and prior[r.uid]
                 rows[#rows + 1] = AxisForecast(live.tiles.timeline, r, now) or {
                     entered = old and old.occurrence == r.occurrence and old.entered or nil,
-                    key = r.uid, uid = r.uid, name = r.name, icon = r.icon,
+                    key = r.uid, uid = r.uid, id = r.id, name = r.name, icon = r.icon,
                     occurrence = r.occurrence, window = TimelineWindow(r.window), possible = r.possible == true,
                     categoryName = r.categoryName, category = r.category, dispel = r.dispel,
-                    at = r.at, startedAt = r.startedAt, span = r.at - min(now, r.startedAt or now),
+                    at = r.at, startedAt = r.startedAt, span = finish - min(now, r.startedAt or now),
+                    opensAt = r.opensAt, closesAt = r.closesAt, cueLead = r.cueLead, holdUntil = r.holdUntil,
+                    countdownAt = r.countdownAt,
                     timeline = true, estimated = r.estimated == true, priority = 0 }
             end
         end
@@ -2687,12 +3551,21 @@ function View:SetTimeline(input)
     SyncClock(now)
 end
 
+function Alerts.TargetIcon(item, id)
+    if not item.targetSpans then return item.icon end
+    if (_G.issecretvalue and _G.issecretvalue(id)) or not id or not item.targetSpans[id] then return end
+    local spell = YUI.API and YUI.API.Spell
+    if spell and spell.GetTexture then
+        local ok, icon = pcall(spell.GetTexture, id)
+        if ok then return icon end
+    end
+end
+
 -- 预览模拟当前角色被点名，不查询当前施法目标或团队成员。
-function View:PreviewTarget(item, visual)
+function View:PreviewTarget(item, visual, decorate)
     if not (item and item.castTarget and visual) or visual.targetMode == "off" then return end
-    local spell = item.name
+    local spell, id = item.name
     if item.targetSpans then
-        local id
         for key in pairs(item.targetSpans) do if not id or key < id then id = key end end
         local api = HUD.RaidAPI
         spell = api and api.SpellName and api.SpellName(id)
@@ -2705,7 +3578,9 @@ function View:PreviewTarget(item, visual)
         -- 少数点名没有独立计时条，客户端尚未给出法术名时仍可比较显示效果。
         if not spell then spell = T("targetSample") end
     end
-    return PlayerTarget(item, spell, visual.targetMode)
+    local text, icon = PlayerTarget(item, spell, visual.targetMode), Alerts.TargetIcon(item, id)
+    if decorate then return Alerts.TargetCaption(icon, text) end
+    return text, icon
 end
 local function DemoRow(kind, item, left, now, layer, opts, visual)
     local rows = (layer or preview).rows[kind]
@@ -2725,9 +3600,9 @@ local function DemoRow(kind, item, left, now, layer, opts, visual)
     end
     local row = Record(kind, item, item.uid, now + left, span, opts, visual)
     if kind == "alert" and item.castTarget and not row.targetMode then
-        local example = View:PreviewTarget(item, visual)
+        local example, icon = View:PreviewTarget(item, visual)
         if example then
-            row.text, row.targetMode = example, visual.targetMode or "emphasize"
+            row.text, row.targetMode, row.icon = example, visual.targetMode or "emphasize", icon
             row.smallText = visual.view ~= "alert" or SmallAlert(item, visual)
         end
     end
@@ -2788,10 +3663,14 @@ local function LoopSamples(rows, kind, elapsed, now)
             row.period = kind == "timeline" and #rows * 6.5 or kind == "alert" and not row.countdown and 3 or row.span
             row.at = row.at - elapsed
             if row.example then row.origin = now - elapsed end
-            AdvanceSample(row, now)
+            if row.example and (row.example.firstLate or row.example.repeatLate) then
+                NextExample(row, now)
+            else
+                AdvanceSample(row, now)
+            end
             -- 尚未播放的静态布局以半条展示材质。暂停后保留真正的进度。
             if row.timeline and elapsed == 0 and rows == preview.rows.timeline and not Moving(kind) then
-                row.span = (row.at - now) * 2
+                row.span = ((row.closesAt or row.at) - now) * 2
             end
         end
     end
@@ -3070,9 +3949,13 @@ local function PaintGaze(tile, item, mode, unit, name, rawID, rawSpell)
         local ok, colored = pcall(ColorTarget, unit, name)
         if ok and (secret(colored) or type(colored) == "string" and colored ~= "") then name = colored end
     end
+    local gaze = item.id == 1308207
+    local format = T(gaze and "gazeTarget" or "castTarget")
+    local icon = Alerts.TargetIcon(item, rawID)
     if mode ~= "self" then
-        if item.id == 1308207 then label:SetFormattedText(T("gazeTarget"), name)
-        else label:SetFormattedText(T("castTarget"), spell, name) end
+        local caption = Alerts.TargetCaption(icon, format)
+        if gaze then label:SetFormattedText(caption, name)
+        else label:SetFormattedText(caption, spell, name) end
     end
     if mode == "all" then return true end
     if _G.PlayerIsSpellTarget and label.SetAlphaFromBoolean then
@@ -3083,8 +3966,9 @@ local function PaintGaze(tile, item, mode, unit, name, rawID, rawSpell)
                 tile.gazeMine:Hide()
             end
             -- 只组合公开格式串。受限姓名和技能名直接交给原生文字控件。
-            if item.id == 1308207 then tile.gazeMine:SetFormattedText(T("castMine"):format(T("gazeTarget")), name)
-            else tile.gazeMine:SetFormattedText(T("castMine"):format(T("castTarget")), spell, name) end
+            local caption = Alerts.TargetCaption(icon, T("castMine"):format(format))
+            if gaze then tile.gazeMine:SetFormattedText(caption, name)
+            else tile.gazeMine:SetFormattedText(caption, spell, name) end
             tile.gazeMine:SetAlphaFromBoolean(mine, 1, 0)
             label:SetAlphaFromBoolean(mine, 0, 1)
             tile.mine = true
@@ -4128,7 +5012,8 @@ function View:PreviewLayout(kind, field, value)
     local geometry = HUD.RaidAppearanceRange and HUD:RaidAppearanceRange(kind, field)
         or kind == "timeline" and HUD.RaidTimelineRange and HUD:RaidTimelineRange(field)
     local glow = field == "glowAppearance"
-    if not row or not (geometry or glow or field == "texts" or field == "size" or field == "opacity" or field == "x" or field == "y" or field == "color") then
+    local art = kind == "timeline" and (field == "barPalettes" or field == "alertColor")
+    if not row or not (geometry or art or glow or field == "texts" or field == "size" or field == "opacity" or field == "x" or field == "y" or field == "color") then
         return false
     end
     if value == nil then
@@ -4141,7 +5026,9 @@ function View:PreviewLayout(kind, field, value)
         elseif field == "texts" then
             value = HUD:NormalizeRaidTexts(kind, value)
             if not value then return false end
-        elseif type(value) ~= type(row[field]) or field == "color" and not value:match("^#%x%x%x%x%x%x$") then return false end
+        elseif field == "barPalettes" then
+            if not HUD:IsRaidBarPalettes(value) then return false end
+        elseif type(value) ~= type(row[field]) or (field == "color" or field == "alertColor") and not value:match("^#%x%x%x%x%x%x$") then return false end
         if preview.tempKind == kind and transient[field] == value then return true end
         for k in pairs(transient) do transient[k] = nil end
         for k, v in pairs(row) do transient[k] = v end
@@ -4152,7 +5039,7 @@ function View:PreviewLayout(kind, field, value)
     end
     local tile, cfg = preview.tiles[kind], preview.temp or row
     if not (tile and tile.frame:IsShown()) then return true end
-    if geometry or field == "texts" then
+    if geometry or art or field == "texts" or kind == "timeline" and (glow or field == "color") then
         Render(preview, kind, Now())
     elseif field == "color" or glow then
         for i, slot in ipairs(tile.slots) do
@@ -4251,6 +5138,7 @@ local function StopLayer(layer)
         for _, slot in ipairs(tile.slots) do
             if not pcall(StopSlot, slot) then
                 -- A broken glow/clock must not strand a different driver.
+                if slot.warning then pcall(Rail.Stop, slot) end
                 pcall(EndBar, slot)
                 if slot.motion then pcall(slot.motion.Stop, slot.motion) end
                 if slot.settle then pcall(slot.settle.Stop, slot.settle) end

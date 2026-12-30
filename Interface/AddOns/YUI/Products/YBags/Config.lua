@@ -57,6 +57,7 @@ B.Defaults = {
     },
 }
 if B.client == "forever" then
+    B.Defaults.crates = {enabled=true, animation=true, sound=true, shortcut=false, policy="stock"}
     B.Defaults.questCleanupEnabled = true
     B.Defaults.showQuestCleanupTooltip = true
     B.Defaults.combinedSortDirection = "forward"
@@ -111,6 +112,11 @@ local function NormalizeConfig(self, config)
     config.collectRecentOnSort = config.collectRecentOnSort ~= false
     config.emptyMode = config.emptyMode == "one" and "one" or "all"
     if self.client == "forever" then
+        local crates = config.crates
+        for _, key in ipairs({"enabled","animation","sound","shortcut"}) do
+            if type(crates[key]) ~= "boolean" then crates[key] = self.Defaults.crates[key] end
+        end
+        if crates.policy ~= "price" then crates.policy = "stock" end
         config.questCleanupEnabled = config.questCleanupEnabled ~= false
         config.showQuestCleanupTooltip = config.showQuestCleanupTooltip ~= false
         config.combinedSortDirection = config.combinedSortDirection == "reverse" and "reverse" or "forward"
@@ -299,6 +305,16 @@ function B:ImportConfig(text)
 end
 function B:ValidateConfig(source)
     if self.client == "forever" then
+        if source.crates ~= nil then
+            if type(source.crates) ~= "table" then return false end
+            for key, value in pairs(source.crates) do
+                if key == "policy" then
+                    if value ~= "stock" and value ~= "price" then return false end
+                elseif type(self.Defaults.crates[key]) ~= "boolean" or type(value) ~= "boolean" then
+                    return false
+                end
+            end
+        end
         local direction, wrap = source.combinedSortDirection, source.combinedWrapSpecialBags
         if direction ~= nil and direction ~= "forward" and direction ~= "reverse" then return false end
         if wrap ~= nil and type(wrap) ~= "boolean" then return false end
@@ -391,7 +407,7 @@ local transferFields = {
     "aggregateItems", "emptyMode", "opacity", "autoOpenTrade", "itemFont", "itemTextScale",
     "tintUnusableRecipes", "tintKnownRecipes", "showInventoryTooltip", "inventoryCharacterLimit", "favorites", "locks", "manual", "tracked",
     "collapsed", "rules", "iconSkins", "deposit", "combinedSortDirection", "combinedWrapSpecialBags", "combinedWrapJunk",
-    "bankView", "guildView", "badges", "questCleanupEnabled", "showQuestCleanupTooltip",
+    "bankView", "guildView", "badges", "questCleanupEnabled", "showQuestCleanupTooltip", "crates",
 }
 
 local function SavedConfig()
@@ -436,6 +452,8 @@ local function ApplyTransfer(payload, entry)
     if payload.legacy then
         ApplyLegacyOptions(B, target, source)
     else
+        -- Profiles exported before crate packing have no preferences for it.
+        if source.crates == nil then source.crates = target.crates end
         source = NormalizeConfig(B, source)
         for _, key in ipairs(transferFields) do target[key] = source[key] end
     end

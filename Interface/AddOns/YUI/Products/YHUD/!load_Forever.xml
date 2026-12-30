@@ -37,5 +37,24 @@
     <Script file="Settings\UI\RaidDesigner.lua"/>
     <Script file="Settings\UI\RaidPanel.lua"/>
     <Script file="Settings\UI\RaidFeedback.lua"/>
+    <Script file="Locales\BattlegroundModel_enUS.lua"/>
+    <Script file="Locales\BattlegroundModel_zhCN.lua"/>
+    <Script file="Locales\BattlegroundModel_zhTW.lua"/>
+    <Script file="Locales\BattlegroundDesigner_enUS.lua"/>
+    <Script file="Locales\BattlegroundDesigner_zhCN.lua"/>
+    <Script file="Locales\BattlegroundDesigner_zhTW.lua"/>
+    <Script file="Locales\BattlegroundView_enUS.lua"/>
+    <Script file="Locales\BattlegroundView_zhCN.lua"/>
+    <Script file="Locales\BattlegroundView_zhTW.lua"/>
+    <Script file="Locales\BattlegroundRuntime_enUS.lua"/>
+    <Script file="Locales\BattlegroundRuntime_zhCN.lua"/>
+    <Script file="Locales\BattlegroundRuntime_zhTW.lua"/>
+    <Script file="Client\BattlegroundAPI_Forever.lua"/>
+    <Script file="Model\Battleground.lua"/>
+    <Script file="Settings\Battleground.lua"/>
+    <Script file="View\Battleground.lua"/>
+    <Script file="View\BattlegroundNative.lua"/>
+    <Script file="Runtime\Battleground_Forever.lua"/>
+    <Script file="Settings\UI\BattlegroundDesigner.lua"/>
     <Script file="Product\Lifecycle.lua"/>
 </Ui>

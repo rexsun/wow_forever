@@ -139,6 +139,17 @@ function B:MarkBag(id)
     if not self.active or type(id)~="number" or not Runtime.kind[id] then return end
     Runtime.dirty[id]=true;self:QueueFlush()
 end
+function B:RetryBankSortBags(missing)
+    -- A purchased container may have appeared after the bank-open enumeration.
+    -- The click consumes these reads immediately, without another frame timer.
+    for id in pairs(missing) do
+        if not Runtime.kind[id] or Runtime.kind[id]=="bank" then
+            Runtime.kind[id]="bank"
+            Runtime.dirty[id]=true
+        end
+    end
+    self:Flush()
+end
 function B:RefreshTimedGear()
     if not YUI.IsForever then return end
     gearReview=nil
@@ -667,13 +678,15 @@ function B:Flush(initial,canPresentBank)
     end
     local recentBaseline=Runtime.recentBaseline
     local recentEnabled=self:GetConfig().showRecentItems~=false
-    local recentChanges=not initial and recentEnabled and {} or nil
+    local player=self.View.windows.player
+    local loot=player and player.combatLootItems and player.combatLoot
+    local trackCombatLoot=not initial and loot and #loot.prepared>0 and A.InCombat()
+    -- Share the dirty-slot deltas. With Recent off, only an active combat
+    -- fallback needs to distinguish a real gain from a move or a split.
+    local recentChanges=not initial and (recentEnabled or trackCombatLoot) and {} or nil
     local trackPlacementLoot=not recentEnabled and not initial and not splitDisplay and not carryBatch and not finalCarryBatch
         and not self.bankOpen and not self.guildOpen and not actions.nativeSort and not actions.queue and not A.CursorBusy()
         and A.Context()~="bank"
-    local player=self.View.windows.player
-    local loot=player and player.effectiveLayout=="category" and player.combatLootItems and player.combatLoot
-    local trackCombatLoot=recentChanges and loot and #loot.prepared>0 and A.InCombat()
     local chargeOnly=chargeReads and ChargeWindowOpen() and chargeReads
     chargeReads=nil
     if chargeOnly then
@@ -709,7 +722,7 @@ function B:Flush(initial,canPresentBank)
                 or oldBag.family~=family or space and oldBag.space~=space)
             local changedSlots=transferWindows and {}
             local layout,patch,occupiedDelta,chargeSlotsChanged,sortChanged=self.Model:ApplyBag(
-                id,slots,capacity,family,initial,kind,recentChanges,space,selected,changedSlots,trackCombatLoot,baseline,trackPlacementLoot)
+                id,slots,capacity,family,initial,kind,recentChanges,space,selected,changedSlots,trackCombatLoot,recentEnabled and baseline,trackPlacementLoot)
             if baseline and not selected then
                 recentBaseline[id]=nil
             elseif baseline and baseline~=true then
@@ -799,7 +812,7 @@ function B:Flush(initial,canPresentBank)
     local allowRecent=recentChanges and not splitDisplay and not finalCarryBatch and not self.bankOpen and not self.guildOpen
         and not actions.nativeSort and not actions.queue and not A.CursorBusy() and A.Context()~="bank"
     if actions.carrySortRecovery and not sortRound then actions:ReconcileCarrySortRecovery() end
-    if recentChanges and self.Model:UpdateRecent(recentChanges,allowRecent,trackCombatLoot) then changed=true;structural=true end
+    if recentChanges and self.Model:UpdateRecent(recentChanges,allowRecent,trackCombatLoot,recentEnabled) then changed=true;structural=true end
     self.Stats.flushes=self.Stats.flushes+1
     local armed=self.Actions.deleteItem
     if armed then
@@ -1626,6 +1639,7 @@ function B:OnLifecycleEnable()
             Runtime.bankWindowHook=A.HookBankWindowShown(OnNativeBankShown,OnNativePersonalBankHidden)
         end
     end
+    if self.Crates then self.Crates:Toolbar() end
     self.View:EnsurePlayer()
     if not Runtime:Lease() then self:OnLifecycleDisable();return false end
     Runtime:CloseNativeBags()
@@ -1634,7 +1648,8 @@ function B:OnLifecycleEnable()
     return true
 end
 function B:OnLifecycleDisable()
-    self.Cache:ClearInventoryHover()
+    if self.Crates then self.Crates:Disable() end
+    self.Cache:StopTooltip()
     self:CancelChargeChecks()
     if self.CloseBadgeSettings then self:CloseBadgeSettings() end
     self.deferredBadgeStyles=nil

@@ -26,6 +26,10 @@ local records = setmetatable({}, { __mode = "k" })
 local enabled, hooksInstalled = false, false
 local lineCount, cacheMissCount, failureCount = 0, 0, 0
 
+function ItemTooltip.IsEquipmentSlot(equipLoc)
+    return not Security.IsSecretValue(equipLoc) and type(equipLoc) == "string" and equipmentSlots[equipLoc] == true
+end
+
 local function IndexField(object, key)
     return object[key]
 end
@@ -58,9 +62,16 @@ local function CanUse(tooltip)
         and ReadBoolean(tooltip, "IsProtected") == false
 end
 
-local function GetProcessingData(tooltip)
+local function GetProcessingInfo(tooltip)
     local ok, info = Security.SafeMethod("MouseEnhancement:item-tooltip-data", tooltip, "GetProcessingTooltipInfo")
-    return ok and ReadField(info, "tooltipData") or nil
+    if ok and not Security.IsSecretValue(info) and type(info) == "table" then return info end
+end
+
+local function IsNativeComparison(tooltip)
+    if tooltip ~= _G.ShoppingTooltip1 and tooltip ~= _G.ShoppingTooltip2
+        and tooltip ~= _G.ItemRefShoppingTooltip1 and tooltip ~= _G.ItemRefShoppingTooltip2 then return false end
+    local ok, count = Security.SafeMethod("MouseEnhancement:item-tooltip-lines", tooltip, "NumLines")
+    return ok and PublicNumber(count) == 0 and ReadBoolean(tooltip.CompareHeader, "IsShown") == true
 end
 
 local function GetReference(tooltip, data)
@@ -87,36 +98,48 @@ end
 local function OnItemStart(tooltip, data)
     if not enabled or not CanUse(tooltip) then return end
     if Security.IsSecretValue(data) or type(data) ~= "table" then return end
+    local request = GetProcessingInfo(tooltip)
+    if not request or ReadField(request, "tooltipData") ~= data then return end
+    local ok, append = pcall(IndexField, request, "append")
+    if not ok or Security.IsSecretValue(append) or (append and not IsNativeComparison(tooltip)) then return end
     local record = records[tooltip]
     if not record then record = {}; records[tooltip] = record end
-    record.data, record.inserted = data, false
+    record.request, record.data, record.inserted = request, data, false
 end
 
 local function OnItemName(tooltip, lineData)
     if not enabled or Security.IsSecretValue(tooltip) then return end
     local record = records[tooltip]
     if not record or record.inserted or Security.IsSecretValue(lineData) or not CanUse(tooltip) then return end
-    local data = GetProcessingData(tooltip)
+    local request = GetProcessingInfo(tooltip)
+    if request ~= record.request then return end
+    local data = ReadField(request, "tooltipData")
     local itemType = _G.Enum and _G.Enum.TooltipDataType and _G.Enum.TooltipDataType.Item
     if not data or data ~= record.data or ReadField(data, "type") ~= itemType then return end
     local reference = GetReference(tooltip, data)
     if not reference then return end
     local ok, info = pcall(Item.GetInfo, reference)
     if not ok then failureCount = failureCount + 1; return end
+    if Security.IsSecretValue(info) then return end
+    local skin = YUI._MouseEnhancementTooltipSkin
+    if skin then skin.UseItemInfo(tooltip, request, data, info) end
     if not info then cacheMissCount = cacheMissCount + 1; return end
     local equipLoc = ReadField(info, "equipLoc")
-    if type(equipLoc) ~= "string" or not equipmentSlots[equipLoc] then return end
+    if not ItemTooltip.IsEquipmentSlot(equipLoc) then return end
     local level = PublicNumber(ReadField(info, "level"))
     if not level or level <= 0 then return end
     local label = L["tooltip.item_level"] or "Item Level"
-    local text = string.format("|cffffd200%s|r |c%s%d|r", label, QualityColor(ReadField(info, "quality")), math.floor(level))
+    level = math.floor(level)
     -- The native line post-call runs before binding and stat lines are added.
-    if Security.SafeMethod("MouseEnhancement:item-tooltip-line", tooltip, "AddLine", text, 1, 0.82, 0, false) then
-        record.inserted = true
-        lineCount = lineCount + 1
-    else
-        failureCount = failureCount + 1
+    if not (skin and skin.AddItemLevel(tooltip, request, data, label, level)) then
+        local text = string.format("|cffffd200%s|r |c%s%d|r", label, QualityColor(ReadField(info, "quality")), level)
+        if not Security.SafeMethod("MouseEnhancement:item-tooltip-line", tooltip, "AddLine", text, 1, 0.82, 0, false) then
+            failureCount = failureCount + 1
+            return
+        end
     end
+    record.inserted = true
+    lineCount = lineCount + 1
 end
 
 local function InstallHooks()
@@ -132,21 +155,6 @@ local function InstallHooks()
     return true
 end
 
-local function RefreshShownItems()
-    for i = 1, #targets do
-        local tooltip = _G[targets[i]]
-        if CanUse(tooltip) and ReadBoolean(tooltip, "IsShown") == true then
-            local ok, data = Security.SafeMethod("MouseEnhancement:item-tooltip-current", tooltip, "GetPrimaryTooltipData")
-            local itemType = _G.Enum and _G.Enum.TooltipDataType and _G.Enum.TooltipDataType.Item
-            if ok and itemType ~= nil and ReadField(data, "type") == itemType then
-                if not Security.SafeMethod("MouseEnhancement:item-tooltip-refresh", tooltip, "RebuildFromTooltipInfo") then
-                    failureCount = failureCount + 1
-                end
-            end
-        end
-    end
-end
-
 function ItemTooltip.Configure(db, featureEnabled)
     local nextEnabled = YUI.IsForever == true and featureEnabled == true and db.tooltipItemLevelEnabled ~= false
     if nextEnabled and not InstallHooks() then
@@ -155,7 +163,7 @@ function ItemTooltip.Configure(db, featureEnabled)
     end
     if nextEnabled == enabled then return true end
     enabled = nextEnabled
-    RefreshShownItems()
+    -- The next native update applies the setting and keeps live comparisons and addon rows intact.
     if not enabled then
         for tooltip in pairs(records) do records[tooltip] = nil end
     end

@@ -451,7 +451,7 @@ function YHUD:CanUseBarStackThresholds(entry, monitor)
             and progress and progress.source == "spell-charges") or false
 end
 
-function YHUD:GetOfficialNativeCategoryTarget(entry, monitor)
+function YHUD:GetOfficialNativeCategoryTarget(entry, monitor, includeMatching)
     if type(entry) ~= "table" or type(monitor) ~= "table"
         or entry.origin ~= "official-cdm"
         or not tonumber(entry.cooldownId) then
@@ -465,7 +465,7 @@ function YHUD:GetOfficialNativeCategoryTarget(entry, monitor)
     end
     local target = monitor.view == "icon" and "trackedBuff"
         or (monitor.view == "bar" and "trackedBar" or nil)
-    if not target or target == currentCategory then return nil end
+    if not includeMatching and target == currentCategory then return nil end
     return target
 end
 
@@ -478,10 +478,7 @@ function YHUD:IsFilteredAuraLayoutMonitor(entry, monitor, assumeNativeTarget)
     return self:IsFilteredAuraMonitor(entry, monitor)
 end
 
-function YHUD:GetOfficialNativeCategoryAssignments(profile)
-    if type(profile) ~= "table" then return nil, "invalid-profile" end
-    local assignments = {}
-    local byCooldownID = {}
+local function VisitNativeCategories(self, profile, visit)
     local groups = profile.groups and profile.groups.items or {}
     for _, group in pairs(groups) do
         if type(group) == "table" and group.enabled ~= false then
@@ -491,27 +488,45 @@ function YHUD:GetOfficialNativeCategoryAssignments(profile)
                 local entry = monitor and profile.entries
                     and profile.entries[monitor.entryKey]
                 local target = monitor and monitor.enabled ~= false
-                    and self:GetOfficialNativeCategoryTarget(entry, monitor)
+                    and self:GetOfficialNativeCategoryTarget(entry, monitor, true)
                     or nil
-                local cooldownID = target and tonumber(entry.cooldownId) or nil
-                if cooldownID then
-                    local previous = byCooldownID[cooldownID]
-                    if previous and previous ~= target then
-                        return nil, "conflicting-native-category-target"
-                    end
-                    if not previous then
-                        byCooldownID[cooldownID] = target
-                        assignments[#assignments + 1] = {
-                            cooldownID = cooldownID,
-                            targetCategory = target,
-                            currentCategory = entry.displayCategory
-                                or entry.officialCategory,
-                        }
-                    end
+                if target then
+                    visit(tonumber(entry.cooldownId), target,
+                        entry.displayCategory or entry.officialCategory)
                 end
             end
         end
     end
+end
+
+-- 记录 Halo 的显示目标，包括当前恰好与暴雪一致的项。原生分类变化不代表编辑了草稿。
+function YHUD:SnapshotNativeCategoryTargets(profile, baseline)
+    local targets = {}
+    VisitNativeCategories(self, profile, function(id, target)
+        if not baseline or baseline[id] ~= target then targets[id] = target end
+    end)
+    return targets
+end
+
+function YHUD:GetOfficialNativeCategoryAssignments(profile, edits)
+    if type(profile) ~= "table" then return nil, "invalid-profile" end
+    local assignments, byCooldownID = {}, {}
+    local conflict
+    VisitNativeCategories(self, profile, function(id, target, current)
+        if target == current or (edits and edits[id] ~= target) then return end
+        local previous = byCooldownID[id]
+        if previous and previous ~= target then
+            conflict = true
+        elseif not previous then
+            byCooldownID[id] = target
+            assignments[#assignments + 1] = {
+                cooldownID = id,
+                targetCategory = target,
+                currentCategory = current,
+            }
+        end
+    end)
+    if conflict then return nil, "conflicting-native-category-target" end
     table.sort(assignments, function(left, right)
         return left.cooldownID < right.cooldownID
     end)

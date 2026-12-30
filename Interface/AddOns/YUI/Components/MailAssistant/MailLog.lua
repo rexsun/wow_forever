@@ -196,7 +196,9 @@ function Log:Close()
     self:CancelTimer()
     self.tracker:Reset()
     Event:OffOwner(sessionOwner)
-    if Assistant.MailLogView then Assistant.MailLogView:Hide() end
+    -- 联查时离开邮箱仍可对账。禁用助手始终关闭记录窗口。
+    local view = Assistant.MailLogView
+    if view and (not self.enabled or not view.linked) then view:Hide() end
 end
 
 function Log:Open()

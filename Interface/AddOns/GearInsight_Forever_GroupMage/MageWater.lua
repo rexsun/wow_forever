@@ -901,9 +901,11 @@ function MW.BuildField()
         L("关掉这个框；这个法师 30 分钟内不再提示", "Close; this mage won't be suggested again for 30 min"))
     f.mute = btn(L("今天不弹", "Not today"), 96, 94, 8, function() MW.FieldMute(true); MW.HideField() end,
         L("今天所有自动弹框都不弹，明天自动恢复", "Mute all pop-ups for today"))
-    -- 11-27 出价：点一下循环 不出价 → G买 → X金买Y组（数字在设置里改）
-    f.pay = btn(MW.PayLabel(), 68, 194, 8, function() MW.SetPay("cycle") end, L("点一下切换：不出价 → G买 → 30Y → 50Y → X金买Y组（数字在「设置」里改）。\n只是话里带出价，插件不会替你花钱、放金币",
-        "Click to cycle: no offer > for gold > Xg for Y stacks (numbers in Options).\nOnly changes the wording - the addon never spends or trades your gold"))
+    -- 11-27 出价：点一下循环 不出价 → G买 → 30Y → 50Y → X金买Y组；12-30 GI-521 右键直接切回「不出价」
+    f.pay = btn(MW.PayLabel(), 68, 194, 8, function(_, b) if b == "RightButton" then MW.SetPay(nil) else MW.SetPay("cycle") end end,
+        L("左键切换：不出价 → G买 → 30Y → 50Y → X金买Y组；右键直接切回「不出价」（数字在「设置」里改，也可输 /gi water pay off）。\n只是话里带出价，插件不会替你花钱、放金币",
+        "Left-click cycles: no offer > gold > 30s > 50s > Xg for Y stacks; right-click turns offer off (or /gi water pay off).\nWording only - the addon never spends or trades your gold"))
+    if f.pay.RegisterForClicks then f.pay:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
     f.pay.label = L("要水出价", "Offer gold")
     -- 11-17 用户「这些弹出的功能都确保能永久关闭」：第二排再加一个永久的
     f.never = btn(L("不再弹", "Never"), 56, 266, 8, function() MW.FieldNever() end,
@@ -1533,8 +1535,9 @@ function MW.PayRow(f, y, row)
     local lb = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); lb:SetPoint("TOPLEFT", 34, y - 5); lb:SetText(L(row.zh, row.en) .. L("：", ": "))
     local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); b:SetSize(100, 20); b:SetPoint("LEFT", lb, "RIGHT", 6, 0)
     if ns.SkinButton then ns.SkinButton(b) end
-    b:SetScript("OnClick", function() MW.SetPay("cycle") end)
-    tipOn(b, L(row.zh, row.en), L(row.tipZh, row.tipEn), "ANCHOR_RIGHT")
+    if b.RegisterForClicks then b:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    b:SetScript("OnClick", function(_, btn) if btn == "RightButton" then MW.SetPay(nil) else MW.SetPay("cycle") end end)
+    tipOn(b, L(row.zh, row.en), L(row.tipZh, row.tipEn) .. L("\n右键按钮直接切回「不出价」，或输入 /gi water pay off", "\nRight-click to turn offer off, or type /gi water pay off"), "ANCHOR_RIGHT")
     f.payBtn = b
     local function box(i, at, unit)
         local e = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
@@ -1551,7 +1554,13 @@ function MW.PayRow(f, y, row)
         return e, u
     end
     f.payG, f.payU = box(1, b, L("金", "g"))
-    f.payN = box(2, f.payU, L("组", "stacks"))
+    local pn, pnu = box(2, f.payU, L("组", "stacks"))
+    f.payN = pn
+    -- 12-30 GI-521：一键关出价，不用连点循环按钮找「不出价」
+    local off = CreateFrame("Button", nil, f, "UIPanelButtonTemplate"); off:SetSize(58, 20); off:SetPoint("LEFT", pnu, "RIGHT", 10, 0)
+    if ns.SkinButton then ns.SkinButton(off) end
+    off:SetText(L("关出价", "Off")); off:SetScript("OnClick", function() MW.SetPay(nil) end)
+    f.payOff = off
 end
 function MW.BuildSettings()
     local f = MW.optFrame
@@ -1720,8 +1729,9 @@ function MW.RefreshSettings()
         end
     end
     if f.payBtn then
-        local _, x, n, y = MW.Pay()
+        local m, x, n, y = MW.Pay()
         f.payBtn:SetText(MW.PayLabel()); f.payG:SetText(tostring(x)); f.payN:SetText(tostring(n)); f.payU:SetText(y and L("银", "s") or L("金", "g"))
+        if f.payOff and f.payOff.SetEnabled then f.payOff:SetEnabled(m ~= nil) end
     end
 end
 
@@ -1822,9 +1832,15 @@ ev:SetScript("OnEvent", function(_, e, a1, a2)
 end)
 MW._event = ev:GetScript("OnEvent")   -- 测试用
 
--- /gi 吃喝 · /gi water：打开设置
+-- /gi 吃喝 · /gi water：打开设置（12-30 GI-521：支持 /gi water pay off | /gi 吃喝 不出价 直接关闭出价）
 ns.ExtraSlash = ns.ExtraSlash or {}
-for _, c in ipairs({ "吃喝", "water", "mw" }) do ns.ExtraSlash[c] = function() MW.OpenSettings() end end
+for _, c in ipairs({ "吃喝", "water", "mw" }) do ns.ExtraSlash[c] = function(rest)
+    local r = (rest or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if r == "pay off" or r == "off" or r == "不出价" or r == "关出价" then
+        MW.SetPay(nil); ns.Print(L("要水出价已关闭（现在：不出价）", "Water offer turned off (No offer)")); return
+    end
+    MW.OpenSettings()
+end end
 -- 11-15 /gi 要水 · /gi askwater：「附近有法师」框常驻打开（钉住）
 -- 11-27 /gi 要水 诊断：战场 / 频道 / 团里法师 / 上次自动要（BA.WaterDiag 在 _GroupUI 的 BuffAskDiag.lua，敲命令时才加载）
 for _, c in ipairs({ "要水", "要面包", "askwater" }) do ns.ExtraSlash[c] = function(rest)

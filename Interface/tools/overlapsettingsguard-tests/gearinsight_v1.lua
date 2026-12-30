@@ -215,7 +215,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok(ilvl:find("function IL.RefreshAll()", 1, true), "item level refresh")
     local lowRank = ReadFile(root .. "LowRank.lua")
     for _, needle in ipairs({ "function LR.On() return not (ns.db and ns.db.ui and ns.db.ui.lowRank == false) end",
-      "if not LR.On() or not groupUnit(unit) or not UnitGUID then return nil end",
+      "if not LR.On() or not UnitGUID then return nil end",
       "function LR.WhisperOn() return ns.db ~= nil and ns.db.ui ~= nil and ns.db.ui.lowRankW2 == true end",
       "function LR.PartyOn() return ns.db ~= nil and ns.db.ui ~= nil and ns.db.ui.lowRankP2 == true end" }) do
       ok(lowRank:find(needle, 1, true), "LowRank.lua: " .. needle)

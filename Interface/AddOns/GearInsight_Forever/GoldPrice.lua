@@ -13,16 +13,7 @@ local L = ns.L
 local GP = {}
 ns.GoldPrice = GP
 
-local function db()
-    if not ns.db then return nil end
-    local d = ns.db.goldRun
-    if type(d) ~= "table" then d = {}; ns.db.goldRun = d end
-    return d
-end
-function GP.On()
-    local d = db()
-    return not (d and d.tip == false)
-end
+function GP.On() local d = ns.db and ns.db.goldRun; return not (type(d) == "table" and d.tip == false) end
 function GP.Data()
     local P = rawget(_G, "GIF_PACK")
     local g = type(P) == "table" and P.gp or nil
@@ -56,6 +47,10 @@ end
 local gpTip = setmetatable({}, { __mode = "k" })   -- GI-499：弱表记提示去重，不往暴雪 GameTooltip 写字段
 GP._tip = gpTip
 local function add(tt, id)
+    if id and id >= 272460 and id <= 275500 then
+        if not ns.PvPUp then pcall(C_AddOns and C_AddOns.LoadAddOn or LoadAddOn, "GearInsight_Forever_PvPUp") end
+        if ns.PvPUp then pcall(ns.PvPUp.OnTip, tt, id) end
+    end
     if not id or gpTip[tt] == id or not GP.On() then return end
     local line = GP.Line(id)
     if not line then return end
@@ -65,22 +60,22 @@ local function add(tt, id)
 end
 GP._Add = add   -- 测试用
 
+local function clr(self) gpTip[self] = nil end
 local function hook()
-    if TooltipDataProcessor and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
-        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
+    local tdp = TooltipDataProcessor and Enum and Enum.TooltipDataType
+    if tdp and tdp.Item then
+        TooltipDataProcessor.AddTooltipPostCall(tdp.Item, function(tt, data)
             local id = data and data.id
-            if not id or (ns.Secret and ns.Secret(id)) then return end
-            pcall(add, tt, id)
+            if id and not (ns.Secret and ns.Secret(id)) then pcall(add, tt, id) end
         end)
     end
     for _, tt in ipairs({ GameTooltip, ItemRefTooltip }) do
         if tt then
-            tt:HookScript("OnTooltipCleared", function(self) gpTip[self] = nil end)
-            if not (TooltipDataProcessor and Enum and Enum.TooltipDataType) and tt:HasScript("OnTooltipSetItem") then
+            tt:HookScript("OnTooltipCleared", clr)
+            if not tdp and tt:HasScript("OnTooltipSetItem") then
                 tt:HookScript("OnTooltipSetItem", function(self)
                     local _, link = self:GetItem()
-                    if not link or (ns.Secret and ns.Secret(link)) then return end
-                    pcall(add, self, tonumber(link:match("item:(%d+)")))
+                    if link and not (ns.Secret and ns.Secret(link)) then pcall(add, self, tonumber(link:match("item:(%d+)"))) end
                 end)
             end
         end
@@ -100,14 +95,14 @@ local function status()
 end
 local ITEM = { type = "check", id = "raid.gprice", keys = "金团 物价 均价 价格 鼠标提示 G团 gdkp price tooltip 账单",
     text = function() return L("物品鼠标提示显示金团均价（网站玩家上传的金团账单统计）", "Show gold-run average prices in item tooltips (from uploaded ledgers)") .. status() end,
-    get = function() return GP.On() end,
-    set = function(v) local d = db(); if d then if v then d.tip = nil else d.tip = false end end end }
+    get = GP.On,
+    set = function(v) if not ns.db then return end; ns.db.goldRun = type(ns.db.goldRun) == "table" and ns.db.goldRun or {}; ns.db.goldRun.tip = (not v) and false or nil end }
 if ns.SettingsGroup and ns.SettingsGroup("raid") and ns.AddSettingItem then
     ns.AddSettingItem("raid", ITEM)
-elseif ns.RegisterSettings then      -- 「团本」组没登记（_Raid 子插件被禁用 / 缺失时 RaidStub.lua 提前返回）→ 自己单独一组，开关照样找得到
+elseif ns.RegisterSettings then
     ns.RegisterSettings({ key = "gprice", order = 47.9, data = "general",
-        title = function() return L("金团物价", "Gold-run prices") end, short = function() return L("金团物价", "Gold prices") end,
+        title = L("金团物价", "Gold-run prices"), short = L("金团物价", "Gold prices"),
         items = { ITEM } })
 end
 
-table.insert(ns.modules, function() pcall(hook) end)
+table.insert(ns.modules, hook)

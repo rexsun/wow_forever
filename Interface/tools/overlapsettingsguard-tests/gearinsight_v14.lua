@@ -60,6 +60,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     { id = "gi.ammoswap", values = { ammoSwap = { on = false } }, owner = "YUI" },
     { id = "gi.gearside", values = { ui = { gearSide = false } }, owner = "YUI" },
     { id = "gi.lfglist", values = { ["dchat.rec"] = { lfgList = false } }, owner = "YUI" },
+    -- 1.15.16: invites anyone who whispers a keyword, converts to a raid and can whisper replies; off by default.
+    { id = "gi.whisperinv", values = { autoInv = { on = false, reply = false } }, owner = "YUI" },
   }
   local BUFFASK = { buffAsk = { auto = false, field = false, dmode = "off", ss = false } }
 
@@ -101,7 +103,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       raidTears = { pos = 4 }, soulstone = { tell = false }, pvpbg = { avMap = false, lock = true },
       raidPrep = { sched = { day = 3 } }, raidBuild = { recNote = "LF tank" },
       raidCurse = { sound = false }, raidTools = { hyjalCM = true }, tradeLog = { bigGold = 50 },
-      ammoSwap = { white = true }, lwRemind = { snd = false }, dchat = { rec = { noTag = true } } }
+      ammoSwap = { white = true }, lwRemind = { snd = false }, dchat = { rec = { noTag = true } },
+      autoInv = { words = "zu", radar = { on = true } } }
   end
 
   local function Saved(db)
@@ -139,6 +142,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       SetDMode = function(m) db.buffAsk.dmode = m end,
       SyncEvents = count("sync"),
     }
+    gi.AutoInv = { Toggle = function(v) db.autoInv.on = v and true or false end, NotifyUI = count("autoInv") }
     gi.AmmoSwap = { SetOn = onSwitch("ammoSwap", "on") }
     gi.LoneWolfRemind = { SetOn = onSwitch("lwRemind", "on"), Check = count("loneWolf") }
     gi.TrinketWin = { SetOn = onSwitch("ui", "trinketWin"), Apply = count("trinketWin"), HyjalCheck = count("hyjal") }
@@ -203,6 +207,8 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.ammoSwap.white, true, "vendor ammo choice kept")
     eq(db.lwRemind.snd, false, "Lone Wolf reminder sound choice kept")
     eq(db.dchat.rec.noTag, true, "recruit message tag choice kept")
+    eq(db.autoInv.words, "zu", "whisper invite keywords kept")
+    eq(db.autoInv.radar.on, true, "group-search radar choice kept")
     local gi = BuildGI(db)
     w.Login()
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "off", rule.id) end
@@ -226,7 +232,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       trinketWin = calls.trinketWin or 0, lockout = calls.lockout or 0, wheel = calls.wheel or 0,
       soulstone = calls.soulstone or 0, tears = calls.tears or 0, hyjal = calls.hyjal or 0,
       bankStrip = calls.bankStrip or 0, curses = calls.curses or 0, tradeAlert = calls.tradeAlert or 0,
-      loneWolf = calls.loneWolf or 0 }
+      loneWolf = calls.loneWolf or 0, autoInv = calls.autoInv or 0 }
     gi.TradeReceipt.SetOn(true)
     w.RunTimers()
     eq(db.ui.tradeReceipt2, false, "trade receipt whisper is reverted")
@@ -274,6 +280,10 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     w.RunTimers()
     eq(db.lwRemind.on, false, "Lone Wolf reminder is reverted")
     ok((calls.loneWolf or 0) > before.loneWolf, "a shown Lone Wolf icon is hidden at once")
+    gi.AutoInv.Toggle(true)
+    w.RunTimers()
+    eq(db.autoInv.on, false, "whisper auto-invite is reverted")
+    ok((calls.autoInv or 0) > before.autoInv, "its open panel and status bar are redrawn at once")
     db.xpcheck.prep, db.prof.quick, db.prof.btn, db.buffAsk.ss = nil, nil, nil, nil
     db.aspTr.on, db.tsRemind.on, db.aspRemind.on, db.mtComm, db.ui.dura = true, nil, nil, nil, nil
     db.qm.welcomeOn = true
@@ -287,6 +297,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     db.raidPrep.remind, db.raidPrep.bankAlert, db.raidBuild.listDetect = true, true, true
     db.raidScan.aiOpen, db.raidCurse.on, db.raidTools.hyjalAuto = true, true, nil
     db.tradeLog.on, db.tradeLog.guard = true, true
+    db.autoInv.on, db.autoInv.reply = true, true
     db.ammoSwap.on, db.lwRemind.on, db.ui.gearSide, db.dchat.rec.lfgList = nil, nil, nil, nil
     w.Tick()
     for _, rule in ipairs(RULES) do AssertValues(db, rule.values, rule.id .. " after settings-page edits") end
@@ -327,6 +338,7 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     eq(db.lwRemind.on, nil)
     eq(db.ui.gearSide, nil)
     eq(db.dchat.rec.lfgList, nil)
+    eq(db.autoInv.on, nil)
     for _, rule in ipairs(RULES) do eq(StatusOf(w.ns.Check(), rule.id), "inactive", rule.id) end
   end)
 
@@ -525,6 +537,17 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
       "function A.On() return DC.DB().rec.lfgList ~= false end",
       "function A.OnSend(n)\n    if not A.On() then return false end" })
     has("../GearInsight_Forever_GroupUI/DungeonChat.lua", { "local lfg = ns.LfgListAuto and ns.LfgListAuto.OnSend(n)" })
+    -- 1.15.16: a module of its own beside the raid auto-invite, which reads its own switches.
+    has("../GearInsight_Forever_AutoInv/AutoInvCore.lua", { "ns.AutoInv = AI",
+      'if type(root.autoInv) ~= "table" then root.autoInv = {} end',
+      'local DEF = {\n    on = false,', "    reply = false,",
+      'if not d.on or flag == "GM" then return "ignore" end', 'if not d.reply then return false, "off" end',
+      "function AI.Toggle(on)", "function AI.NotifyUI()" })
+    has("../GearInsight_Forever_AutoInv/AutoInvRadar.lua", { "local RDEF = {\n    on = false,",
+      "if not r.on then return false end" })
+    has("../GearInsight_Forever_Group/GroupParts.lua", { "if ai and (ai.on or ai.bar or (ai.radar and ai.radar.on)) then" })
+    local chatInvite = ReadFile(root .. "../YUI/Products/YChat/Defaults.lua")
+    ok(chatInvite:find("autoInvite", 1, true), "YUI has its own keyword auto-invite")
     local hudDefaults = ReadFile(root .. "../YUI/Products/YHUD/Product/Defaults.lua")
     ok(hudDefaults:find("trinkets.enabled = NormalizeBoolean(trinkets.enabled, true)", 1, true), "YUI's HUD shows trinkets by default")
   end)

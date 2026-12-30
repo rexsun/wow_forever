@@ -45,7 +45,11 @@ local MODULE_ID = "core.layout"
 local DB_VERSION = 2
 local GRID_SPACING = 64
 local DEFAULT_GRID_DENSITY = "medium"
-local GRID_DENSITY_SPACING = { veryLow = 128, low = 96, medium = 64, high = 48, veryHigh = 32 }
+-- 间距使用与框体偏移相同的界面单位。保留旧版 96 和 48 的配置键。
+local GRID_DENSITY_SPACING = {
+    axes = 0, veryLow = 128, medium = 64, veryHigh = 32, fine = 16, micro = 8,
+    low = 96, high = 48,
+}
 local SNAP_RANGE = 8
 local MIN_OVERLAY_SIZE = 24
 local MOVER_REFRESH_INTERVAL = 0.05
@@ -68,15 +72,15 @@ local OVERLAY_BORDER = "color.border.accent"
 local SELECTED_BORDER = "color.border.focus"
 local ARROW_TEXTURE = Assets and Assets.Core and Assets:Core("gui2\\glyphs\\nudge-arrow-up-16.tga") or "Interface\\Buttons\\UI-ScrollBar-ScrollUpButton-Up"
 local PRODUCT_ID = YUI.ProductId or "suite"
-local MOVER_COLOR_NORMAL = { 0.10, 0.62, 1.00, 0.95 }
+local MOVER_COLOR_NORMAL = { 0.18, 0.72, 1.00, 1.00 }
 local MOVER_COLOR_SELECTED = { 1.00, 0.82, 0.00, 1.00 }
 local MOVER_COLOR_ANCHOR = { 0.20, 0.86, 0.42, 1.00 }
 local MOVER_COLOR_SIMULATED = { 1.00, 0.30, 0.22, 1.00 }
 local MOVER_COLOR_PLACEHOLDER = { 0.08, 0.78, 1.00, 0.95 }
-local MOVER_BG_NORMAL = { 0.01, 0.025, 0.045, 0.38 }
-local MOVER_BG_SELECTED = { 0.06, 0.045, 0.005, 0.42 }
-local MOVER_BG_ANCHOR = { 0.01, 0.05, 0.02, 0.40 }
-local MOVER_BG_SIMULATED = { 0.06, 0.01, 0.01, 0.42 }
+local MOVER_BG_NORMAL = { 0.025, 0.105, 0.19, 0.54 }
+local MOVER_BG_SELECTED = { 0.26, 0.17, 0.015, 0.64 }
+local MOVER_BG_ANCHOR = { 0.01, 0.16, 0.07, 0.58 }
+local MOVER_BG_SIMULATED = { 0.18, 0.025, 0.02, 0.58 }
 local MOVER_BG_PLACEHOLDER = { 0.08, 0.62, 1.00, 0.18 }
 local PLACEMENT_READY = "ready"
 local PLACEMENT_PENDING = "pending"

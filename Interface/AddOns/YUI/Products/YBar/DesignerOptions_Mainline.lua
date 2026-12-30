@@ -347,6 +347,42 @@ function Options:Alignment(id)
     local _,_,centerIndex=self.M.FindBar(db,bar.centerInstanceId)
     return centerIndex and index>centerIndex and "RIGHT" or "LEFT"
 end
+local roleSamples={
+    {size=1},
+    {size=5,TANK=1,HEALER=1,DAMAGER=3},
+    {size=10,TANK=2,HEALER=2,DAMAGER=6},
+    {size=15,TANK=0,HEALER=0,DAMAGER=15},
+    {size=20,TANK=2,HEALER=4,DAMAGER=14},
+    {size=25,TANK=2,HEALER=5,DAMAGER=18},
+    {size=40,TANK=3,HEALER=10,DAMAGER=27},
+}
+function Options:AppendSlotOptions(options,id)
+    local bridge=self.bridge
+    options[#options+1]=self:Field("slider","slot_width",function()return bridge:GetModel().instances[id].slotWidth or 0 end,
+        self:Command(function(db,v)db.instances[id].slotWidth=v>0 and v or nil end,id),
+        {min=0,max=self.M.MAX_SLOT_WIDTH,step=1,width=312,tooltip=self:Label("slot_width_help")})
+    local session=bridge.session or bridge.settingsSession
+    local view=session and bridge.runtime.views[id]
+    if not view or view.moduleType~="RaidMarkers" or not view.active then return end
+    local choices={{text=self:Label("role_preview_live"),value=0}}
+    for _,sample in ipairs(roleSamples) do
+        local text=sample.size==1 and self:Label("role_preview_solo") or
+            string.format(self:Label("role_preview_size"),sample.size,sample.TANK,sample.HEALER,sample.DAMAGER)
+        choices[#choices+1]={text=text,value=sample.size}
+    end
+    -- Both settings entry points keep samples outside the saved model and undo history.
+    options[#options+1]=self:Field("dropdown","role_preview",function()
+        return session.rolePreview and session.rolePreview.size or 0
+    end,function(value)
+        if (bridge.session or bridge.settingsSession)~=session or session.state~="editing" or bridge.runtime.views[id]~=view
+            or not view.active or bridge:InCombat() then return end
+        local selected
+        for _,sample in ipairs(roleSamples) do if sample.size==value then selected=sample;break end end
+        if selected==session.rolePreview then return end
+        session.rolePreview=selected
+        bridge:QueueDesignerRefresh(id)
+    end,{width=312,options=choices,tooltip=self:Label("role_preview_help")})
+end
 function Options:AppendVerticalLayout(options,id)
     local bar=self.M.FindBar(self.bridge:GetModel(),id)
     if not bar or bar.orientation=="vertical" then return end
@@ -375,6 +411,7 @@ function Options:QuickInstance(id)
             return self.bridge:GetModel().instances[id].anchorGap or 0
         end,self:Command(function(db,v)db.instances[id].anchorGap=v end,id),{min=-50,max=500,step=1,width=312})
     end
+    self:AppendSlotOptions(options,id)
     self:AppendVerticalLayout(options,id)
     return options
 end
@@ -413,6 +450,7 @@ function Options:Instance(id,tab)
                 function()return instance().anchorGap or 0 end,
                 self:Command(function(db,v)db.instances[id].anchorGap=v end,id),{min=-50,max=500,step=1})
         end
+        self:AppendSlotOptions(options,id)
         self:AppendVerticalLayout(options,id)
         options[#options+1]=self:Field("dropdown","visibility",function()
             return instance().visibility or bridge.original.GetModuleDisplayMode(bridge.ybar,instance().moduleType)
@@ -478,6 +516,8 @@ function Options:Instance(id,tab)
         return result
     end
     local result=wrap(module:GetOptions())
+    result[#result+1]=self:Section("layout")
+    self:AppendSlotOptions(result,id)
     result[#result+1]=self:Section("visibility")
     result[#result+1]=self:Field("dropdown","visibility",function()
         return instance().visibility or bridge.original.GetModuleDisplayMode(bridge.ybar,instance().moduleType)

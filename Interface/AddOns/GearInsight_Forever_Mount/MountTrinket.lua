@@ -423,7 +423,8 @@ function MT.Plan(zi)
         if r and not r.z and not plan[sl] and wearing(sl, r[2], r.e) then
             local id = inv(sl)
             local it = ITEMS[id]
-            local retest = it and z.spd and MT.NeedTest(it, z) and not (MT.ok and MT.ok[MT.Key(it, id, z)])
+            local k = it and MT.Key(it, id, z)
+            local retest = it and z.spd and MT.NeedTest(it, z) and not MT.Bad(k) and not (MT.ok and MT.ok[k])   -- GI-527：已判无效但带骑乘附魔（如先锋骑手手套+930）不重测，避免换上↔换回死循环
             if retest or MT.Val(id, invLink(sl), z) <= 0 then acts[#acts + 1] = { slot = sl, back = true } end
         end
     end
@@ -949,15 +950,16 @@ function MT.Lines()
         if not seen[key] then
             seen[key] = true
             local it, en = ITEMS[e.id], ENCH[enchOf(e.link) or 0]
-            local p = ((it and it.p) or 0) + ((en and en.p) or 0)
+            local k = (it and it.c == "pl" and ("pl@" .. z.k)) or (it and it.p and MT.Key(it, e.id, z)) or (en and ("e" .. enchOf(e.link)))
+            local isBad = MT.Bad(k) and not (it and it.zk and inZone(it.zk, z))
+            local p = ((it and not isBad and it.p) or 0) + ((en and en.p) or 0)
             local s = L(CATN[e.c][1], CATN[e.c][2]) .. L("：", ": ") .. MT.Name(e.link or e.id)
-            if en and not (it and it.p) then s = s .. L("（", " (") .. L(en.n[1], en.n[2]) .. L("）", ")") end
+            if en and (isBad or not (it and it.p)) then s = s .. L("（", " (") .. L(en.n[1], en.n[2]) .. L("）", ")") end
             if e.c == "pl" then s = s .. L("　凑 2 件：+5%", "  2 pieces: +5%") elseif p > 0 then s = s .. "　+" .. p .. "%" end
             if it and it.z then s = s .. L("　只在", "  only in ") .. L(it.z.zh, it.z.en)
             elseif it and it.zk then s = s .. L("　", "  ") .. L(it.zk.zh, it.zk.en) end
             if e.c == "pl" and not (it and it.z) then s = s .. L("　只在", "  only in ") .. L(Z_PL.zh, Z_PL.en) end
-            local k = (it and it.c == "pl" and ("pl@" .. z.k)) or (it and it.p and MT.Key(it, e.id, z)) or (en and ("e" .. enchOf(e.link)))
-            if MT.Bad(k) and not (it and it.zk and inZone(it.zk, z)) then
+            if isBad and not en then
                 bad[#bad + 1] = s .. L("　实测不加速（可能被正义追击 / 公会骑乘加速盖过），不再换", "  measured no gain (another speed bonus overrides it), not used")
             else
                 if not MT.Opt(e.c) then s = s .. L("　（右键菜单里关着）", "  (off in the right-click menu)")
@@ -1074,7 +1076,7 @@ function MT.CatStatus(c)
             n = n + 1
             local it, en = ITEMS[e.id], ENCH[enchOf(e.link) or 0]
             local k = (c == "pl" and ("pl@" .. z.k)) or (it and it.p and MT.Key(it, e.id, z)) or (en and ("e" .. enchOf(e.link)))
-            if MT.Bad(k) and not (it and it.zk and inZone(it.zk, z)) then bad = true else own = own or e end
+            if not en and MT.Bad(k) and not (it and it.zk and inZone(it.zk, z)) then bad = true else own = own or e end
             if e.slot and rec[e.slot] then worn = e end
         end
     end

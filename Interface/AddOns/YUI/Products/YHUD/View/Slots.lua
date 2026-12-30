@@ -447,7 +447,8 @@ end
 local function ShowSlotTooltip(slot, delayed)
     if not (slot and slot._yhudTooltipEnabled == true) then return end
     if delayed == true then
-        if View.active ~= true or View.designMode ~= true
+        if View.designMode ~= true
+            or (View.active ~= true and slot._yhudDesignProjection ~= true)
             or slot._yhudTooltipHovered ~= true
             or (slot.IsShown and slot:IsShown() ~= true) then
             return false

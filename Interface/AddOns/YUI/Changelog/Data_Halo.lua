@@ -1,6 +1,74 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-131|forever|a1588b72b401da9d3b52271b110bf90371b3f191fed82bb36149bbf33a1a522f
+    {
+        version = "halo-131",
+        date = "2026-12-30",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "修改：默认语音包 全部 625 份录音换为言汐 2.0，保留原有选音。",
+                "新增：语音选择器 可在「副本应对」中按走位、分摊、打断等八类查找口令。",
+                "新增：战场监控 支持阿拉希、战歌、奥山和暗矛群岛，默认开启。",
+                "新增：战场信息 可预览各战场的计分栏和目标状态，关闭美化后保留原生计分栏。",
+                "新增：胜负预测 阿拉希和暗矛群岛可按当前比分和已控制据点估算胜负。",
+                "新增：战场计时 可分别设置据点争夺、旗帜、复活、奥山召唤和开门倒计时。",
+                "新增：计时条 首领时间轴和战场计时可选经典横条、满幅流光或分层细条。",
+                "优化：监控台 可在同一行切换模块和控制各模块开关。",
+                "优化：布局编辑器 可按分类查找框体和锚定对象，直接调整副本与战场监控位置。",
+                "优化：首领时间轴 校准海加尔峰、深穴和奥妮克希亚的转阶段与多轮技能预警。",
+                "优化：深穴 队友被水泡困住或结茧时，提醒输出职业及时救人。",
+                "优化：首领时间轴 开启平滑排序后，技能插入或到期时其他计时条平滑移位。",
+                "优化：施法点名 目标姓名两侧显示技能图标，点到自己时突出显示「点你！」。",
+                "修改：奥妮克希亚 火球术确认点名自己时才播放一次短提示音。",
+                "优化：副本语音 调整多条提醒同时触发时的播报顺序，优先提示紧急机制。",
+                "修复：副本监控 部分首领技能的语音提醒可能漏报。",
+            },
+            enUS = {
+                "Changed: Default Voice Pack replaces all 625 recordings with Yanxi 2.0 and keeps your voice selections.",
+                "Added: Voice Picker groups encounter calls into eight categories, including movement, soaking, interrupts and tank swaps.",
+                "Added: Battleground Monitor is on by default for Arathi Basin, Warsong Gulch, Alterac Valley and the Darkspear Islands.",
+                "Added: Battleground Info previews scores and objectives for each map. Turn off styling to keep the default scoreboard.",
+                "Added: Battleground predictions use current scores and controlled bases in Arathi Basin and the Darkspear Islands.",
+                "Added: Battleground Timers offer separate controls for bases, flags, respawns, Alterac Valley summons and gate countdowns.",
+                "Added: Timers offer classic, full-width gradient and slim stacked bars for boss timelines and battlegrounds.",
+                "Improved: Halo groups module tabs and their on/off switches in one row.",
+                "Improved: Layout Editor lets you find frames and anchors by category and move raid and battleground monitors.",
+                "Improved: Boss Timeline refines phase and repeat warnings in Hyjal Summit, The Barrow Deeps and Onyxia’s Lair.",
+                "Improved: DPS players get rescue calls when allies are trapped in bubbles or cocoons in The Barrow Deeps.",
+                "Improved: Boss Timeline can slide existing bars into place as abilities appear or expire.",
+                "Improved: Target alerts show spell icons beside the target’s name and highlight when you are targeted.",
+                "Changed: Onyxia’s Fireball plays a single short alert only when you are the confirmed target.",
+                "Improved: Raid voice alerts prioritize urgent mechanics when multiple warnings trigger together.",
+                "Fixed: Raid Monitor could miss voice alerts for some boss abilities.",
+            },
+        },
+    },
+-- YUI-Notes-Record: halo-131|mainline|59e0e9ba14d5f9415f524c637fd73ef9b5193fd28b0970b4c496c44d68fda9ac
+    {
+        version = "halo-131",
+        date = "2026-12-30",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修改：默认语音包 全部 625 份录音换为言汐 2.0，保留原有选音。",
+                "新增：语音选择器 可在「副本应对」中按走位、分摊、打断等八类查找口令。",
+                "优化：监控台 可在同一行切换模块和控制各模块开关。",
+                "优化：布局编辑器 顶部工具栏可下移，支持按分类筛选、查找框体和搜索锚定对象。",
+                "修复：监控台 保存方案时可能覆盖未改动的暴雪冷却分类。",
+                "修复：外观设置 材质选择未生效时，预览与实际效果不一致。",
+            },
+            enUS = {
+                "Changed: Default Voice Pack replaces all 625 recordings with Yanxi 2.0 and keeps your voice selections.",
+                "Added: Voice Picker groups encounter calls into eight categories, including movement, soaking, interrupts and tank swaps.",
+                "Improved: Halo groups module tabs and their on/off switches in one row.",
+                "Improved: Layout Editor lets you lower the toolbar, filter by category and search frames and anchors.",
+                "Fixed: Halo could overwrite unchanged Blizzard cooldown categories when saving a profile.",
+                "Fixed: Appearance could preview a texture even when the selection did not take effect.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-130|forever|d2eac517bd08ad76b841aae84238e4a3b2452b9ea570c6709c851e253752253e
     {
         version = "halo-130",
@@ -278,33 +346,16 @@ CL:Register("yhud", {
         },
     },
 -- YUI-Notes-Record: halo-121|mainline|28f4dacfd4e05342432dbd7cccbdf99f0edade4d69ad7aa0e8a9083ab3b381d5
--- YUI-Notes-Record: halo-121|forever|589f3a87a9be828fb2988b1087a570a2a7fe430aee3231cb17215136d2a7f214
     {
         version = "halo-121",
         date = "2026-11-14",
-        clients = { "Retail", "Forever" },
+        clients = { "Retail" },
         content = {
             zhCN = {
                 "适配新版 YUI 系列插件。",
             },
             enUS = {
                 "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-120|mainline|3537a178d10c43cae0fa254b98d7945f17ff906fa9499f1779106af8a27afe4c
-    {
-        version = "halo-120",
-        date = "2026-11-13",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "光环监控支持按可读取的层数匹配发光规则。",
-                "修复发光规则取色时选择器意外关闭。",
-            },
-            enUS = {
-                "Aura monitors now match glow rules against readable stack counts.",
-                "Fixed the color picker closing unexpectedly while editing glow rules.",
             },
         },
     },

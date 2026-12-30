@@ -1,6 +1,20 @@
 -- Generated from Docs/Products/YUI_GroupFinder/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("group_finder", {
+-- YUI-Notes-Record: ygf-5|forever|97544b31fe4ae3a572affbc0a7a9df1eaa9d73b511335e1107cdb319865e7d79
+    {
+        version = "ygf-5",
+        date = "2026-12-30",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "修复：密语模板 国服装等为 64 时改用全角数字，降低密语被拦截的风险。",
+            },
+            enUS = {
+                "Fixed: Whisper Templates use full-width digits for item level 64 on Chinese realms to reduce the risk of filtering.",
+            },
+        },
+    },
 -- YUI-Notes-Record: ygf-4|forever|de3b41381b91c90e351fea8ca7b6ad74bf2ef2ee771bbebc003a77fc0fc123d0
     {
         version = "ygf-4",

@@ -589,7 +589,12 @@ function Co.ShowRecap()
     local show = {}
     for i, s in ipairs(lines) do show[i] = "· " .. s end
     show[#show + 1] = "|cff999999" .. L("只讲机制，不记任何人；只留最近一场，出本就清。", "Mechanics only, nobody is named; kept for the last pull only.") .. "|r"
-    RC.UI.Card(title, show, Co.CanPost() and { L("发到团队频道", "Post to raid chat"), function() Co.Post() end } or nil)
+    local permOff = { "|cffff7777" .. L("永久关闭", "Never show") .. "|r", function()
+        db().recap = false
+        if RC.UI and RC.UI.HideCard then RC.UI.HideCard() end
+        if R and R.Print then R.Print(L("已永久关闭团本机制复盘卡（可在 设置 → 团本 重新打开）", "Raid mechanics recap card disabled permanently (re-enable in Settings > Raids)")) end
+    end }
+    RC.UI.Card(title, show, Co.CanPost() and { L("发到团队频道", "Post to raid chat"), function() Co.Post() end } or nil, permOff)
     return true
 end
 -- 发到团队频道：点了才发；团长 / 助理；一次最多 4 行；不带插件名

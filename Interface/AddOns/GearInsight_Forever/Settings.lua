@@ -167,11 +167,12 @@ local function drawItem(row, it, x, ctx)
         return fs, estW(fs, 40) + 10
     elseif t == "button" then
         local w = it.w or 120
-        local b = ns.Button(row, txt(it.text), w, 22, function(self)
-            local ok, err = pcall(it.click, self)
+        local b = ns.Button(row, txt(it.text), w, 22, function(self, btn)
+            local ok, err = pcall(it.click, self, btn)
             if not ok and ns.Print then ns.Print(tostring(err)) end
             ns.RefreshSettings()
         end)
+        if it.rclick and b.RegisterForClicks then b:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
         b:SetPoint("TOPLEFT", x + 4, 0)
         if it.dyn then DYN[b] = it.text end
         if it.tip then
@@ -706,8 +707,9 @@ local scaleItems = {
     { type = "label", id = "ui.scaleLabel", text = function() return L("窗口大小：", "Window size:") end, w = 72 },   -- 11-20 去掉 avail：ns.SetUIScale 在内核 UI.lua（toc 排在前面）里恒有，省 8 个闭包给 GI-292 腾内存
 }
 for _, sc in ipairs(ns.SCALES or { 0.9, 1, 1.1, 1.2, 1.3, 1.4 }) do
-    scaleItems[#scaleItems + 1] = { type = "check", radio = true, inline = true, id = "ui.scale" .. math.floor(sc * 100 + 0.5), step = 70,
-        text = function() return math.floor(sc * 100 + 0.5) .. "%" end,
+    local pct = math.floor(sc * 100 + 0.5)
+    scaleItems[#scaleItems + 1] = { type = "check", radio = true, inline = true, id = "ui.scale" .. pct, step = 70,
+        text = pct .. "%",
         get = function() return math.abs(ns.UIScale() - sc) < 0.001 end, set = function() ns.SetUIScale(sc) end }
 end
 scaleItems[#scaleItems + 1] = { type = "note", indent = 28,
@@ -1121,10 +1123,14 @@ ns.RegisterSettings({ key = "camp", order = 60, page = "xp", avail = function() 
         flag("reqDecline", { id = "camp.decline", text = function() return L("自动拒绝来蹭露营的（对方密语提到帐篷 / 露营，或用本插件申请的）", "Decline tent requests (they whispered about a tent, or asked via this addon)") end }),
         -- 12-15 用户「自动发言改成默认关」：离队自动私聊感谢主人，默认关（存 camp.thank = true，同 /gi camp thank on|off）
         flag("thank", { keys = "感谢 道谢 帐篷 离队", text = function() return L("蹭完帐篷离队时自动私聊感谢主人（默认关）", "Auto-whisper thanks to the tent owner when leaving (off by default)") end }),
+        -- 12-30 GI-521「怎么关闭30Y喊话」：蹭帐篷辛苦费进设置页 + 支持搜索「30Y / 辛苦费 / 出价 / 喊话」，右键直接切回不出价
+        { type = "button", id = "camp.pay", w = 260, dyn = true, rclick = true, keys = "30Y 50Y 1G 辛苦费 出价 喊话",
+          text = function() local v = tonumber(CP().DB().pay); return L("蹭帐篷辛苦费：", "Tent tip: ") .. (v and v > 0 and ((v >= 10000 and (v / 10000 .. "G") or (v / 100 .. "Y")) .. L("（右键关闭）", " (R-click off)")) or L("不出价", "No tip")) end,
+          click = function(_, b) local d = CP().DB(); local v = tonumber(d.pay); d.pay = (b ~= "RightButton") and ((not v and 3000) or (v == 3000 and 5000) or (v == 5000 and 10000) or nil) or nil; if CP().pop and CP().pop.pay then CP().pop.pay:SetText(d.pay and (L("给 ", "Tip ") .. (d.pay >= 10000 and (d.pay / 10000 .. "G") or (d.pay / 100 .. "Y"))) or L("不出价", "No tip")) end end },
         -- 11-09 GI-212「蹭帐篷自己设置密聊内容」：存 camp.msg / camp.thankMsg（和 /gi camp msg、/gi camp thanks 同一份）
-        { type = "edit", id = "camp.msg", tag = "whisper", avail = function() return CP().DB ~= nil end, text = function() return L("蹭帐篷求组：", "Tent ask:") end,
+        { type = "edit", id = "camp.msg", tag = "whisper", text = function() return L("蹭帐篷求组：", "Tent ask:") end,
           get = function() return CP().DB().msg end, set = function(v) CP().DB().msg = v end },
-        { type = "edit", id = "camp.thankMsg", tag = "whisper", avail = function() return CP().DB ~= nil end, text = function() return L("蹭完帐篷感谢：", "Tent thanks:") end,
+        { type = "edit", id = "camp.thankMsg", tag = "whisper", text = function() return L("蹭完帐篷感谢：", "Tent thanks:") end,
           get = function() return CP().DB().thankMsg end, set = function(v) CP().DB().thankMsg = v end },
         { type = "note", tag = "whisper", indent = 28, text = function() return L("留空 = 用插件默认话术（每次随机一句）；改完按回车保存", "Leave empty for the default; press Enter to save") end },
     } })
@@ -1150,8 +1156,9 @@ local xpItems = {
     { type = "label", id = "xp.checkLabel", w = 60, text = function() return L("查哪些：", "Check:") end },
 }
 -- 11-17 加第 6 项「药剂/武器油」：一行 6 个放不下 640 宽 → 第 5 个起换一行（缩进对齐「查哪些：」后面）；同日第 7 项「经验药剂/活动」
+local function xpStep() return ns.zh and 104 or 112 end
 for i = 1, 8 do
-    xpItems[#xpItems + 1] = { type = "check", inline = i ~= 5 or nil, indent = (i == 5) and 60 or nil, id = "xp.item" .. i, step = function() return ns.zh and 104 or 112 end,
+    xpItems[#xpItems + 1] = { type = "check", inline = i ~= 5 or nil, indent = (i == 5) and 60 or nil, id = "xp.item" .. i, step = xpStep,
         avail = function() return XC().KEYS and XC().KEYS[i] ~= nil end,
         text = function() local t = XC().TITLE[XC().KEYS[i]]; return ns.L(t[1], t[2]) end,
         get = function() return XC().ItemOn(XC().KEYS[i]) end, set = function(v) XC().SetItem(XC().KEYS[i], v) end }
@@ -1215,16 +1222,18 @@ ns.RegisterSettings({ key = "layer", order = 84, page = "layer", jumpOnly = true
 
 -- ---------- 组队 → 法师吃喝（决定 4：开关只在组队抽屉第三个子页签里；索引只列名字能跳转）----------
 --   文字和 MageWater.lua 的 OPT_ROWS 一致（gi_forever_ui_refactor_p2_test.py 核对两边一字不差）
-ns.RegisterSettings({ key = "mage", order = 86, drawer = "mage", jumpOnly = true, avail = function() return mod("group") or (ns.ModuleLoaded and ns.ModuleLoaded("group")) end,
+local function hasGroupMod() return mod("group") or (ns.ModuleLoaded and ns.ModuleLoaded("group")) end
+ns.RegisterSettings({ key = "mage", order = 86, drawer = "mage", jumpOnly = true, avail = hasGroupMod,
     title = function() return L("法师吃喝（找法师要水 / 法师发水）", "Mage food & water") end, short = function() return L("法师吃喝", "Mage food") end,
     items = {
         { type = "check", id = "mage.on", text = function() return L("总开关（和组队页「法师吃喝」按钮是同一个）", "Master switch (same as the Mage food button)") end },
         { type = "head", id = "mage.headAsk", text = function() return L("不是法师：帮你要", "Not a mage: ask for it") end },
         { type = "check", id = "mage.askTrade", text = function() return L("副本里跟法师开交易时，私聊他要", "Whisper the mage when you open a trade (in dungeons)") end },
-        { type = "check", id = "mage.askAuto", text = function() return L("进副本 / 队伍满 5 人时自动要（队里有法师、背包不到一组才要）", "Ask automatically on entering a dungeon / full party (only if you're short)") end },
-        { type = "check", id = "mage.askParty", text = function() return L("自动要改发队伍频道（默认私聊法师）", "Ask in party chat instead of whispering") end },
+        { type = "check", id = "mage.askAuto", keys = "30Y 喊话 要水", text = function() return L("进副本 / 队伍满 5 人时自动要（队里有法师、背包不到一组才要）", "Ask automatically on entering a dungeon / full party (only if you're short)") end },
+        { type = "check", id = "mage.askParty", keys = "30Y 喊话", text = function() return L("自动要改发队伍频道（默认私聊法师）", "Ask in party chat instead of whispering") end },
         { type = "check", id = "mage.thank", text = function() return L("法师给了水 / 面包、交易完成后自动私聊道谢（默认关）", "Whisper thanks after a mage trades you food / water (off by default)") end },
         { type = "check", id = "mage.fieldAsk", text = function() return L("野外 / 主城碰到法师、背包水不够时弹框问要不要密他（点了才发）", "Pop a prompt when a mage is nearby and you're low on water (only sends if you click)") end },
+        { type = "button", id = "mage.pay", keys = "30Y 50Y 1G 出价 喊话 要水 不出价", text = function() return L("要水出价", "Offer gold") end },
         { type = "head", id = "mage.headGive", text = function() return L("是法师：帮你发", "Mage: hand it out") end },
         { type = "check", id = "mage.reply", text = function() return L("队友要水时自动回一句", "Auto-reply when a party member asks") end },
         { type = "check", id = "mage.giveBtn", text = function() return L("交易窗下面出「一键放入」按钮", "Show a one-click \"put in\" button under the trade window") end },
@@ -1240,9 +1249,18 @@ local function GCL()
     return g
 end
 local function GWA() return GCL() ~= nil and GCL().WhisperOn ~= nil end   -- 密语 / 小队 / 查等级地点 三项共用（省两个闭包）
+local function hasGCL() return GCL() ~= nil end
+local function hasLS() return ns.LevelShare ~= nil end
+local function hasPvp() return ns.PvPShout ~= nil end
+local function pvpCdLbl() return L("最多多久报一次：", "At most once per:") end
+local pvpCdAvail, pvpCdText = {}, {}
+for ci = 1, 4 do
+    pvpCdAvail[ci] = function() local c = ns.PvPShout and (ns.PvPShout.CD_CHOICES or { 300 }); return c ~= nil and c[ci] ~= nil end
+    pvpCdText[ci] = function() local s = (ns.PvPShout.CD_CHOICES or { 300 })[ci]; return ns.L((s / 60) .. " 分钟", (s / 60) .. " min") end
+end
 local guildItems = {
-    { type = "head", id = "guild.headChat", avail = function() return GCL() ~= nil end, text = function() return L("聊天里显示等级", "Levels in chat") end },
-    { type = "check", id = "guild.chat", avail = function() return GCL() ~= nil end, text = function() return L("公会频道消息前显示说话人的当前等级", "Show the speaker's level in guild chat") end,
+    { type = "head", id = "guild.headChat", avail = hasGCL, text = function() return L("聊天里显示等级", "Levels in chat") end },
+    { type = "check", id = "guild.chat", avail = hasGCL, text = function() return L("公会频道消息前显示说话人的当前等级", "Show the speaker's level in guild chat") end,
       get = function() return GCL().Enabled() end, set = function(v) GCL().SetEnabled(v) end },
     { type = "check", id = "guild.zone", indent = 20, avail = function() return GCL() ~= nil and GCL().ZoneEnabled ~= nil end,   -- 11-06 用户「这里可以加上地区吗」
       text = function() return L("等级后面再加上所在地区（[24·贫瘠之地]）", "Also show their zone ([24·Barrens])") end,
@@ -1263,7 +1281,7 @@ local guildItems = {
 for i, m in ipairs({ { "off", function() return L("关", "Off") end }, { "ask", function() return L("每级弹框问（点了才发，默认）", "Ask each level (default)") end },
     { "five", function() return L("每 5 级自动发", "Auto every 5 levels") end }, { "milestone", function() return L("10·20·…·60 级自动发", "Auto at milestones") end } }) do
     local key = m[1]
-    guildItems[#guildItems + 1] = { type = "check", radio = true, inline = i > 1, id = "guild.shout." .. key, avail = function() return ns.LevelShare ~= nil end,
+    guildItems[#guildItems + 1] = { type = "check", radio = true, inline = i > 1, id = "guild.shout." .. key, avail = hasLS,
         text = m[2],
         get = function() return (ns.db.lvlShare or "ask") == key end, set = function() ns.LevelShare.SetMode(key) end }
 end
@@ -1289,7 +1307,7 @@ guildItems[#guildItems + 1] = { type = "check", id = "guild.buffAsk", avail = fu
     text = function() return L("右键能给你缺的 BUFF 的人（牧师 / 法师 / 德鲁伊 / 圣骑士），菜单里加「找他要BUFF」", "Add \"Ask for buffs\" to the right-click menu of players who can buff you") end,
     get = function() return ns.BuffAskMenu.Enabled() end, set = function(v) ns.BuffAskMenu.SetEnabled(v) end }
 -- 11-06 野外荣誉击杀 / 被杀报公会；每项一个开关 + 「最多多久报一次」（1 / 5 / 10 / 30 分钟，默认 5）
-guildItems[#guildItems + 1] = { type = "head", id = "guild.headPvp", avail = function() return ns.PvPShout ~= nil end, text = function() return L("野外通报（PvP / 帐篷）", "World alerts (PvP / tent)") end }
+guildItems[#guildItems + 1] = { type = "head", id = "guild.headPvp", avail = hasPvp, text = function() return L("野外通报（PvP / 帐篷）", "World alerts (PvP / tent)") end }
 for _, r in ipairs({
     { "kill", function() return L("野外荣誉击杀弹炫耀框（公会 / 小队 / 团队，写出对方阵营 / 等级 / 种族 / 职业 / 名字和坐标）", "Offer to show off world honorable kills (guild / party / raid; victim's faction / level / race / class / name and map pin)") end },
     { "death", function() return L("野外被玩家击杀弹求助框（公会 / 小队 / 团队，写出对方阵营 / 等级 / 种族 / 职业 / 名字和坐标）", "Ask for help when killed by a player in the world (guild / party / raid; killer's faction / level / race / class / name and map pin)") end },
@@ -1297,18 +1315,16 @@ for _, r in ipairs({
     { "tent", function() return L("自己放帐篷时弹框问要不要通报（公会 / 小队 / 团队，带坐标和地图标记）", "Offer to announce your tent (guild / party / raid, with location)") end },
 }) do
     local kind = r[1]
-    guildItems[#guildItems + 1] = { type = "check", id = "guild.pvp." .. kind, avail = function() return ns.PvPShout ~= nil end, h = 26,
+    guildItems[#guildItems + 1] = { type = "check", id = "guild.pvp." .. kind, avail = hasPvp, h = 26,
         text = r[2],
         get = function() return ns.PvPShout.On(kind) end, set = function(v) ns.PvPShout.Set(kind, v) end }
-    guildItems[#guildItems + 1] = { type = "label", id = "guild.pvp." .. kind .. ".cdLabel", indent = 18, w = 100, avail = function() return ns.PvPShout ~= nil end,
-        text = function() return L("最多多久报一次：", "At most once per:") end }
+    guildItems[#guildItems + 1] = { type = "label", id = "guild.pvp." .. kind .. ".cdLabel", indent = 18, w = 100, avail = hasPvp,
+        text = pvpCdLbl }
     for ci, sec in ipairs({ 60, 300, 600, 1800 }) do
         guildItems[#guildItems + 1] = { type = "check", radio = true, inline = true, id = "guild.pvp." .. kind .. ".cd" .. sec,
-            avail = function() local c = ns.PvPShout and (ns.PvPShout.CD_CHOICES or { 300 }); return c ~= nil and c[ci] ~= nil end,
-            minW = 40, gap = 10,
-            text = function() local s = (ns.PvPShout.CD_CHOICES or { 300 })[ci]; return ns.L((s / 60) .. " 分钟", (s / 60) .. " min") end,
-            get = function() return ns.PvPShout.GetCD(kind) == (ns.PvPShout.CD_CHOICES or { 300 })[ci] end,
-            set = function() ns.PvPShout.SetCD(kind, (ns.PvPShout.CD_CHOICES or { 300 })[ci]) end }
+            avail = pvpCdAvail[ci], minW = 40, gap = 10, text = pvpCdText[ci],
+            get = function() return ns.PvPShout.GetCD(kind) == sec end,
+            set = function() ns.PvPShout.SetCD(kind, sec) end }
     end
 end
 ns.RegisterSettings({ key = "guild", order = 90, drawer = "guild", mods = true,
@@ -1326,7 +1342,7 @@ end
 local SAME_LV = L("（公会页同一开关）", " (same as Guild)")
 local function sameLv(src, id) local t = copyItem(ITEMS[src], id); t.text = t.text .. SAME_LV; return t end
 ns.RegisterSettings({ key = "group", order = 95, drawer = "group", mods = true,
-    avail = function() return mod("group") or (ns.ModuleLoaded and ns.ModuleLoaded("group")) end,
+    avail = hasGroupMod,
     title = function() return L("组队", "Group up") end, short = function() return L("组队", "Group up") end,
     items = {
         copyItem(groupLoadItem, "group.load"),   -- 10-18 组队默认登录就加载（性能页也有同一个开关）

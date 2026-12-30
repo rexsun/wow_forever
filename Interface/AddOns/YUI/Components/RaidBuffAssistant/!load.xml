@@ -1,0 +1,13 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Include file="Locales\!load.xml"/>
+    <Script file="Init.lua"/>
+    <Script file="Data.lua"/>
+    <Script file="Plan.lua"/>
+    <Script file="Sync.lua"/>
+    <Script file="View.lua"/>
+    <Script file="BlessingView.lua"/>
+    <Script file="Preview.lua"/>
+    <Script file="Runtime.lua"/>
+    <Script file="Messages.lua"/>
+    <Script file="Feature.lua"/>
+</Ui>

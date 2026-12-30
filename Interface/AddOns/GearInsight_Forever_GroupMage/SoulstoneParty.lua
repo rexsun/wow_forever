@@ -338,7 +338,7 @@ return function()
   if P.menu and P.menu.pop and P.menu.pop:IsShown() then P.menu.pop:Hide() end
   if not inCombat() and not P.attached then self:StartMoving() end
  end)
- win:SetScript("OnDragStop",function(self) self:StopMovingOrSizing();savePos() end)
+ win:SetScript("OnDragStop",function(self) if not inCombat() then self:StopMovingOrSizing();savePos() end end)
  win:SetScript("OnMouseUp",menu)
  local bdr=win:CreateTexture(nil,"BACKGROUND",nil,-3);bdr:SetAllPoints(win);bdr:SetColorTexture(0.85,0.68,0.25,0.42)
  ui.bg=win:CreateTexture(nil,"BACKGROUND",nil,-2);ui.bg:SetPoint("TOPLEFT",1,-1);ui.bg:SetPoint("BOTTOMRIGHT",-1,1);ui.bg:SetColorTexture(0.04,0.02,0.06,0.72)

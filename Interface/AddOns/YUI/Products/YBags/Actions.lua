@@ -793,7 +793,7 @@ end
 function Actions:BlocksItemInput()
     return self.sortRound~=nil or self.carryBatch~=nil or B.Runtime.finalCarryBatch~=nil
         or self.externalCarrySort and self.externalCarrySort.bank
-        or self.kind=="deposit" or self.kind=="bag-remove" or self:IsSortingBank()
+        or self.kind=="deposit" or self.kind=="bag-remove" or self.kind=="crate-merge" or self:IsSortingBank()
         or self.selection and self.selection.progressiveGroups or false
 end
 function Actions:IsPersonalBatch()
@@ -877,8 +877,14 @@ local function SubmitStep(self)
         ArmGuildReceipt(self,waiting)
         return true
     end
-    local source=A.Slot(operation.source.bag,operation.source.slot)
+    local crate=self.kind=="crate-merge" and B.CrateMerge
+    if crate and not crate:Validate(queue) then return false end
+    local source,sourceError=A.Slot(operation.source.bag,operation.source.slot)
     local destination,readError=B.Deposit:ReadTarget(operation.target)
+    if crate and self.queue~=queue then return false end
+    if crate and (sourceError or readError or not crate:Matches(operation,source,destination)) then
+        self:Stop("changed");return false
+    end
     if readError then self:Stop();return false end
     if not source or source.itemID~=operation.itemID or source.link~=operation.link or source.locked or self:MovementBlocked(source)
         or operation.sourceCount and source.count~=operation.sourceCount
@@ -927,6 +933,7 @@ local function SubmitStep(self)
     end
     local pickupCallOK
     if operation.count then pickupCallOK=A.Split(source.bag,source.slot,operation.count) else pickupCallOK=A.Pickup(source.bag,source.slot) end
+    if crate and not crate:CanDrop(queue,operation,pickupCallOK) then return false end
     if personalActive then
         if not personalActive() then return false end
         -- The native call has no receipt. A matching item on the previously
@@ -950,7 +957,10 @@ local function SubmitStep(self)
         self:Stop();return false
     end
     local targetCallOK,submitted,cursorMatched=B.Deposit:PickupTarget(operation.target,source)
-    if guild then
+    if crate then
+        if self.queue~=queue then return false end
+        if not targetCallOK or A.CursorBusy() then return crate:Reject(queue,operation,"drop") end
+    elseif guild then
         if self.queue~=queue or queue[self.index]~=operation then return false end
         if not submitted or not operation.guildOwner and A.CursorBusy() then
             -- Restore only an unsubmitted whole stack with a verified origin.
@@ -1023,6 +1033,7 @@ local function ArmEquipmentTimeout(actions,round,delay)
     end)
 end
 function Actions:Step()
+    if self.kind=="crate-merge" and self.waiting then return false end
     if self.equipmentTransfer or self.waiting and self.waiting.operation and self.waiting.operation.personalTransfer then return false end
     local queue,index=self.queue,self.index
     local first=queue and queue[index]
@@ -1144,6 +1155,7 @@ function Actions:Confirm(finalRead)
     if waiting.guildReceipt then target,readError=B.Deposit:ReadGuildReceipt(waiting.operation)
     else target,readError=B.Deposit:ReadTarget(waiting.operation.target) end
     if self.waiting~=waiting then return end
+    if self.kind=="crate-merge" and not B.CrateMerge:CheckReceipt(waiting,source,sourceError,target,readError) then return end
     local trace=self.serialSplitTrace
     if trace then
         local expected=waiting.source
@@ -1266,6 +1278,8 @@ local function CancelBankRecoveryCheck(recovery)
 end
 
 function Actions:Stop(reason,carryReconciled)
+    local crateQueue=self.kind=="crate-merge" and self.queue
+    if crateQueue and reason=="complete" and self.index<=#crateQueue then reason="interrupted" end
     if not B.active or not B.bankOpen then CancelBankRecoveryCheck(self.bankSortRecovery) end
     local wasRunning=self.queue~=nil or self.nativeSort~=nil
     local personalBatch=self:IsPersonalBatch()
@@ -1362,6 +1376,7 @@ function Actions:Stop(reason,carryReconciled)
     if not carryBatch or not B.active then
         self:FinishBankSortObservation(sortRound,reason)
     end
+    if crateQueue then B.CrateMerge:Finish(crateQueue,reason) end
 end
 function Actions:FinishBankSortObservation(round,reason)
     local observe=round and round.bankObserver
@@ -1996,14 +2011,14 @@ local function StartPlacement(actions,round,plan)
     return not plan.cancelled
 end
 
-local function PlanSortDispatch(actions,bank,direction)
+local function PlanSortDispatch(actions,bank,direction,prepared)
     local allowMaterialWaves=YUI.IsForever and not bank
     if YUI.IsForever and not direction then
-        local steps,compaction,phase,waves=actions:BeginCategoryMerges(actions.sortRoundLimit,allowMaterialWaves,bank)
+        local steps,compaction,phase,waves=actions:BeginCategoryMerges(actions.sortRoundLimit,allowMaterialWaves,bank,prepared)
         if steps or compaction then return steps,compaction,allowMaterialWaves and phase or nil,waves end
     end
     local bankPlacement=YUI.IsForever and bank and not (actions.sortRound and actions.sortRound.bankPlacementFallback)
-    local steps,phase,waves,placement=actions:PlanSortRound(bank,actions.sortRoundLimit,allowMaterialWaves,direction,bankPlacement)
+    local steps,phase,waves,placement=actions:PlanSortRound(bank,actions.sortRoundLimit,allowMaterialWaves,direction,bankPlacement,prepared)
     return steps,nil,allowMaterialWaves and phase or nil,waves,placement
 end
 
@@ -2056,7 +2071,9 @@ function Actions:ConfirmPlacementLayout(round)
         if plan.observe then plan.observe("replan",InventoryActionTime()) end
     end
     if plan.bankFallback then round.bankPlacementFallback=true end
-    local steps,_,phase,waves,placement=PlanSortDispatch(self,round.bank,round.direction)
+    local prepared=round.bank and self:BankSortSnapshot()
+    if round.bank and not prepared then self:Stop("unreadable",true);B:Notify("error.sort_unreadable");return end
+    local steps,_,phase,waves,placement=PlanSortDispatch(self,round.bank,round.direction,prepared)
     round.placement=nil
     if placement and #placement.targets>0 then
         StartPlacement(self,round,placement)
@@ -2300,6 +2317,22 @@ function Actions:ConfirmSortRound()
             if receipt.materialOperation then observed("release",released,receipt.materialOperation) end
         end
     end
+    local prepared
+    if round.bank then
+        local missing
+        prepared,missing=self:BankSortSnapshot()
+        if not prepared then
+            -- All moves above have receipts. Retry only the missing inputs on
+            -- the next flush, without resubmitting any of those moves.
+            if missing and not round.bankReadRetried then
+                round.bankReadRetried=true
+                for id in pairs(missing) do B:MarkBag(id) end
+                B:QueueFlush()
+                return
+            end
+            self:Stop("unreadable");B:Notify("error.sort_unreadable");return
+        end
+    end
     self.timeout:Cancel()
     self.timeout=nil
     B.Stats.timers=B.Stats.timers-1
@@ -2311,7 +2344,7 @@ function Actions:ConfirmSortRound()
         if not plan.phase then self:Stop("complete");return end
         round.wavePlan=nil
     end
-    local steps,compaction,phase,waves,placement=PlanSortDispatch(self,round.bank,round.direction)
+    local steps,compaction,phase,waves,placement=PlanSortDispatch(self,round.bank,round.direction,prepared)
     if not phase then FinishMaterialTrace(round,"complete") end
     if compaction then return StartCategoryMerges(self,round,compaction,waves) end
     if placement then return StartPlacement(self,round,placement) end
@@ -2421,7 +2454,26 @@ function Actions:SortInventory(bank,direction)
     if bank and not BankSortHasAccess() then return false end
     local bankObserver=bank and self.bankSortObserver
     if bankObserver then bankObserver("start",InventoryActionTime()) end
-    local steps,compaction,phase,waves,placement=PlanSortDispatch(self,bank,direction)
+    local prepared
+    if bank then
+        local missing
+        prepared,missing=self:BankSortSnapshot(true)
+        if missing then
+            B:RetryBankSortBags(missing)
+            if not BankSortHasAccess() or A.InCombat() or A.CursorBusy() or self.queue or self.nativeSort
+                or self.carryBatch or B.Runtime.finalCarryBatch or self:CheckBankSortRecovery() then
+                if bankObserver then bankObserver("interrupted",InventoryActionTime()) end
+                return false
+            end
+            prepared=self:BankSortSnapshot()
+        end
+        if not prepared then
+            if bankObserver then bankObserver("unreadable",InventoryActionTime()) end
+            B:Notify("error.sort_unreadable")
+            return false
+        end
+    end
+    local steps,compaction,phase,waves,placement=PlanSortDispatch(self,bank,direction,prepared)
     if not compaction and not placement and #steps==0 then
         local collected=not bank and self:CollectRecentAfterSort()
         local w=B.View:ResetSortLayout(bank,true,collected)
@@ -2433,14 +2485,17 @@ function Actions:SortInventory(bank,direction)
         return true
     end
     self.kind=bank and "bank-sort" or "sort"
-    local capacity=0
-    for _,id in ipairs(bank and A.BankBags("bank") or A.GetCarryBags(false)) do
-        local bag=B.Model.bags[id]
-        if B.Runtime.readable[id] and bag then capacity=capacity+bag.capacity end
+    local capacity=prepared and prepared.capacity or 0
+    if not bank then
+        for _,id in ipairs(A.GetCarryBags(false)) do
+            local bag=B.Model.bags[id]
+            if B.Runtime.readable[id] and bag then capacity=capacity+bag.capacity end
+        end
     end
     -- Bound a single explicit command even if external mutations repeatedly
     -- undo acknowledged moves. Normal merges and permutation cycles use O(n) moves.
     self.sortRound={bank=bank,remaining=capacity*4,direction=direction,carryLayout=not bank and B:GetConfig().layout or nil}
+    if prepared then self.sortRound.bankIDs=prepared.ids end
     if bankObserver then self.sortRound.bankObserver=bankObserver end
     if YUI.IsForever then
         self.carryBatch={bags={},kind=bank and "bank" or "bags"}

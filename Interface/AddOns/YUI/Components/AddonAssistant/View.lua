@@ -18,7 +18,7 @@ local RULE_WIDTH, RULE_GAP = WIDTH-42, 12
 local RULE_CARD_WIDTH = (RULE_WIDTH-RULE_GAP)/2
 local compactTagLabels = { npcDialogueSkin = true, buffReminders = true, cooldownTracking = true,
     damageMeters = true, mythicTimer = true, resourceBars = true, errorCollection = true, auctionHouse = true,
-    addonManagement = true, questTracker = true, raidPartyFrames = true }
+    addonManagement = true, questTracker = true, raidPartyFrames = true, combatFontSkin = true, oneClickDispel = true }
 
 -- Product surfaces use shared GUI2 rendering and theme-derived colors.
 local themeReady

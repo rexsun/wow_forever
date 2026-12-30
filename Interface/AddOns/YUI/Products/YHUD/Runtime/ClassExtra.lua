@@ -120,6 +120,8 @@ function Extra:Clear()
         self.records[key] = nil
     end
     for slot in pairs(self.clocks) do self:ClearClock(slot) end
+    -- 实战数据源可以在编辑期间停用，独立演示由设计投影释放。
+    if YHUD.View and YHUD.View.designMode and YHUD.View.designProjection then return end
     for slot in pairs(self.previews) do self:ClearDesignPreview(slot) end
 end
 

@@ -1,0 +1,11 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Script file="enUS.lua"/>
+    <Script file="zhCN.lua"/>
+    <Script file="zhTW.lua"/>
+    <Script file="View_enUS.lua"/>
+    <Script file="View_zhCN.lua"/>
+    <Script file="View_zhTW.lua"/>
+    <Script file="Bless_enUS.lua"/>
+    <Script file="Bless_zhCN.lua"/>
+    <Script file="Bless_zhTW.lua"/>
+</Ui>

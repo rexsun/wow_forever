@@ -5710,6 +5710,7 @@ local UI_ICON_NAMES = {
     ["file-slash"]=true, ["grip-vertical"]=true, ["refresh-cw"]=true,
     list=true, ["list-checks"]=true, globe=true, ["map-pin"]=true,
     copy=true, funnel=true, eye=true, ["arrow-down-to-line"]=true,
+    mail=true, ["arrow-left-right"]=true,
     ["raid-star"]=true, ["raid-circle"]=true, ["raid-diamond"]=true,
     ["raid-triangle"]=true, ["raid-moon"]=true, ["raid-square"]=true,
     ["raid-cross"]=true, ["raid-skull"]=true,
@@ -8559,13 +8560,15 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
             row.rowBg.gui2PaintKey = nil
             row.rowBg:SetColorTexture(0.66, 0.46, 0.18, active and (hovered and 0.34 or 0.22) or 0)
             row.text.gui2ColorKey = nil
-            if row.gui2DropdownDisabled then row.text:SetTextColor(0.62, 0.58, 0.51, 1)
+            if row.gui2GroupHeader then row.text:SetTextColor(1, 0.82, 0.35, 1)
+            elseif row.gui2DropdownDisabled then row.text:SetTextColor(0.62, 0.58, 0.51, 1)
             elseif hovered or selected then row.text:SetTextColor(1, 0.86, 0.55, 1)
             else row.text:SetTextColor(1, 0.94, 0.82, 1) end
             row.selectedEdge:Hide()
         else
             self:SetTexturePaintKey(row.rowBg, active and (hovered and "color.control.hover" or "color.control.active") or "color.surface.popup")
-            self:SetTextColorKey(row.text, row.gui2DropdownDisabled and "color.text.disabled"
+            self:SetTextColorKey(row.text, row.gui2GroupHeader and "color.text.accent"
+                or row.gui2DropdownDisabled and "color.text.disabled"
                 or (hovered or selected) and "color.text.accent" or "color.text.primary")
             row.selectedEdge:SetShown(active)
             if active then self:SetTexturePaintKey(row.selectedEdge, "color.border.accent") end
@@ -8672,7 +8675,8 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
         button:SetPoint("TOPRIGHT", 0, -height)
         button:SetHeight(rowHeight)
         button:SetWidth(contentWidth)
-        button.gui2DropdownDisabled = opt.disabled == true
+        button.gui2GroupHeader = opt.groupHeader == true
+        button.gui2DropdownDisabled = button.gui2GroupHeader or opt.disabled == true
         button:SetEnabled(not button.gui2DropdownDisabled)
         local isSelected = not button.gui2DropdownDisabled and (opt.checked == true or (selectedValue ~= nil and opt.value == selectedValue))
         button.gui2Selected = isSelected
@@ -8680,6 +8684,7 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
             selectedIndex = rowIndex
         end
         local textLeft = LayoutOptionIcon(button, opt)
+        if button.gui2GroupHeader then textLeft = 8 end
         local actionWidth = RefreshOptionActionButton(button, opt)
         local textRight = -(10 + actionWidth)
         if button.text then
@@ -8872,6 +8877,9 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
             frame.searchEmpty:SetPoint('TOPLEFT',12,-searchHeight-8)
         end
         local edit = frame.searchBox
+        if edit.placeholder then
+            edit.placeholder:SetText("|T"..self:GetSettingsIcon("search")..":12:12:0:0|t "..(config.searchPlaceholder or ""))
+        end
         if native and not edit.nativeDropdownChrome then
             local chrome = self:CreateFrame(edit, { template = "InsetFrameTemplate", allPoints = true, mouse = false })
             chrome:SetFrameLevel(math_max(edit:GetFrameLevel() - 1, 0))
@@ -8883,8 +8891,25 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
         edit:ClearAllPoints();edit:SetPoint('TOPLEFT',searchInset,-menuPadding-4)
         edit:SetWidth(dropdownWidth-searchInset*2);edit:Show()
         frame.searchBox:SetValue('',true)
+        local groupText
         for i,option in ipairs(options) do
-            frame.buttons[i].searchText=tostring(option.text or option.value or ''):gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r',''):gsub('|T.-|t',''):gsub('|A.-|a',''):lower()
+            local label = tostring(option.text or option.value or '')
+            if option.groupHeader then groupText = label end
+            if groupText then label = label .. ' ' .. groupText end
+            if option.searchKeywords then label = label .. ' ' .. option.searchKeywords end
+            local row = frame.buttons[i]
+            row.searchText = label:gsub('|c%x%x%x%x%x%x%x%x',''):gsub('|r',''):gsub('|T.-|t',''):gsub('|A.-|a',''):lower()
+            row.searchIndex = i
+        end
+        local function PlaceMatch(row, index)
+            if row.searchIndex ~= index then
+                row.searchIndex = index
+                local y = -(index - 1) * rowHeight
+                row:ClearAllPoints()
+                row:SetPoint('TOPLEFT', 0, y)
+                row:SetPoint('TOPRIGHT', 0, y)
+            end
+            row:Show()
         end
         function frame:FilterOptions(query)
             if self.hoveredOption then
@@ -8892,17 +8917,26 @@ function GUI2:OpenDropdown(parent, options, onSelect, selectedValue, width, conf
                 self.hoveredOption, self.hoveredRow = nil, nil
                 if option.onLeave then option.onLeave(row) end
             end
-            query=(query or ''):lower()
-            local count=0
+            query=(query or ''):lower():match('^%s*(.-)%s*$')
+            local count, header = 0, nil
             for i=1,#options do
                 local row=self.buttons[i]
-                local matches=query=='' or row.searchText:find(query,1,true)~=nil
-                row:SetShown(matches)
-                if matches then
-                    row:ClearAllPoints();row:SetPoint('TOPLEFT',0,-count*rowHeight);row:SetPoint('TOPRIGHT',0,-count*rowHeight)
-                    count=count+1
+                if options[i].groupHeader then
+                    if header then header:Hide() end
+                    header = row
+                elseif query=='' or row.searchText:find(query,1,true) then
+                    if header then
+                        count = count + 1
+                        PlaceMatch(header, count)
+                        header = nil
+                    end
+                    count = count + 1
+                    PlaceMatch(row, count)
+                else
+                    row:Hide()
                 end
             end
+            if header then header:Hide() end
             self.scrollChild:SetHeight(math_max(1,count*rowHeight))
             local bar=GetScrollFrameScrollBar(self.scrollFrame)
             local range=math_max(0,count*rowHeight-(finalHeight-searchHeight-menuPadding*2))

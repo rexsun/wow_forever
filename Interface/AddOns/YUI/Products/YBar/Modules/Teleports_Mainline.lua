@@ -596,13 +596,11 @@ function Module:OnInitialize()
     if self.db.showIcon == nil then self.db.showIcon = true end
     if self.db.seasonOnMainMenu == nil then self.db.seasonOnMainMenu = true end
     if not self.db.customHearthstone then self.db.customHearthstone = HEARTHSTONE_ITEM_ID end
-    if not self.db.nextHearthstone then self.db.nextHearthstone = HEARTHSTONE_ITEM_ID end
 
     GetYBarDB().Teleports = self.db
 
     -- Cache known toys
-    self.knownHearthstones = {}
-    self:UpdateKnownHearthstones()
+    self:UpdateKnownHearthstones(true)
 
     -- 自动换装变量
     YBar.TeleportRestore:Cancel()
@@ -627,7 +625,7 @@ function Module:OnTeleportEvent(event, ...)
 
     if event == "YUI_WORLD_READY" then
         self:CheckAndReequip()
-        self:UpdateKnownHearthstones()
+        self:UpdateKnownHearthstones(true)
         self:UpdateBarItem(self.frame)
     elseif event == "PLAYER_REGEN_ENABLED" then
         if self.needsMenuHide then self:HideMenu() end
@@ -637,7 +635,7 @@ function Module:OnTeleportEvent(event, ...)
             self:UpdateBarItem(self.frame)
         end
     elseif event == "COVENANT_CHOSEN" then
-        self:UpdateKnownHearthstones()
+        self:UpdateKnownHearthstones(true)
         self:UpdateBarItem(self.frame)
     elseif event == "PLAYER_HOUSE_LIST_UPDATED" then
         local housingInfo = ...
@@ -786,10 +784,18 @@ function Module:CheckAndReequip()
     YBar.TeleportRestore:TryRestore()
 end
 
-function Module:UpdateKnownHearthstones()
+local function RandomToyOrDefault(known)
+    -- 没带普通炉石时，第一项就是玩具。
+    local first = known[1] == HEARTHSTONE_ITEM_ID and 2 or 1
+    if #known < first then return HEARTHSTONE_ITEM_ID end
+    return known[math.random(first, #known)]
+end
+
+function Module:UpdateKnownHearthstones(restoreRandom)
     self.knownHearthstones = {}
     -- Add default hearthstone if available
-    if ItemAPI.GetCount(HEARTHSTONE_ITEM_ID) > 0 then
+    local count = ItemAPI.GetCount(HEARTHSTONE_ITEM_ID)
+    if not IsSecretValue(count) and type(count) == "number" and count > 0 then
         table.insert(self.knownHearthstones, HEARTHSTONE_ITEM_ID)
     end
 
@@ -808,6 +814,12 @@ function Module:UpdateKnownHearthstones()
                 table.insert(self.knownHearthstones, id)
             end
         end
+    end
+    if restoreRandom and self.db.hearthstoneMode == "random" then
+        for _, id in ipairs(self.knownHearthstones) do
+            if id ~= HEARTHSTONE_ITEM_ID and id == self.db.nextHearthstone then return end
+        end
+        self.db.nextHearthstone = RandomToyOrDefault(self.knownHearthstones)
     end
 end
 
@@ -872,10 +884,7 @@ end
 
 function Module:GetRandomHearthstone()
     self:UpdateKnownHearthstones()
-    if #self.knownHearthstones <= 1 then return HEARTHSTONE_ITEM_ID end
-
-    local randomIndex = math.random(2, #self.knownHearthstones)
-    return self.knownHearthstones[randomIndex]
+    return RandomToyOrDefault(self.knownHearthstones)
 end
 
 function Module:PickNextHearthstone()
@@ -2841,6 +2850,7 @@ function Module:GetOptions()
             get = function() return self.db.hearthstoneMode end,
             set = function(v)
                 self.db.hearthstoneMode = v
+                if v == "random" then self:PickNextHearthstone() end
                 self:UpdateBarItem(self.frame)
             end,
             onChange = function()

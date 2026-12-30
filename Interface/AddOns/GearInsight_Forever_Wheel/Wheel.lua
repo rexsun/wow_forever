@@ -154,12 +154,18 @@ function W.Classify(id)
     local _, classID, subID = instant(id)
     if classID ~= 0 then return nil end
     local cat = SUBCAT[subID or -1]
-    if not cat then return nil end
+    if not cat then
+        -- 12-30 GI-516：部分带进食充分 BUFF 的食物在 DB2 挂在 0/8（如松仁黄油/徘徊者肉排/朝阳鸡蛋卷），按 BuffKind 归食物
+        if W.BuffKind and W.BuffKind(id) == "F" then return "food", "i" .. id end
+        return nil
+    end
     if ONE[cat] then return cat, cat end
     if cat == "scroll" then
         local name = info(id)
         if name then return cat, "s" .. name:gsub("%s*[IVX]+$", "") end
     elseif cat == "food" then
+        -- 12-30 GI-516：所有带 BUFF 的食物（含无限服自定义团本食物如 250069 / 嫩狼肉排等）各自独立一格，不与普通食物或其它 BUFF 食物挤同一格被高装等顶掉
+        if W.BuffKind and W.BuffKind(id) then return cat, "i" .. id end
         return cat, isDrink(id) and "drink" or "food"
     end
     return cat, "i" .. id
@@ -417,8 +423,8 @@ function W.Frames()
     grip.tex = tex(grip, "ARTWORK")
     grip.tex:SetAllPoints()
     grip.tex:SetColorTexture(1, 0.82, 0, 0.25)
-    grip:SetScript("OnDragStart", function() W.StartMove() end)
-    grip:SetScript("OnDragStop", function() W.StopMove() end)
+    grip:SetScript("OnDragStart", W.StartMove)
+    grip:SetScript("OnDragStop", W.StopMove)
     grip:SetScript("OnClick", function() if ns.JumpToSetting then pcall(ns.JumpToSetting, "wheel.on") end end)
     grip:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
@@ -488,8 +494,8 @@ function W.Frames()
     dot.pill:SetPoint("TOPLEFT", dot.txt, "TOPLEFT", -4, 3)
     dot.pill:SetPoint("BOTTOMRIGHT", dot.txt, "BOTTOMRIGHT", 4, -3)
     dot.pill:Hide()
-    dot:SetScript("OnDragStart", function() W.StartMove() end)
-    dot:SetScript("OnDragStop", function() W.StopMove() end)
+    dot:SetScript("OnDragStart", W.StartMove)
+    dot:SetScript("OnDragStop", W.StopMove)
     dot:SetScript("OnMouseUp", function(_, button) if button == "RightButton" and ns.JumpToSetting then pcall(ns.JumpToSetting, "wheel.on") end end)
     W.dot = dot
 
@@ -512,7 +518,7 @@ local BTN_HOOKS = {
     OnEnter = function(b) W.hover = b.i; W.SlotTip(b, b.i) end,
     OnLeave = function(b) if W.hover == b.i then W.hover = nil end; if W.tipOn and GameTooltip then W.tipOn = nil; GameTooltip:Hide() end end,
     OnDragStart = function() if shift() then W.StartMove() end end,
-    OnDragStop = function() W.StopMove() end,
+    OnDragStop = W.StopMove,
     OnMouseUp = function(b, button) if button == "RightButton" then W.SlotClick(b.i, shift()) end end,
 }
 -- 第 i 格扇区按钮（⛔ 只在战斗外建：Rebuild 里调）
@@ -768,8 +774,15 @@ end
 function W.SlotClick(i, shift)
     local c = W.slot and W.slot[i]
     if not c or W.Mode() ~= "dock" then return end
-    if shift then if W.ToggleHide then W.ToggleHide(c.id) end
-    elseif W.TogglePin then W.TogglePin(c.id) end
+    local nm = c.name or (info(c.id)) or ("#" .. c.id)
+    if shift then
+        if W.ToggleHide then W.ToggleHide(c.id) end
+        if ns.Print then ns.Print(L("吃药转盘：已隐藏 ", "Wheel: hid ") .. nm .. L("（管理物品可恢复）", " (Manage to restore)")) end
+    elseif W.TogglePin then
+        local was, nb = c.pin, c.nobuff
+        W.TogglePin(c.id)
+        if ns.Print then ns.Print(L("吃药转盘：", "Wheel: ") .. (was and L("已取消置顶 ", "unpinned ") or L("已置顶 ", "pinned ")) .. nm .. (was and nb and L("（无BUFF已撤下，勾选「也放普通食物/水」可自动显示）", " (plain removed; enable plain food)") or "")) end
+    end
 end
 -- 常驻模式鼠标指上去：物品提示 + 操作说明（非安全）
 function W.SlotTip(b, i)
@@ -778,7 +791,8 @@ function W.SlotTip(b, i)
     GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
     if GameTooltip.SetItemByID then GameTooltip:SetItemByID(c.id) else GameTooltip:SetText(c.name or ("#" .. c.id)) end
     if W.BuffTip then W.BuffTip(c) end
-    GameTooltip:AddLine(L("左键使用 · 右键置顶 / 取消 · Shift + 右键隐藏 · Shift + 拖挪位置", "Click: use · Right: pin/unpin · Shift-right: hide · Shift-drag: move"), 0.6, 0.8, 1)
+    GameTooltip:AddLine((c.pin and c.nobuff) and L("左键使用 · 右键取消置顶（无BUFF将撤下）· Shift+右键隐藏 · Shift+拖挪位置", "Click: use · Right: unpin (removes) · Shift-right: hide · Shift-drag: move")
+        or L("左键使用 · 右键置顶 / 取消 · Shift + 右键隐藏 · Shift + 拖挪位置", "Click: use · Right: pin/unpin · Shift-right: hide · Shift-drag: move"), 0.6, 0.8, 1)
     GameTooltip:Show()
     W.tipOn = true
 end

@@ -18,14 +18,19 @@ end
 local function MatchesClass(entry,class)
     return class=='all' or class=='buffs' and entry.categories and entry.categories.buffs
         or class=='events' and entry.categories and entry.categories.events
+        or class=='raid' and entry.raidGroup~=nil
         or class=='general' and entry.class==nil or entry.class==class
 end
 local function MatchesSpec(entry,class,spec)
+    if class=='raid' then return not spec or entry.raidGroup==spec end
     if class=='events' then return not spec or entry.eventGroup==spec end
     return class=='buffs' or not spec or class=='special' and entry.packId==spec
         or class~='special' and (not entry.spec or entry.spec==spec)
 end
-function Picker:CategoryLabel(entry,classLabels,specLabels)
+function Picker:CategoryLabel(entry,classLabels,specLabels,activeClass)
+    if entry.raidGroup and (activeClass=='raid' or not entry.class or entry.class=='raid') then
+        return T('sound.voice_selector.raid')..' · '..T('sound.voice_selector.raid.'..entry.raidGroup)
+    end
     if entry.class=='special' then
         return T('sound.voice_selector.special')..' · '..YUI.Sound:GetVoicePackLabel(entry.packId)
     end
@@ -320,7 +325,7 @@ function Picker:Open(parent,options)
                 row.recordingSource=row.source:GetText()
                 row.label:ClearAllPoints()
                 if self.searching then
-                    row.categoryLabel=Picker:CategoryLabel(entry,self.classLabels,self.specLabels)
+                    row.categoryLabel=Picker:CategoryLabel(entry,self.classLabels,self.specLabels,self.class)
                     row.label:SetPoint('TOPLEFT',48,-3); row.label:SetHeight(26)
                     row.source:ClearAllPoints();row.source:SetPoint('BOTTOMLEFT',48,4)
                     row.source:SetText(row.categoryLabel);row.source:SetJustifyH('CENTER')
@@ -386,9 +391,7 @@ function Picker:Open(parent,options)
             local row={}; for key,value in pairs(choice) do row[key]=value end
             local n=0
             for _,entry in ipairs(entries) do
-                if choice.value=='all' or choice.value=='buffs' and entry.categories and entry.categories.buffs
-                    or choice.value=='events' and entry.categories and entry.categories.events
-                    or choice.value=='general' and entry.class==nil or choice.value==entry.class then n=n+1 end
+                if MatchesClass(entry,choice.value) then n=n+1 end
             end
             row.text=string.format(T('sound.center.categoryCount') or '%s (%d)',choice.text,n)
             counted[#counted+1]=row
@@ -454,6 +457,14 @@ function Picker:Open(parent,options)
             {text=T('sound.voice_selector.general'),value='general',icon=132996,texCoord=dropdownIconCrop},
             {text=T('sound.voice_selector.buffs'),value='buffs',icon=135939,texCoord=dropdownIconCrop},
             {text=T('sound.voice_selector.events'),value='events',icon=133471,texCoord=dropdownIconCrop}}
+        if YUI.Sound.raidVoiceGroups then
+            table.insert(classOptions,3,{text=T('sound.voice_selector.raid'),value='raid',icon=136116,texCoord=dropdownIconCrop})
+            local list={{text=T('sound.voice_selector.all'),value='all'}}
+            for _,key in ipairs(YUI.Sound.raidVoiceGroups) do
+                list[#list+1]={text=T('sound.voice_selector.raid.'..key),value=key}
+            end
+            self.specOptions.raid=list
+        end
         self.specOptions.events={{text=T('sound.voice_selector.all'),value='all'}}
         for _,group in ipairs({'daily','group','combat','explore'}) do
             self.specOptions.events[#self.specOptions.events+1]={text=T('sound.event.group.'..group),value=group}

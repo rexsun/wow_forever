@@ -309,7 +309,11 @@ if Client.itemBars == true then
                 countSize = true, countOffsetX = true, countOffsetY = true, showHotkeys = true,
                 hotkeySize = true, hotkeyOffsetX = true, hotkeyOffsetY = true,
                 itemBarDisabled = true, redLimit = consumables, blueLimit = consumables,
+                itemFlyoutSize = true, itemFlyoutLabelSize = not consumables,
+                itemReminderFontSize = not consumables,
+                itemReminderRaidOnly = not consumables and Client.id == "forever",
                 rankOrder = consumables, preferredItems = consumables,
+                hideClassEnhancements = consumables and Client.id == "forever",
                 showExperienceFoodBadge = consumables and Client.id == "forever",
                 keepVisibleOnCooldown = true, keepVisibleInInstance = true },
             snapshotOverrides = { hideEmptySlots = false, showMacroNames = false, rangeMode = "none" },
@@ -326,8 +330,12 @@ SpecialBars.consumableFirstSlots = { red = 1, blue = 3, food = 5, potion = 6, el
 if Client.id == "forever" then
     table.insert(SpecialBars.itemBarKeys.consumables, 3, "drink")
     table.insert(SpecialBars.itemBarKeys.consumables, 3, "bandage")
+    table.insert(SpecialBars.itemBarKeys.consumables, "mainHand")
+    table.insert(SpecialBars.itemBarKeys.consumables, "offHand")
     SpecialBars.consumableFirstSlots.drink = 9
     SpecialBars.consumableFirstSlots.bandage = 10
+    SpecialBars.consumableFirstSlots.mainHand = 11
+    SpecialBars.consumableFirstSlots.offHand = 12
 end
 
 local ITEM_BAR_DEFAULT_OFF = { set = true, drink = true }
@@ -365,6 +373,26 @@ end
 
 function YAB:NormalizeItemBarFlyoutDirection(value)
     return SPECIAL_GROUP_GROWTH_DIRECTIONS[value] and value or "auto"
+end
+
+-- 0 保留为跟随值，不把当前主格尺寸或主题字号写入方案。
+SpecialBars.itemFlyoutLimits = {
+    itemFlyoutSize = { min = 16, max = 64 },
+    itemFlyoutLabelSize = { min = 8, max = 24 },
+    itemReminderFontSize = { min = 8, max = 24, default = 13 },
+}
+
+function SpecialBars:NormalizeItemFlyoutSize(field, value)
+    local limit = self.itemFlyoutLimits[field]
+    if type(value) == "number" and value >= limit.min and value <= limit.max and value % 1 == 0 then
+        return value
+    end
+    return 0
+end
+
+function SpecialBars:NormalizeItemReminderRaidOnly(barId, value)
+    local rule = self.rules[barId]
+    if rule and rule.capabilities.itemReminderRaidOnly then return value == true end
 end
 
 function YAB:NormalizeItemBarLimit(value)
@@ -505,6 +533,12 @@ function SpecialBars:NormalizeConfigSnapshot(barId, snapshot, config)
         snapshot.buttons = math.max(self:GetRuntimeButtonCount(barId, config, snapshot), 1)
         snapshot.rows = ClampSpecialButtonCount(config and config.rows or snapshot.rows, 1, 12, 1)
         snapshot.flyoutDirection = YAB:NormalizeItemBarFlyoutDirection(config and config.flyoutDirection)
+        snapshot.itemFlyoutSize = self:NormalizeItemFlyoutSize("itemFlyoutSize", config and config.itemFlyoutSize)
+        snapshot.itemFlyoutLabelSize = barId == "equipmentTools"
+            and self:NormalizeItemFlyoutSize("itemFlyoutLabelSize", config and config.itemFlyoutLabelSize) or nil
+        snapshot.itemReminderFontSize = barId == "equipmentTools"
+            and self:NormalizeItemFlyoutSize("itemReminderFontSize", config and config.itemReminderFontSize) or nil
+        snapshot.itemReminderRaidOnly = self:NormalizeItemReminderRaidOnly(barId, config and config.itemReminderRaidOnly)
         if barId == "consumables" then
             snapshot.redLimit = YAB:NormalizeItemBarLimit(config and config.redLimit)
             snapshot.blueLimit = YAB:NormalizeItemBarLimit(config and config.blueLimit)
@@ -1179,6 +1213,9 @@ if Client.itemBars == true then
             label = consumables and "消耗品" or "饰品与装备管理",
             size = YAB.Defaults.appearance.buttonSize,
             flyoutDirection = "auto",
+            itemFlyoutSize = 0,
+            itemFlyoutLabelSize = not consumables and 0 or nil,
+            itemReminderFontSize = not consumables and 0 or nil,
             keepVisibleOnCooldown = true,
             keepVisibleInInstance = true,
             skin = "roundedSquare",
@@ -1195,8 +1232,11 @@ if Client.itemBars == true then
             config.preferredItems = {}
             if Client.id == "forever" then
                 config.itemBarDisabled.drink = true
+                config.hideClassEnhancements = true
                 config.showExperienceFoodBadge = true
             end
+        elseif Client.id == "forever" then
+            config.itemReminderRaidOnly = false
         end
         YAB.Defaults.specialBars[id] = config
     end
@@ -1407,6 +1447,12 @@ function YAB:MergeDefaults(db)
                 db.specialBars[id] = config
             end
             config.flyoutDirection = self:NormalizeItemBarFlyoutDirection(config.flyoutDirection)
+            config.itemFlyoutSize = SpecialBars:NormalizeItemFlyoutSize("itemFlyoutSize", config.itemFlyoutSize)
+            config.itemFlyoutLabelSize = id == "equipmentTools"
+                and SpecialBars:NormalizeItemFlyoutSize("itemFlyoutLabelSize", config.itemFlyoutLabelSize) or nil
+            config.itemReminderFontSize = id == "equipmentTools"
+                and SpecialBars:NormalizeItemFlyoutSize("itemReminderFontSize", config.itemReminderFontSize) or nil
+            config.itemReminderRaidOnly = SpecialBars:NormalizeItemReminderRaidOnly(id, config.itemReminderRaidOnly)
             config.keepVisibleOnCooldown = config.keepVisibleOnCooldown ~= false
             config.keepVisibleInInstance = config.keepVisibleInInstance ~= false
             if type(config.itemBarDisabled) ~= "table" then config.itemBarDisabled = {} end
@@ -1420,6 +1466,9 @@ function YAB:MergeDefaults(db)
             if id == "consumables" then
                 config.redLimit = self:NormalizeItemBarLimit(config.redLimit)
                 config.blueLimit = self:NormalizeItemBarLimit(config.blueLimit)
+                if Client.id == "forever" and type(config.hideClassEnhancements) ~= "boolean" then
+                    config.hideClassEnhancements = true
+                end
                 if Client.id == "forever" and type(config.showExperienceFoodBadge) ~= "boolean" then
                     config.showExperienceFoodBadge = true
                 end

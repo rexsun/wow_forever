@@ -114,11 +114,12 @@ function Runtime:FlushBar(db,barId)
     for _,id in ipairs(config.items) do
         local view=self.views[id]
         if view and view.active and not view.failed then
-            local ok,width,height,visible=pcall(self.platform.measureView,view)
+            local ok,width,height,visible,detached=pcall(self.platform.measureView,view)
             if ok and Number(width) and Number(height) then
                 local measure=self.measurements[id] or {}
                 self.measurements[id]=measure
                 measure.width,measure.height,measure.renderable=width,height,visible~=false
+                measure.detached=detached
                 if visible~=false then maximumCross=math.max(maximumCross,height) end
             else self:Fail(id,ok and "invalid-view-measurement" or width) end
         else self.measurements[id]=nil end
@@ -146,8 +147,10 @@ function Runtime:FlushBar(db,barId)
             local position=result.positions[id]
             local visible=visibleItems[id]==true
             local previous=self.applied[id]
-            local cross=vertical and measure.width or measure.height
-            local x=vertical and (result.crossSize-cross)/2 or position
+            local x=vertical and (result.crossSize-measure.width)/2 or position
+            if not vertical and position and result.axisSizes[id]~=measure.width then
+                x=position+(result.axisSizes[id]-measure.width)/2
+            end
             local y=vertical and position or self.geometry.VerticalPosition(config,db.instances[id],measure.height,result.crossSize)
             if not previous or previous.visible~=visible or previous.x~=x or previous.y~=y
                 or previous.width~=measure.width or previous.height~=measure.height then
@@ -155,6 +158,9 @@ function Runtime:FlushBar(db,barId)
                 previous=previous or {};self.applied[id]=previous
                 previous.x,previous.y,previous.visible=x,y,visible
                 previous.width,previous.height=measure.width,measure.height
+            elseif not visible and self.platform.ensureHidden then
+                -- A provider can show its frame again during an otherwise same-size refresh.
+                self.platform.ensureHidden(view)
             end
         end
     end

@@ -885,11 +885,7 @@ function Skyriding:RegisterLayout()
         end,
         openPluginSettings = function()
             if YHUD.DesignerUI and YHUD.DesignerUI.Open then
-                local opened = YHUD.DesignerUI:Open("layout")
-                if opened and YHUD.DesignerUI.SetDesignerMode then
-                    YHUD.DesignerUI:SetDesignerMode("skyriding")
-                end
-                return opened
+                return YHUD.DesignerUI:Open("layout", nil, "skyriding")
             end
             return YHUD:OpenSettings()
         end,

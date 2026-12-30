@@ -28,11 +28,12 @@ local TEXT_FONT_FLAGS = "OUTLINE"
 local TEXT_FONT_BASE_SIZE = 64
 local TEXT_FONT_MIN_SIZE = 14
 local TEXT_FONT_MAX_SIZE = 108
+local FALLBACK_ANIMATION = "float"
 
 local defaults = {
     startImage = "default",
     endImage = "default",
-    animation = "float",
+    animation = YUI.IsForever and "orbit" or FALLBACK_ANIMATION,
     positionPreset = "upper",
     offsetX = 0,
     offsetY = 0,
@@ -74,6 +75,7 @@ local VALID_ANIMATIONS = {
     fade = true,
     pop = true,
     slide = true,
+    orbit = true,
 }
 
 local ANIMATION_OPTIONS = {
@@ -136,6 +138,16 @@ local IMAGE_SETS = {
             fallback = "水墨",
             texture = "images\\combat-ink-start-360x200.png",
         },
+        minimal = {
+            labelKey = "image.minimal",
+            fallback = "极简",
+            texture = "images\\combat-minimal-start-360x200.png",
+        },
+        street = {
+            labelKey = "image.street",
+            fallback = "格斗",
+            texture = "images\\combat-street-start-360x200.png",
+        },
     },
     ["end"] = {
         text = {
@@ -165,10 +177,20 @@ local IMAGE_SETS = {
             fallback = "水墨",
             texture = "images\\combat-ink-leave-360x200.png",
         },
+        minimal = {
+            labelKey = "image.minimal",
+            fallback = "极简",
+            texture = "images\\combat-minimal-leave-360x200.png",
+        },
+        street = {
+            labelKey = "image.street",
+            fallback = "格斗",
+            texture = "images\\combat-street-leave-360x200.png",
+        },
     },
 }
 
-local IMAGE_ORDER = { "text", "default", "comic", "rock", "ink" }
+local IMAGE_ORDER = { "text", "default", "comic", "rock", "ink", "minimal", "street" }
 
 local SOUND_CHANNEL_OPTIONS = {
     { textKey = "channel.master", value = "Master", fallback = "主声道" },
@@ -377,6 +399,9 @@ local function GetAnimationOptions()
             text = T(item.textKey, item.fallback),
             value = item.value,
         }
+    end
+    if YUI.IsForever then
+        options[#options + 1] = { text = T("animation.orbit"), value = "orbit" }
     end
     return options
 end
@@ -686,7 +711,7 @@ local function EnsureFrame()
     return cueFrame
 end
 
-local function ApplyFrameLayout(frame, db)
+local function ApplyFrameLayout(frame, db, skipText)
     db = db or GetDB()
     local preset = POSITION_PRESETS[db.positionPreset] or POSITION_PRESETS.center
     local scale = ClampNumber(db.scale, 20, 180, defaults.scale) / 100
@@ -701,23 +726,293 @@ local function ApplyFrameLayout(frame, db)
     )
     frame:SetSize(math.floor(WIDTH * scale + 0.5), math.floor(HEIGHT * scale + 0.5))
     frame:SetScale(1)
-    ApplyTextCueFont(frame, db)
+    if not skipText then ApplyTextCueFont(frame, db) end
 end
 
+local orbitLayout = {}
 local function ResetFrame(frame, db)
+    orbitLayout.scale, orbitLayout.alpha = nil, nil
     ApplyFrameLayout(frame, db)
     frame:SetAlpha(GetMaxAlpha(db))
 end
 
+-- 原生动画只在启用或切换配置时创建，进出战复用。
+local orbitBanks, activeOrbit, prepareOrbit, preparedConfig
+local orbitFailed = false
+local function SetOrbitScale(bank, db)
+    if bank.scale == db.scale then return end
+    -- 贴图、锚点和平移全部用同一套 UI 坐标，避免父框体缩放与位移叠加。
+    local scale = db.scale / 100
+    bank.flight:SetSize(WIDTH * scale, HEIGHT * scale)
+    bank.title:SetSize(WIDTH * scale, HEIGHT * scale)
+    for i = 1, 4 do
+        local letter = bank.letters[i]
+        local crop, image = letter.crop, letter.image
+        image:SetSize(crop[3] * scale, crop[4] * scale)
+        image:SetPoint("CENTER", bank.flight, "CENTER", crop[5] * scale, crop[6] * scale)
+        local x, y, drift = letter.x * scale, letter.y * scale, letter.drift * scale
+        letter.place:SetOffset(x, y)
+        letter.align:SetOffset(-drift, -y)
+        letter.close:SetOffset(drift - x, 0)
+    end
+    bank.scale = db.scale
+end
+
+local function LayoutOrbit(frame, db)
+    if not orbitLayout.scale then
+        frame.texture:Hide()
+        frame.text:Hide()
+    end
+    if orbitLayout.scale ~= db.scale or orbitLayout.preset ~= db.positionPreset
+        or orbitLayout.x ~= db.offsetX or orbitLayout.y ~= db.offsetY then
+        ApplyFrameLayout(frame, db, true)
+        orbitLayout.scale, orbitLayout.preset = db.scale, db.positionPreset
+        orbitLayout.x, orbitLayout.y = db.offsetX, db.offsetY
+    end
+    if orbitLayout.alpha ~= db.maxAlpha then
+        frame:SetAlpha(GetMaxAlpha(db))
+        orbitLayout.alpha = db.maxAlpha
+    end
+end
+
+if YUI.IsForever then
+    -- 图集像素 x/y/宽/高、裁片在原图内的中心相对标题中心的位置（Y 向上）。
+    local artwork = {
+        default = {
+            atlas = "images\\combat-esports-orbit.png",
+            start = {
+                { 3, 4, 128, 133, -112, -6.5 },
+                { 137, 4, 96, 131, -20, -7.5 },
+                { 239, 4, 113, 129, 46.5, 2.5 },
+                { 358, 4, 120, 132, 120, -2 },
+            },
+            ["end"] = {
+                { 3, 212, 126, 132, -111, -7 },
+                { 135, 212, 81, 133, -26.5, -9.5 },
+                { 222, 212, 99, 128, 42.5, 0 },
+                { 327, 212, 119, 133, 120.5, -2.5 },
+            },
+        },
+        comic = {
+            atlas = "images\\combat-comic-orbit.png",
+            start = {
+                { 3, 4, 136, 164, -101, 0 },
+                { 143, 4, 66, 168, -26, 2 },
+                { 213, 4, 73, 165, 28.5, 6.5 },
+                { 290, 4, 120, 152, 110, 4 },
+            },
+            ["end"] = {
+                { 3, 212, 139, 123, -108.5, -0.5 },
+                { 146, 212, 58, 113, -32, -3.5 },
+                { 208, 212, 108, 115, 37, -1.5 },
+                { 320, 212, 104, 115, 127, -1.5 },
+            },
+        },
+        rock = {
+            atlas = "images\\combat-rock-orbit.png",
+            start = {
+                { 3, 4, 158, 158, -98, -10 },
+                { 165, 4, 79, 144, -8.5, -2 },
+                { 248, 4, 112, 144, 53, -1 },
+                { 364, 4, 134, 157, 111, 6.5 },
+            },
+            ["end"] = {
+                { 3, 212, 143, 138, -105.5, -1 },
+                { 150, 212, 84, 127, -42, -4.5 },
+                { 238, 212, 130, 141, 25, 3.5 },
+                { 372, 212, 110, 142, 124, -1 },
+            },
+        },
+        ink = {
+            atlas = "images\\combat-ink-orbit.png",
+            start = {
+                { 3, 4, 153, 137, -100.5, -2.5 },
+                { 160, 4, 68, 135, -19, -1.5 },
+                { 232, 4, 76, 125, 38, -7.5 },
+                { 312, 4, 113, 128, 120.5, 2 },
+            },
+            ["end"] = {
+                { 3, 212, 135, 148, -109.5, -9 },
+                { 142, 212, 96, 129, -35, -13.5 },
+                { 242, 212, 127, 129, 51.5, -6.5 },
+                { 373, 212, 103, 147, 128.5, -8.5 },
+            },
+        },
+        minimal = {
+            atlas = "images\\combat-minimal-orbit.png",
+            atlasHeight = 256,
+            start = {
+                { 6, 13, 110, 101, -118, -0.5 },
+                { 124, 19, 92, 90, -39, -4 },
+                { 224, 18, 111, 91, 39.5, -4.5 },
+                { 343, 17, 112, 93, 119, -3.5 },
+            },
+            ["end"] = {
+                { 6, 142, 111, 100, -118.5, 1 },
+                { 125, 141, 97, 102, -37.5, 0 },
+                { 230, 141, 104, 102, 41, 0 },
+                { 342, 141, 103, 102, 123.5, 0 },
+            },
+        },
+        street = {
+            atlas = "images\\combat-street-orbit.png",
+            atlasHeight = 256,
+            start = {
+                { 6, 5, 112, 118, -117, 2 },
+                { 126, 2, 83, 124, -32.5, -1 },
+                { 217, 3, 125, 121, 37.5, -2.5 },
+                { 350, 5, 126, 117, 114, 0.5 },
+            },
+            ["end"] = {
+                { 6, 132, 114, 120, -116, 3 },
+                { 128, 130, 79, 124, -31.5, 0 },
+                { 215, 135, 110, 114, 41, 2 },
+                { 333, 131, 123, 122, 116.5, 2 },
+            },
+        },
+    }
+    local JOIN, FADE_AT, FADE_TIME = .640, .910, .150
+
+    local function Track(group, target, kind, delay, duration, easing)
+        local anim = group:CreateAnimation(kind)
+        if target and not anim:SetTarget(target) then error("CombatCue: invalid animation target") end
+        anim:SetOrder(1)
+        anim:SetStartDelay(delay)
+        anim:SetDuration(duration)
+        anim:SetSmoothing(easing or "NONE")
+        return anim
+    end
+
+    local function AddLetter(bank, index, rate, travel)
+        local inner = index == 2 or index == 3
+        local dx = index <= 2 and -travel or travel
+        local dy = inner and dx or -dx
+        local delay = inner and .184 or .160
+        local closeAt = inner and .395 or .390
+        local image = GUI2:CreateTexture(bank.flight, { layer = "ARTWORK" })
+        image:SetAlpha(0)
+        -- 字图始终锚在合拢处。只在全透明的首毫秒外移，之后两条平移同时向内，
+        -- 先对齐基线再收紧字距。结束时净位移为零，原生复位与整图交接位置一致。
+        bank.letters[index] = {
+            image = image,
+            x = (inner and 115 or 125) * dx, y = (inner and 19 or 24) * dy,
+            drift = (inner and 9 or 14) * dx,
+            place = Track(bank.fly, image, "Translation", 0, .001),
+            align = Track(bank.fly, image, "Translation", delay * rate, (JOIN - delay) * rate, "OUT"),
+            close = Track(bank.fly, image, "Translation", closeAt * rate, (JOIN - closeAt) * rate, "IN_OUT"),
+        }
+        local fade = Track(bank.fly, image, "Alpha", delay * rate, (inner and .254 or .264) * rate)
+        fade:SetFromAlpha(0)
+        fade:SetToAlpha(1)
+    end
+
+    local function BuildOrbit(frame, kind)
+        local entering = kind == "start"
+        local rate, travel = entering and 1 or .70, entering and 1 or .60
+        local bank = { letters = {} }
+        local opts = { width = WIDTH, height = HEIGHT, hidden = true, mouse = false }
+        local flight = GUI2:CreateFrame(frame, opts)
+        local title = GUI2:CreateFrame(frame, opts)
+        flight:SetPoint("CENTER", frame, "CENTER")
+        title:SetPoint("CENTER", frame, "CENTER")
+        bank.flight, bank.title = flight, title
+        bank.fly = flight:CreateAnimationGroup()
+        for i = 1, 4 do
+            AddLetter(bank, i, rate, travel)
+        end
+        local image = GUI2:CreateTexture(title, { layer = "ARTWORK" })
+        image:SetAllPoints(title)
+        bank.titleImage = image
+        local settle = title:CreateAnimationGroup()
+        bank.settle = settle
+        local fade = Track(settle, nil, "Alpha", FADE_AT - JOIN * rate, FADE_TIME, "IN_OUT")
+        fade:SetFromAlpha(1)
+        fade:SetToAlpha(0)
+        bank.fly:SetScript("OnFinished", function()
+            if activeOrbit ~= bank then return end
+            flight:Hide()
+            title:Show()
+            settle:Play()
+        end)
+        settle:SetScript("OnFinished", function()
+            if activeOrbit ~= bank then return end
+            activeOrbit = nil
+            title:Hide()
+            frame:Hide()
+        end)
+        return bank
+    end
+
+    -- 每个方向只保留一套动画。换图时同步裁片、落点和合拢后的原图。
+    local function PrepareBank(frame, kind, key, db)
+        local art, bank = artwork[key], orbitBanks[kind]
+        if not art then
+            if bank and bank.imageKey then
+                bank.imageKey = nil
+                bank.titleImage:SetTexture(nil)
+                for i = 1, 4 do bank.letters[i].image:SetTexture(nil) end
+            end
+            return
+        end
+        if not bank then
+            bank = BuildOrbit(frame, kind)
+            orbitBanks[kind] = bank
+        end
+        if bank.imageKey ~= key then
+            bank.imageKey, bank.scale = nil, nil
+            local atlas = Asset(art.atlas)
+            local atlasHeight = art.atlasHeight or 512
+            for i = 1, 4 do
+                local letter, crop = bank.letters[i], art[kind][i]
+                letter.crop = crop
+                letter.image:SetTexture(atlas)
+                letter.image:SetTexCoord(crop[1]/512, (crop[1]+crop[3])/512,
+                    crop[2]/atlasHeight, (crop[2]+crop[4])/atlasHeight)
+            end
+            bank.titleImage:SetTexture(ResolveImage(kind, key))
+        end
+        SetOrbitScale(bank, db)
+        bank.imageKey = key
+    end
+
+    local function PrepareBanks(frame, db)
+        PrepareBank(frame, "start", db.startImage, db)
+        PrepareBank(frame, "end", db.endImage, db)
+    end
+
+    prepareOrbit = function(db)
+        preparedConfig = nil
+        if db.animation ~= "orbit" or orbitFailed then return end
+        if not orbitBanks and not artwork[db.startImage] and not artwork[db.endImage] then return end
+        orbitBanks = orbitBanks or {}
+        local frame = EnsureFrame()
+        local ok, err = pcall(PrepareBanks, frame, db)
+        if not ok then
+            orbitFailed = true
+            DebugConflict("orbit: " .. tostring(err))
+            return
+        end
+        if not frame:IsShown() then LayoutOrbit(frame, db) end
+        if db ~= defaults then preparedConfig = db end
+    end
+end
+
 local function RefreshVisibleCueLayout()
     if cueFrame and cueFrame.IsShown and cueFrame:IsShown() then
-        ApplyFrameLayout(cueFrame, GetDB())
+        local db = GetDB()
+        if activeOrbit then
+            LayoutOrbit(cueFrame, db)
+            SetOrbitScale(activeOrbit, db)
+        else
+            ApplyFrameLayout(cueFrame, db)
+        end
     end
 end
 
 local function RefreshVisibleCueAlpha()
     if cueFrame and cueFrame.IsShown and cueFrame:IsShown() then
-        cueFrame:SetAlpha(GetMaxAlpha(GetDB()))
+        if activeOrbit then LayoutOrbit(cueFrame, GetDB())
+        else cueFrame:SetAlpha(GetMaxAlpha(GetDB())) end
     end
 end
 
@@ -731,10 +1026,18 @@ end
 
 local function CancelActiveCue(hideFrame)
     Feature.sequence = (Feature.sequence or 0) + 1
+    if activeOrbit then
+        local bank = activeOrbit
+        activeOrbit = nil
+        bank.fly:Stop()
+        bank.settle:Stop()
+        bank.flight:Hide()
+        bank.title:Hide()
+    end
     if Animation and Animation.StopOwner then
         Animation:StopOwner(Feature, false)
     end
-    if hideFrame ~= false and cueFrame and cueFrame.Hide then
+    if hideFrame ~= false and cueFrame and cueFrame.Hide and (not cueFrame.IsShown or cueFrame:IsShown()) then
         cueFrame:Hide()
     end
     return Feature.sequence
@@ -871,17 +1174,44 @@ end
 
 local function PlayCue(kind, isPreview)
     kind = kind == "start" and "start" or "end"
-    local db = GetDB()
+    -- 预热时已补全和校验配置。仅当当前档案仍指向同一张表时跳过档案恢复和默认值遍历。
+    local db
+    if not isPreview and preparedConfig and YUI.db then
+        local profile = YUI.db.profile
+        local store = profile and profile.Components
+        if type(store) == "table" and store[CONFIG_KEY] == preparedConfig then
+            db = preparedConfig
+        end
+    end
+    db = db or GetDB()
     local mode = VALID_ANIMATIONS[db.animation] and db.animation or defaults.animation
-    local profile = ANIMATION_PROFILES[mode] or ANIMATION_PROFILES.float
     local serial = CancelActiveCue(true)
-    local frame = EnsureFrame()
     local imageKey = kind == "start" and db.startImage or db.endImage
+    Feature.previewActive = isPreview == true
+    if mode == "orbit" then
+        if prepareOrbit then
+            if isPreview then prepareOrbit(db) end
+            local bank = orbitBanks and orbitBanks[kind]
+            if bank and bank.imageKey == imageKey then
+                LayoutOrbit(cueFrame, db)
+                SetOrbitScale(bank, db)
+                activeOrbit = bank
+                cueFrame:Show()
+                bank.flight:Show()
+                bank.fly:Play()
+                PlayConfiguredSound(kind, db, isPreview, serial)
+                return
+            end
+        end
+        -- 文字或原生动画不可用时，始终回退到通用动画。
+        mode = FALLBACK_ANIMATION
+    end
+    local profile = ANIMATION_PROFILES[mode]
+    local frame = EnsureFrame()
     local visual = ResolveVisual(kind, imageKey)
     local texturePath = ResolveImage(kind, imageKey)
     local maxAlpha = GetMaxAlpha(db)
 
-    Feature.previewActive = isPreview == true
     if Feature.previewActive and visual and visual.texture then
         DebugImagePathOnce(kind, imageKey, texturePath)
     end
@@ -905,10 +1235,24 @@ local function OnCombatEvent(event)
     end
 end
 
-function Feature:OnProfileChanged()
+local function ResetCues()
+    preparedConfig = nil
     CancelConfiguredSounds()
-    self.previewActive = false
+    Feature.previewActive = false
     CancelActiveCue(true)
+end
+
+function Feature:OnProfileChanged()
+    ResetCues()
+    if isHooked and prepareOrbit then prepareOrbit(GetDB()) end
+end
+
+function Feature:GetStats()
+    return {
+        orbitPrepared = (orbitBanks and orbitBanks.start and 1 or 0) + (orbitBanks and orbitBanks["end"] and 1 or 0),
+        orbitActive = activeOrbit ~= nil,
+        orbitFailed = orbitFailed,
+    }
 end
 
 local function RegisterProfileCallbacks()
@@ -923,9 +1267,10 @@ end
 
 local function ToggleCombatCue(enable)
     RegisterProfileCallbacks()
-    Feature:OnProfileChanged()
+    ResetCues()
     if enable then
         DisableConflictingCombatAlerts()
+        if prepareOrbit then prepareOrbit(GetDB()) end
         if not isHooked and YUI.Event then
             YUI.Event:On("PLAYER_REGEN_DISABLED", OnCombatEvent, EventOwner, {
                 traceName = "CombatCue:combat-start",
@@ -1068,9 +1413,18 @@ local function GetOptions()
                     controlWidth = CONTROL_WIDTH,
                     options = GetAnimationOptions(),
                     default = defaults.animation,
-                    get = function() return db.animation end,
+                    get = function()
+                        if db.animation == "orbit" and not prepareOrbit then return defaults.animation end
+                        return db.animation
+                    end,
                     set = function(value)
+                        preparedConfig = nil
                         db.animation = VALID_ANIMATIONS[value] and value or defaults.animation
+                        if db.animation == "orbit" and prepareOrbit then
+                            PlayCue(db.startImage == "text" and "end" or "start", true)
+                        elseif activeOrbit and Feature.previewActive then
+                            OnSettingsLeave()
+                        end
                     end,
                 },
                 {
@@ -1146,6 +1500,8 @@ local function GetOptions()
                     get = function() return db.scale end,
                     set = function(value)
                         db.scale = ClampNumber(value, 20, 180, defaults.scale)
+                        -- 一起更新两套位移，避免把缩放后的首次重排推到进战事件。
+                        if isHooked and prepareOrbit and db.animation == "orbit" then prepareOrbit(db) end
                         RefreshVisibleCueLayout()
                     end,
                 },

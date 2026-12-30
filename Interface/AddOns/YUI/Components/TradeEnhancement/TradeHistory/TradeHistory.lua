@@ -383,8 +383,7 @@ end
 
 function History:Open()
     if not self:IsAvailable() or not self.View then return false end
-    if self.View.window and self.View.window:IsShown() then return true end
-    return self.View:Toggle()
+    return self.View:Open()
 end
 
 function History:GetStats()
@@ -429,6 +428,7 @@ function History:Configure(recordEnabled, whisperEnabled)
         if recordEnabled then self:GetRecords()
         elseif self.View then self.View:Hide() end
         if hasLauncher then minimap:Refresh(KEY) end
+        if self.RefreshLinks then self:RefreshLinks() end
         Event:Emit("YUI_TRADE_HISTORY_AVAILABILITY_CHANGED", recordEnabled)
     end
 end

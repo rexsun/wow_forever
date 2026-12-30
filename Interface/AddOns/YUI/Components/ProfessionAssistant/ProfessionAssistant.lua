@@ -5,12 +5,13 @@ if not YUI or not YUI.IsForever or (bootstrap and bootstrap.productEnabled == fa
 local Components, Event = YUI.Components, YUI.Event
 local API, M, View = YUI.API.ProfessionAssistant, YUI.ProfessionAssistantModel, YUI.ProfessionAssistantView
 local BagEntry = YUI.ProfessionAssistantBagEntry
+local Cooldowns = YUI.ProfessionAssistantCooldowns
 local Tooltip, Value = YUI.ProfessionAssistantTooltip, YUI.ProfessionAssistantDisenchantValue
 local L = YUI.Locale:Get("ProfessionAssistant")
 local PRODUCT = YUI:GetAddonProductId(ADDON_NAME, "suite") or "suite"
 local KEY, MODULE = "ProfessionAssistant", "component.professionassistant"
 local DEFAULTS = { themeStyle = "auto", bagnonEntry = true, showDisenchantValue = true,
-    resultAnimation = true, resultSound = true }
+    resultAnimation = true, resultSound = true, cooldownRecipes = {} }
 local function GetConfig()
     return Components:EnsureConfig("ProfessionAssistant_Config", DEFAULTS, PRODUCT)
 end
@@ -360,6 +361,10 @@ local function Toggle(enabled)
     listeners = 0
     Close()
     active = enabled == true
+    if Cooldowns then
+        if active then Cooldowns:SetPreferences(GetConfig().cooldownRecipes) end
+        Cooldowns:SetEnabled(active)
+    end
     UpdateBagEntry()
     UpdateTooltip()
     state = M.New()
@@ -400,6 +405,7 @@ local Feature = { id = KEY, name = L["name"], description = L["description"], de
     callback = function(enabled) if enabled then YUI.Module:Enable(MODULE) else YUI.Module:Disable(MODULE) end end }
 -- Optional entry points use the same runtime and learned-spell gates as bag entries.
 YUI.ProfessionAssistant = Feature
+Feature.Cooldowns = Cooldowns
 function Feature:IsAvailable()
     return active and API.Known() == true
 end
@@ -408,6 +414,31 @@ function Feature:Open()
     Open()
     return true
 end
+
+local function CooldownPreferenceField()
+    return {
+        type = "specMultiSelect", label = L["cooldowns.preferences"], span = "full",
+        panelWidth = 540, specButtonWidth = 230, defaultSelected = false,
+        groups = function() return Cooldowns:GetPreferenceGroups() end,
+        summaryFormatter = function(selected, total) return L["cooldowns.selection"]:format(selected, total) end,
+        get = function() return Cooldowns:GetPreferenceSelection(GetConfig().cooldownRecipes) end,
+        set = function(value)
+            local config = GetConfig()
+            config.cooldownRecipes = Cooldowns:ApplyPreferenceSelection(config.cooldownRecipes, value)
+            Cooldowns:SetPreferences(config.cooldownRecipes)
+        end,
+    }
+end
+
+function Feature:OpenCooldownPreferences(anchor, owner)
+    local settings = YUI.Settings
+    if not Cooldowns or not anchor or API.InCombat()
+        or not (settings and type(settings.OpenSpecMultiSelectDropdown) == "function") then return end
+    local field = CooldownPreferenceField()
+    field.owner = owner
+    return settings:OpenSpecMultiSelectDropdown(anchor, field)
+end
+
 function Feature:GetOptions()
     local options = {
         { type = "button", label = L["enchanting"], width = 180, onClick = Open },
@@ -450,6 +481,16 @@ function Feature:GetOptions()
     }
     if YUI.IsDev == true then
         table.insert(options, 2, { type = "button", label = L["dev.add"], width = 180, onClick = AddPreviewItems })
+    end
+    if Cooldowns then
+        local fields = {CooldownPreferenceField()}
+        options[#options + 1] = {type = "custom", width = 480, fields = fields,
+            render = function(parent, x, y, width)
+                local _, w, h = YUI.Settings:RenderAlignedFields(parent, {
+                    x = x, y = y, width = math.min(width or 480, 480), columns = 1, fields = fields,
+                })
+                return w, h
+            end}
     end
     return options
 end

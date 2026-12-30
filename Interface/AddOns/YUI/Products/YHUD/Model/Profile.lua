@@ -356,6 +356,18 @@ function ProfileModel:SetRaidMonitorSettings(draft, settings)
     return true, nil, true
 end
 
+function ProfileModel:SetBattlegroundSettings(draft, settings)
+    local open, code = EnsureOpenDraft(draft)
+    if not open then return nil, code end
+    local bg = YHUD.BattlegroundSettings
+    if not bg or type(settings) ~= "table" then return nil, "invalid-settings" end
+    local candidate = bg:Normalize(settings)
+    if ValuesEqual(draft.root.battleground or bg:Normalize(), candidate) then return true, nil, false end
+    draft.root.battleground = candidate
+    MarkChanged(draft)
+    return true, nil, true
+end
+
 function ProfileModel:SetSkyridingSettings(draft, patch)
     local open, code = EnsureOpenDraft(draft)
     if not open then return nil, code end

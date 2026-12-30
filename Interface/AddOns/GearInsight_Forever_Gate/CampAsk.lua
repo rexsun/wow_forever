@@ -42,8 +42,11 @@ local function buildPop()
     f.yes:SetPoint("BOTTOMLEFT", 10, 8)
     f.no = ns.Button(f, L("不用", "No thanks"), 80, 22, function() f:Hide() end)
     f.no:SetPoint("LEFT", f.yes, "RIGHT", 8, 0)
-    -- 11-28 用户「蹭帐篷也加上可以花G的选项」：辛苦费一档一档点（不出价 → 30Y → 50Y → 1G），框 410 → 500 放它
-    f.pay = ns.Button(f, payLabel(), 80, 22, function() local v = payNow(); CP.DB().pay = (not v and 3000) or (v == 3000 and 5000) or (v == 5000 and 10000) or nil; f.pay:SetText(payLabel()) end)
+    -- 11-28 用户「蹭帐篷也加上可以花G的选项」：辛苦费一档一档点（不出价 → 30Y → 50Y → 1G），12-30 GI-521 右键直接切回不出价
+    f.pay = ns.Button(f, payLabel(), 80, 22, function(_, b) local v = payNow(); CP.DB().pay = (b ~= "RightButton") and ((not v and 3000) or (v == 3000 and 5000) or (v == 5000 and 10000) or nil) or nil; f.pay:SetText(payLabel()); if ns.RefreshSettings then pcall(ns.RefreshSettings) end end)
+    if f.pay.RegisterForClicks then f.pay:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    f.pay:SetScript("OnEnter", function(self) if GameTooltip then GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:AddLine(L("蹭帐篷辛苦费", "Tent tip"), 1, 0.82, 0); GameTooltip:AddLine(L("左键切档：不出价 → 30Y → 50Y → 1G\n右键直接切回「不出价」（也可输 /gi camp pay off）", "Left-click cycles: none > 30s > 50s > 1g\nRight-click to turn off (or /gi camp pay off)"), 1, 1, 1, true); GameTooltip:Show() end end)
+    f.pay:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     f.pay:SetPoint("LEFT", f.no, "RIGHT", 8, 0)
     -- 11-08 玩家「鼠标路过别人帐篷 组队的 哪里关啊」：弹窗上直接给「不再提示」，设置页也有开关
     f.off = ns.Button(f, L("不再提示", "Don't ask again"), 90, 22, function()
@@ -253,7 +256,7 @@ ns.ExtraSlash.camp = function(rest, rawRest)
     elseif sub == "decline" and (arg == "on" or arg == "off") then d.reqDecline = arg == "on" or nil
     elseif sub == "msg" then d.msg = rawArg ~= "" and rawArg or nil
     elseif sub == "thanks" then d.thankMsg = rawArg ~= "" and rawArg or nil
-    elseif sub == "pay" then d.pay = ({ ["30y"] = 3000, ["50y"] = 5000, ["1g"] = 10000 })[arg:lower()]
+    elseif sub == "pay" then d.pay = ({ ["30y"] = 3000, ["50y"] = 5000, ["1g"] = 10000 })[arg:lower()]; if pop and pop.pay then pop.pay:SetText(payLabel()) end; if ns.RefreshSettings then pcall(ns.RefreshSettings) end
     elseif sub == "clear" then
         if CP.ClearReq then CP.ClearReq() end
         ns.Print(L("已尝试清理未回应的入队申请状态，现在可正常接收组队邀请", "Cleared pending join request state; you can accept group invites normally"))

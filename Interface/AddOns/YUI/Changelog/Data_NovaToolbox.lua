@@ -1,6 +1,72 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-152|forever|9291d9d16cee62df9504aae1032bd470020072b9f653609132201196dcef8fdc
+    {
+        version = "nova-152",
+        date = "2026-12-30",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：团队增益助手 可检查缺失增益、分配骑士祝福，进战场自动暂停。测试版默认关闭。",
+                "新增：团队预览 可模拟 20 人团队，切换团长、团员和骑士视角检查分工。",
+                "新增：鼠标增强 流光提示随装备内容调整宽度，简中客户端可简写并染色装备绿字。",
+                "新增：专业助手 可设置炼金转化、月布、筛盐器和潜心研究的冷却提醒。",
+                "新增：交易记录 右键对方姓名，可在交易记录和邮件记录间交叉查询。",
+                "新增：贸易委托 可比较板条箱每点青睐的成本，估算升到下一声望阶段的采购费。",
+                "新增：板条箱 输入目标青睐可按总花费比价，也可只算背包缺少的材料。",
+                "新增：伤害统计 可筛选最近 20 场首领战，默认只看团本。",
+                "新增：战斗提示 短弧聚合动画和「极简」「格斗」两款进出战字图。",
+                "新增：插件助手 补充小游戏、战斗字体美化、拍卖和驱散标签。",
+                "优化：购物助手 按已学专业和技能点推荐材料，支持右键加入自选清单。",
+                "优化：伤害统计 自定义风格下，伤害和仇恨列表的图标、进度条跟随主题圆角。",
+                "修复：商人 批购或自动补货时可能因物品延迟到账而重复下单。",
+                "修复：信标集合石 国服装等为 64 时，密语模板改用全角数字以减少拦截。",
+            },
+            enUS = {
+                "Added: Raid Buff Assistant checks buffs, assigns Paladin blessings and pauses in battlegrounds. The beta is off by default.",
+                "Added: Raid Preview simulates a 20-player group so you can check assignments as a leader, member or Paladin.",
+                "Added: Mouse Enhancement offers adaptive gear tooltips and optional shorter, color-coded bonuses on Simplified Chinese clients.",
+                "Added: Profession Assistant tracks cooldowns for transmutations, Mooncloth, Salt Shaker and research.",
+                "Added: Trade History and Mail History let you right-click a name to find the same player in the other log.",
+                "Added: Trade compares crate costs per Favor and estimates the cost of your next reputation rank.",
+                "Added: Crates compares total costs for a target Favor balance and can count only materials missing from your bags.",
+                "Added: Damage Meter lets you filter the last 20 boss fights and defaults to raid bosses.",
+                "Added: Combat Cue offers the Short Arc animation and Minimal and Brawl graphics for entering and leaving combat.",
+                "Added: Addon Assistant has new tags for minigames, combat fonts, auctions and dispels.",
+                "Improved: Shopping Assistant suggests materials by profession and skill level. Right-click to add them to a custom list.",
+                "Improved: Damage Meter applies theme rounding to icons and bars in custom damage and threat lists.",
+                "Fixed: Bulk buying and automatic restocking could place duplicate orders when items arrived late.",
+                "Fixed: Beacon uses full-width digits for item level 64 to reduce whisper filtering on Chinese realms.",
+            },
+        },
+    },
+-- YUI-Notes-Record: nova-152|mainline|ad84cfb1a858c860283e3b8e8f643cbcb17e4feb0258f1f5868f1caa8c886446
+    {
+        version = "nova-152",
+        date = "2026-12-30",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：战斗提示 短弧聚合动画和「极简」「格斗」两款进出战字图。",
+                "新增：插件助手 补充小游戏、战斗字体美化、拍卖和驱散标签。",
+                "优化：伤害统计 自定义风格下，职业图标和进度条可跟随主题圆角。",
+                "优化：购物助手 编辑清单时可预览物品标签的实际样式。",
+                "优化：布局编辑器 顶部工具栏可下移，支持按分类筛选、查找框体和搜索锚定对象。",
+                "修复：商人 连续批购时，物品延迟到账可能导致重复购买。",
+                "修复：外观设置 材质选择未生效时，预览与实际效果不一致。",
+            },
+            enUS = {
+                "Added: Combat Cue offers the Short Arc animation and Minimal and Brawl graphics for entering and leaving combat.",
+                "Added: Addon Assistant has new tags for minigames, combat fonts, auctions and dispels.",
+                "Improved: Damage Meter applies the theme's rounded corners to class icons and bars in custom mode.",
+                "Improved: Shopping Assistant previews item labels as they appear on the shopping list.",
+                "Improved: Layout Editor lets you lower the toolbar, filter by category and search frames and anchors.",
+                "Fixed: Vendors could sell you duplicate batches when purchased items arrived late.",
+                "Fixed: Appearance could preview a texture even when the selection did not take effect.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-151|forever|9b37184e2feec3ee587fe1ac34bfb8fa20d162a20022d57cdc9bd474acfdda09
     {
         version = "nova-151",
@@ -378,46 +444,6 @@ CL:Register("toolbox", {
                 "Added Theme & Appearance. New configurations enable Addon Assistant by default.",
                 "The XP bar previews XP from completed quest turn-ins.",
                 "Improved world map markers and enchant text on gear.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-142|forever|727dc2680685880a8f06efc2aea462f06c819b662e0e389291fb8aa91773421d
-    {
-        version = "nova-142",
-        date = "2026-11-24",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增 Roll 点增强和掉落历史，可调整队列缩放和字体。",
-                "新增「主题外观」和信息输出试播。",
-                "经验条预览任务交付经验，重做装备加成统计和属性面板。",
-                "物品提示显示装等，商人页标色已知物品。",
-                "新配置默认启用插件助手，支持恢复符合条件的旧角色数据。",
-            },
-            enUS = {
-                "Added enhanced loot rolls and loot history, with queue scaling and font settings.",
-                "Added Theme & Appearance and Information Output previews.",
-                "The XP bar previews quest turn-in XP. Reworked equipment bonus summaries and the stats panel.",
-                "Item tooltips show item levels, and merchant lists highlight known items.",
-                "New configurations enable Addon Assistant by default. Eligible older character data can be recovered.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-141|mainline|7f73fd2cb579e1f1c49f1b2e0e6242eaf80de0c3b85c7ab6284986396581665f
-    {
-        version = "nova-141",
-        date = "2026-11-14",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "插件助手支持清理方案中未安装插件的记录。",
-                "修复插件助手“新”标记误判及分组启用状态显示。",
-                "修复隐藏地图标记后，筛选按钮未同步灰显的问题。",
-            },
-            enUS = {
-                "Addon Assistant can now remove uninstalled addon records from a profile.",
-                "Fixed incorrect “New” markers and group-status displays in Addon Assistant.",
-                "Fixed the filter button not turning gray when map markers are hidden.",
             },
         },
     },

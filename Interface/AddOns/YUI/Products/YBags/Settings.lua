@@ -252,6 +252,20 @@ local function BagLayout(parent,options,c)
         fields[#fields+1]=Wrap("settings.combined_wrap_junk","combinedWrapJunk")
     end
     Group(options,"settings.group.items",fields)
+    if forever and B.Crates then
+        local function Option(key)
+            local label="crate."..key
+            local field=Check(T(label),function() return c.crates[key] end,function(value)
+                c.crates[key]=value==true
+                B.Crates:SettingsChanged(key)
+            end)
+            field.searchKey=label
+            return field
+        end
+        local shortcut=Option("shortcut")
+        shortcut.tooltip=T("crate.shortcutHint")
+        Group(options,"crate.title",{Option("enabled"),shortcut,Option("animation"),Option("sound")})
+    end
 end
 local function Bank(parent,options,c)
     local bank=c.bankView

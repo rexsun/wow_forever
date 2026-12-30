@@ -571,7 +571,8 @@ end
 local function ProjectRuntimeVisibility(self, runtime)
     local designerStateAllowed = self:IsDesignerGroupStateAllowed(runtime)
     runtime.designerStateAllowed = designerStateAllowed
-    local shown = self.active == true
+    -- 驭龙术独立注册和释放自己的运行组，不受职业视图启停影响。
+    local shown = (self.active == true or runtime.runtimeOwned == true)
         and (
             runtime.ignoreDesignerSurface == true
             or self.designerSurfaceVisible ~= false
@@ -794,7 +795,7 @@ function View:ApplyGroupDisplayLayers(profile, projection)
     for index = 1, #ordered do
         local runtime = ordered[index].runtime
         local targetStrata = self.designMode
-            and (projection and (self.designLayoutMode or self.designClassLayer)
+            and (projection and self.designLayoutMode
                 and DESIGN_LAYOUT_DISPLAY_STRATA or DESIGN_DISPLAY_STRATA)
             or runtime.baseFrameStrata
         local nextCursor = I.AssignRuntimeDisplayLayers(

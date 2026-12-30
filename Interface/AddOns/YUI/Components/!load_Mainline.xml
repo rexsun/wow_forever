@@ -42,6 +42,7 @@
     <Include file="EllesmereUIEnhancement\Locales\!load.xml"/>
     <Script file="EllesmereUIEnhancement\Hotkeys.lua"/>
     <Script file="EllesmereUIEnhancement\QuestTrackerScroll.lua"/>
+    <Script file="EllesmereUIEnhancement\DamageMeterCorners.lua"/>
     <Script file="EllesmereUIEnhancement\EllesmereUIEnhancement.lua"/>
     <Include file="MouseEnhancement\Locales\!load.xml"/>
     <Script file="MouseEnhancement\PlayerTooltip.lua"/>

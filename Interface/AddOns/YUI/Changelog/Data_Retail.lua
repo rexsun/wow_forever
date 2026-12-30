@@ -1,6 +1,42 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v384|mainline|b6a412499f6e388d99297df29dea71631a9c3d6881b3cbb40a501e24e27babd4
+    {
+        version = "v384",
+        date = "2026-12-30",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "修改：默认语音包 全部 625 份录音换为言汐 2.0，保留原有选音。",
+                "新增：语音选择器 可在「副本应对」中按走位、分摊、打断等八类查找口令。",
+                "新增：信息条 可固定模块宽度，在设计器中预览不同队伍人数下的标记条。",
+                "新增：战斗提示 短弧聚合动画和「极简」「格斗」两款进出战字图。",
+                "新增：插件助手 补充小游戏、战斗字体美化、拍卖和驱散标签。",
+                "优化：布局编辑器 顶部工具栏可下移，支持按分类筛选、查找框体和搜索锚定对象。",
+                "优化：传送 补充可选炉石，未携带普通炉石时也能随机使用已收藏的炉石玩具。",
+                "优化：伤害统计 自定义风格下，职业图标和进度条可跟随主题圆角。",
+                "优化：购物助手 编辑清单时可预览物品标签的实际样式。",
+                "修复：监控台 保存方案时可能覆盖未改动的暴雪冷却分类。",
+                "修复：商人 连续批购时，物品延迟到账可能导致重复购买。",
+                "修复：外观设置 材质选择未生效时，预览与实际效果不一致。",
+            },
+            enUS = {
+                "Changed: Default Voice Pack replaces all 625 recordings with Yanxi 2.0 and keeps your voice selections.",
+                "Added: Voice Picker groups encounter calls into eight categories, including movement, soaking, interrupts and tank swaps.",
+                "Added: Info Bar supports fixed module widths and marker bar previews for different group sizes.",
+                "Added: Combat Cue offers the Short Arc animation and Minimal and Brawl graphics for entering and leaving combat.",
+                "Added: Addon Assistant has new tags for minigames, combat fonts, auctions and dispels.",
+                "Improved: Layout Editor lets you lower the toolbar, filter by category and search frames and anchors.",
+                "Improved: Teleports supports more Hearthstones and can randomize collected toys without a regular Hearthstone.",
+                "Improved: Damage Meter applies the theme's rounded corners to class icons and bars in custom mode.",
+                "Improved: Shopping Assistant previews item labels as they appear on the shopping list.",
+                "Fixed: Halo could overwrite unchanged Blizzard cooldown categories when saving a profile.",
+                "Fixed: Vendors could sell you duplicate batches when purchased items arrived late.",
+                "Fixed: Appearance could preview a texture even when the selection did not take effect.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v383|mainline|7accec767c6d8bc5222b66baf74873b231ff1973e86dab861e6e99f7b6d1d0f0
     {
         version = "v383",
@@ -164,22 +200,6 @@ CL:Register("suite", {
                 "Fixed Focus Helper reporting interrupts as ready when their cooldown status could not be read.",
                 "Fixed a possible error when applying class icon skins to damage meters in restricted states.",
                 "Fixed the roll window disappearing when a position update failed.",
-            },
-        },
-    },
--- YUI-Notes-Record: v372|mainline|91f98e50b8631e788fc09e909ebfcc221835ecf3c45a174dac545cf51a89cfd9
-    {
-        version = "v372",
-        date = "2026-12-04",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "聊天条可右键加入或退出综合、交易频道。",
-                "修复载具退出按钮显隐时，同组按钮未重新排列的问题。",
-            },
-            enUS = {
-                "Right-click General or Trade on the Chat Bar to join or leave.",
-                "Fixed grouped buttons failing to rearrange when the vehicle exit button appears or disappears.",
             },
         },
     },

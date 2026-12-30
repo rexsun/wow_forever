@@ -191,6 +191,8 @@ YUI.Locale:Register("MailAssistant", "enUS", {
     ["log.party"] = "Other party",
     ["log.party_menu_hint"] = "Right-click for contact actions",
     ["log.copy_name"] = "Copy Character Name",
+    ["log.party_trade"] = "View Trades with Player",
+    ["log.party_only"] = "Only mail with this player",
     ["log.character"] = "Character",
     ["log.gold"] = "Gold",
     ["log.cod.requested"] = "COD requested",

@@ -38,7 +38,8 @@ function S:GetVoicePackReport(packId,client)
         for _ in pairs(manifest.checkedFiles) do report.checkedFileCount=report.checkedFileCount+1 end
     end
     for id,entry in pairs(self.entries) do
-        if entry.clients[client] then
+        -- 内置副本专用录音不属于第三方语音包制作器的交付范围。
+        if entry.clients[client] and (entry.class~='raid' or packId=='yui.default') then
             local expected=report.supported and (not manifest or manifest.expectedEntries[id])
             if expected then
                 report.targetCount=report.targetCount+1

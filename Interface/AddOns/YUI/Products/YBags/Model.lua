@@ -27,7 +27,7 @@ local function PreviousArrival(change,item,cursor)
     if not previous and cursor and item.guid==cursor.guid and item.itemID==cursor.itemID then return cursor end
     return previous
 end
-function Model:UpdateRecent(changes,allowNew,trackCombatLoot)
+function Model:UpdateRecent(changes,allowNew,trackCombatLoot,recentEnabled)
     -- Use the native new marker and matched GUIDs first. Net gain is the
     -- fallback bound when a newly marked slot could come from an old pile.
     local changed=false
@@ -47,9 +47,9 @@ function Model:UpdateRecent(changes,allowNew,trackCombatLoot)
             for _,arrival in ipairs(change.arrivals) do
                 local item=arrival.item
                 local previous=PreviousArrival(change,item,cursor)
-                if previous then
+                if previous and recentEnabled then
                     item.new=previous.new
-                elseif allowNew and not arrival.baseline and arrival.signal then
+                elseif recentEnabled and allowNew and not arrival.baseline and arrival.signal then
                     local removed=change.removed or 0
                     -- A new GUID with a larger stack than all observed losses
                     -- cannot have come entirely from those carried stacks.
@@ -175,7 +175,14 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
                 or (old and old.maxCharges)~=(value and value.maxCharges) then chargeSlotsChanged=true end
             if not old then occupiedDelta=occupiedDelta+1
             elseif not value then occupiedDelta=occupiedDelta-1 end
-            if old then Total(old, -1); self.byUID[old.uid] = nil end
+            if old then
+                Total(old,-1)
+                self.byUID[old.uid]=nil
+                if self.combatArrivals and self.combatArrivals[old] then
+                    self.combatArrivals[old]=nil
+                    if not next(self.combatArrivals) then self.combatArrivals=nil end
+                end
+            end
             bag.slots[slot] = value
             if value then
                 self.serial = self.serial + 1
@@ -199,8 +206,10 @@ function Model:ApplyBag(id, incoming, capacity, family, isInitial, kind, recentC
     return structural, changed, occupiedDelta, chargeSlotsChanged, sortChanged
 end
 function Model:ClearRecentState(reclassifying)
+    -- Changing the preference must not strand a live, already-clickable gain.
     local changed=self.combatArrivals~=nil
-    self.recentCursor,self.combatArrivals=nil,nil
+    self.recentCursor=nil
+    if not YUI.API.Bags.InCombat() then self.combatArrivals=nil end
     for _,item in pairs(self.byUID) do
         if item.new then
             item.new=false

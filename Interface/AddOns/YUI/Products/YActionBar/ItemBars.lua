@@ -14,6 +14,18 @@ local Security = API.Security
 local Item = API.Item
 local Equipment = YAB.ItemBarEquipment
 local Data = YAB.ConsumableData
+local Extras, Context = YAB.ItemBarConsumables, YAB.ItemBarContext
+if Context then
+    Bars.contextEvents = { "PLAYER_TARGET_CHANGED", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "WEAPON_ENCHANT_CHANGED", "ENCOUNTER_END" }
+end
+
+function Bars:WantsEvent(event)
+    if not self.running or not Context then return false end
+    if event == "WEAPON_ENCHANT_CHANGED" then return self.trackHands == true end
+    if event == "PLAYER_TARGET_CHANGED" then return Context.hasTarget == true end
+    if event == "ENCOUNTER_END" then return Context.record ~= nil and Context.world ~= nil end
+    return Context.record ~= nil and (event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS")
+end
 local Secure = YAB.ItemBarSecure
 local SpecialBars = YAB.SpecialBars
 local cooldownOwners = setmetatable({}, { __mode = "k" })
@@ -31,13 +43,16 @@ local GCD_SPELL_ID = 61304
 local MAX_AMBIGUOUS_GCD_SECONDS = 3
 local MENU_COLUMN_LIMIT, MENU_MAX_COLUMNS = 8, 2
 local MENU_SPACING, MENU_GAP, MENU_INSET = 3, 5, 3
-local MENU_TAG_INSET_Y, MENU_TAG_JOIN = 2, 3
+local MENU_TAG_INSET_Y = 2
 local TOOLTIP_GAP = 10
 local TOOLTIP_BACKGROUND_ALPHA = .90
 local EMPTY = {}
 local QUESTION = 134400
 local PREVIEW = { 134465, 133604, 135349, 135230, 134834, 134856, 134854, 133899, 134875, 134812, 134842 }
 if FIRST_INDEX.bandage then PREVIEW[3 + FIRST_INDEX.bandage] = 133682 end
+if FIRST_INDEX.mainHand then
+    PREVIEW[3 + FIRST_INDEX.mainHand], PREVIEW[3 + FIRST_INDEX.offHand] = 135252, 135259
+end
 local DIRECTIONS = {
     up = { "up", "down", "right", "left" },
     down = { "down", "up", "right", "left" },
@@ -87,6 +102,33 @@ local function PreferenceKey(category, rank)
     return rank == 2 and category .. "2" or category
 end
 
+local function Hand(category)
+    return category == "mainHand" and 16 or category == "offHand" and 17
+end
+
+-- Slot events can precede the out-of-combat refresh. Do not attach the old
+-- timer to the next weapon while secure buttons still have to stay put.
+local function CurrentCoating(category)
+    if category == "mainHand" and Bars.resetMain or category == "offHand" and Bars.resetOff then return nil end
+    return Bars.weapons and Bars.weapons[category]
+end
+
+local function Preferred(entry, id)
+    return entry.id == id or entry.scroll and id and Extras:ScrollKey(id) == entry.scroll
+end
+
+local function Blocked(entry, category)
+    if not entry then return false end
+    if entry.scroll then
+        local effect = Bars.scrolls and Bars.scrolls[entry.scroll]
+        return effect ~= nil and effect.rank >= entry.rank
+    elseif entry.hand then
+        local effect = CurrentCoating(category)
+        return effect ~= nil and (effect.id == entry.id or entry.enchantID ~= nil and entry.enchantID == effect.enchantID)
+    end
+    return false
+end
+
 local function AutoPriority(a, b)
     if (a.stone == true) ~= (b.stone == true) then return a.stone == true end
     if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
@@ -101,13 +143,13 @@ local function KeepKnownItems(previous, snapshot, excluded, collectDrink)
     if not previous then return end
     local seen = {}
     for _, category in ipairs(CATEGORIES) do
-        if category ~= "drink" then
-            for _, entry in ipairs(snapshot[category]) do seen[entry.id] = true end
+        if category ~= "drink" and not Hand(category) then
+            for _, entry in ipairs(snapshot[category] or EMPTY) do seen[entry.id] = true end
         end
     end
     for _, category in ipairs(CATEGORIES) do
         local entries = snapshot[category]
-        if entries and (category ~= "drink" or collectDrink) then
+        if entries and not Hand(category) and (category ~= "drink" or collectDrink) then
             local scannedCount = #entries
             local retainedIDs = seen
             if category == "drink" then
@@ -115,7 +157,7 @@ local function KeepKnownItems(previous, snapshot, excluded, collectDrink)
                 for _, entry in ipairs(entries) do retainedIDs[entry.id] = true end
             end
             for _, entry in ipairs(previous[category] or EMPTY) do
-                if not retainedIDs[entry.id] and not (excluded and excluded[entry.id]) then
+                if not entry.scroll and not retainedIDs[entry.id] and not (excluded and excluded[entry.id]) then
                     local count = Bars:ReadCount(entry.id)
                     if count and count > 0 then
                         local retained = Mixin({}, entry)
@@ -160,8 +202,17 @@ function Bars:Ordered(category, config)
         return result
     end
     local order = config.rankOrder and config.rankOrder[category]
+    local byStat
+    if Extras and category == "elixir" and order then
+        byStat = {}
+        for _, entry in ipairs(source) do if entry.scroll then byStat[entry.scroll] = entry end end
+    end
     if type(order) == "table" then
         for _, id in ipairs(order) do
+            if byStat and not byID[id] then
+                local current = byStat[Extras:ScrollKey(id)]
+                if current then id = current.id end
+            end
             if byID[id] then
                 result[#result + 1] = byID[id]
                 byID[id] = nil
@@ -172,6 +223,22 @@ function Bars:Ordered(category, config)
         if byID[entry.id] then
             result[#result + 1] = byID[entry.id]
             byID[entry.id] = nil
+        end
+    end
+    if Extras and category == "elixir" then
+        local scrolls
+        local n = 0
+        for _, entry in ipairs(result) do
+            if entry.scroll then
+                scrolls = scrolls or {}
+                scrolls[#scrolls + 1] = entry
+            else
+                n = n + 1
+                result[n] = entry
+            end
+        end
+        if scrolls then
+            for i, entry in ipairs(scrolls) do result[n + i] = entry end
         end
     end
     return result
@@ -206,6 +273,11 @@ function Bars:Pick(category, config, order, limit)
     end
     for rank = 1, limit do
         local id = picks[PreferenceKey(category, rank)]
+        if id and Extras and category == "elixir" and not found[id] then
+            for _, entry in ipairs(order) do
+                if Preferred(entry, id) then id = entry.id; break end
+            end
+        end
         if found[id] and not used[id] then
             selected[rank], used[id] = found[id], true
         end
@@ -258,24 +330,38 @@ function Bars:BuildDescriptors(id, config, editing)
         end
         return list
     end
+    -- 只过滤实际按钮，保留两手的候选和附魔快照，职业条让出时直接复用。
+    local classBars = not editing and config.hideClassEnhancements ~= false and YAB.ClassBars
     local foodOrder, foodPicks
     for _, category in ipairs(CATEGORIES) do
         local limit = Limit(config, category)
-        if limit > 0 then
+        local hand = Hand(category)
+        if limit > 0 and not (hand and classBars and classBars.ProvidesWeaponEnhancement
+            and classBars:ProvidesWeaponEnhancement(hand)) then
             local order = category == "food" and foodOrder or self:Ordered(category, config)
             local picks = category == "food" and foodPicks or self:Pick(category, config, order)
             local count = #picks
             if editing then count = limit end
-            if count == 0 and self.auras[category] then count = 1 end
+            if count == 0 and (self.auras[category] or self.weapons and self.weapons[category]) then count = 1 end
             local preferred = config.preferredItems or EMPTY
             for rank = 1, count do
                 local descriptor = Describe(FIRST_INDEX[category] + rank - 1, category, rank, picks[rank], order)
+                if hand or Extras and category == "elixir" then
+                    descriptor.blocked = Blocked(descriptor.entry, category)
+                    for i, option in ipairs(order) do
+                        if option.scroll and not descriptor.scrollStart then descriptor.scrollStart = i end
+                        if Blocked(option, category) then
+                            descriptor.blockedOptions = descriptor.blockedOptions or {}
+                            descriptor.blockedOptions[option.id] = true
+                        end
+                    end
+                end
                 if category == "drink" and descriptor.entry and not editing then
                     foodOrder = self:Ordered("food", config)
                     foodPicks = self:Pick("food", config, foodOrder, 1)
                     descriptor.food = foodPicks[1]
                 end
-                if #order == 1 and preferred[PreferenceKey(category, rank)] == order[1].id then
+                if #order == 1 and Preferred(order[1], preferred[PreferenceKey(category, rank)]) then
                     descriptor.restoreAutomatic = true
                 end
                 list[#list + 1] = descriptor
@@ -367,6 +453,21 @@ local function IconText(text, icon)
     return formatter and formatter:IconText(text, icon, 18) or text
 end
 
+local function QualityHex(quality)
+    local ok, _, _, _, hex = pcall(Item.GetQualityColor, PublicNumber(quality))
+    if ok and not Security.IsSecretValue(hex) and type(hex) == "string" and #hex == 8 and hex:match("^%x+$") then
+        return hex
+    end
+    return "ffffffff"
+end
+
+local function AddWeaponTarget(tip, category, slot)
+    local icon, name, quality = Extras:ReadWeaponTarget(slot)
+    local line = Text("item_bars.button." .. category)
+    if name then line = line .. "  |c" .. QualityHex(quality) .. name .. "|r" end
+    tip:AddLine(YUI.GUI2.Tooltip:IconText(line, icon, 14), 1, 1, 1, true)
+end
+
 local function AddTrinketDetails(tip, entry)
     local lines, nativeLevel, unique
     if Item.GetPublicEquipmentTooltipLines then
@@ -380,12 +481,8 @@ local function AddTrinketDetails(tip, entry)
     end
     local levelText, r, g, b = nil, 1, .82, 0
     if level and level > 0 then
-        local ok, _, _, _, hex = pcall(Item.GetQualityColor, PublicNumber(entry.quality))
-        if not ok or Security.IsSecretValue(hex) or type(hex) ~= "string" or #hex ~= 8 or not hex:match("^%x+$") then
-            hex = "ffffffff"
-        end
         levelText = string.format("|cffffd200%s|r |c%s%d|r", Text("item_bars.tooltip.item_level", "Item Level"),
-            hex, math.floor(level))
+            QualityHex(entry.quality), math.floor(level))
     elseif nativeLevel then
         levelText, r, g, b = nativeLevel.text, nativeLevel.r, nativeLevel.g, nativeLevel.b
     end
@@ -421,7 +518,7 @@ local function AddItemDetails(tip, entry, consumable)
         return
     end
     if effects and #effects > 0 then
-        tip:AddLine(" ")
+        if not entry.hand then tip:AddLine(" ") end
         local r, g, b = YUI.GUI2:GetColor("color.tooltip.success")
         for _, line in ipairs(effects) do
             line = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[%w_]+:", ""):gsub("|r", "")
@@ -472,12 +569,16 @@ function Bars:Tooltip(button, desc, option)
     if not (tip and desc) then return end
     if YAB.SecureFactory.ShouldShowTooltip and not YAB.SecureFactory:ShouldShowTooltip(button) then return end
     local entry, category = option or desc.entry, desc.category
-    local aura = not option and self.auras[category]
+    local aura = not option and not (category == "elixir" and entry) and self.auras[category]
     local record = self.records[FIRST_INDEX[category] and CONSUMABLES or EQUIPMENT]
     local menu = record and record.menus[record.primary[desc.index]]
     local combat = Combat()
     local icon = entry and entry.icon
     local gear = category == "set" or category == "trinket"
+    local hand = Hand(category)
+    local weapon = hand and CurrentCoating(category)
+    local blocked = Blocked(entry, category)
+    local peaceOnly = combat and entry and (entry.scroll or entry.hand)
     local formatter = YUI.GUI2.Tooltip
     if tip.SetPoint then
         tip:SetOwner(button, "ANCHOR_NONE")
@@ -516,7 +617,7 @@ function Bars:Tooltip(button, desc, option)
             tip:AddLine(Text("item_bars.tooltip.same", "Equipment matches"))
         end
     elseif entry or aura then
-        local count = entry and entry.count ~= nil and (self:ReadCount(entry.id) or self.counts[entry.id] or entry.count)
+        local count = entry and entry.count ~= nil and (self:ReadCount(entry.id, entry.uses) or self.counts[entry.id] or entry.uses or entry.count)
         if aura then
             tip:SetText(IconText(aura.name or "", aura.icon), .72, 1, .67)
             tip:AddLine(DurationText(aura.expirationTime - GetTime()), .8, .95, .74)
@@ -530,32 +631,63 @@ function Bars:Tooltip(button, desc, option)
             if gear then r, g, b = QualityColor(entry.quality) end
             if not r then r, g, b = YUI.GUI2:GetColor("color.tooltip.heading") end
             tip:SetText(IconText(ItemName(entry), icon), r, g, b)
+            if hand then AddWeaponTarget(tip, category, hand) end
             AddItemDetails(tip, entry, not gear)
         end
         if count and not aura then
-            tip:AddLine(OWNED_LABEL .. " " .. count, .8, .8, .8)
+            local quantity = entry.uses and string.format(Text("item_bars.tooltip.uses"), count)
+                or OWNED_LABEL .. " " .. count
+            tip:AddLine(quantity, .8, .8, .8)
         end
+    elseif weapon then
+        tip:SetText(IconText(weapon.name or Text("item_bars.tooltip.enchant"), weapon.icon), 1, .82, 0)
+        AddWeaponTarget(tip, category, hand)
+        tip:AddLine(Text("item_bars.tooltip.no_supply"), .8, .8, .8)
     elseif category == "trinket" then
         tip:SetText(Text("item_bars.tooltip.empty_trinket", "Empty trinket slot"), .88, .88, .88)
     else
         tip:Hide()
         return
     end
+    if category == "trinket" and Context and entry and not combat then Context:AddEstimate(tip, entry.id) end
     if category == "red" and not option then
         tip:AddLine(Text("item_bars.tooltip.healing_category"), .78, .78, .78, true)
     end
     local view = record and record.views[button]
     local remaining
-    if view and view.cooldownActive and not aura then
+    local elixir = category == "elixir" and entry and not entry.scroll and self.elixirs and self.elixirs[entry.spellID]
+    if elixir then
+        remaining = elixir.expirationTime - GetTime()
+    elseif view and view.cooldownActive and not aura and not (hand and view.cooldownIsStatus) then
         remaining = view.cooldownStart + view.cooldownDuration - GetTime()
     end
     local hasRemaining = remaining and remaining > 0
     if category == "trinket" and (hasRemaining or combat) then
         tip:AddLine(" ")
     end
-    if hasRemaining then tip:AddLine(DurationText(remaining), 1, .56, .45) end
+    if hasRemaining then
+        if elixir then
+            tip:AddLine(DurationText(remaining), .8, .95, .74)
+        else
+            tip:AddLine(DurationText(remaining), 1, .56, .45)
+        end
+    end
     if gear and combat then
         tip:AddLine(Text("item_bars.tooltip.combat_gear", "Equipment changes are locked in combat."), 1, .48, .45)
+    end
+    local activeCoating = weapon and (blocked or not entry)
+    if weapon then
+        local remaining = weapon.expirationTime and DurationText(weapon.expirationTime - GetTime())
+        if activeCoating then
+            local status = Text("item_bars.tooltip.coated")
+            tip:AddLine(remaining and status .. "  " .. remaining or status, .8, .95, .74)
+        else
+            local current = string.format(Text("item_bars.tooltip.coating"), weapon.name or Text("item_bars.tooltip.enchant"))
+            tip:AddLine(remaining and current .. "  " .. remaining or current, 1, .82, 0, true)
+        end
+    end
+    if not activeCoating and (blocked or peaceOnly) then
+        tip:AddLine(Text(blocked and "item_bars.tooltip.applied" or "item_bars.tooltip.peace"), 1, .65, .35, true)
     end
     local actionsStarted
     local function Hint(text, r, g, b)
@@ -565,19 +697,33 @@ function Bars:Tooltip(button, desc, option)
     local function Action(mouse, text, actionIcon)
         Hint(formatter:FormatAction({ button = mouse, text = text, icon = actionIcon, textTone = "heading" }))
     end
+    local compact = entry and (entry.hand or entry.scroll)
     if option and not gear then
-        Action("LeftButton", Text("item_bars.tooltip.use_once", "Use once"))
+        local use
+        if not blocked and not peaceOnly then
+            use = entry.hand and Text("item_bars.tooltip.apply")
+                or Text("item_bars.tooltip.use_once", "Use once")
+            if not compact then Action("LeftButton", use) end
+        end
         if not combat then
             local picks = record and record.config and record.config.preferredItems or EMPTY
-            Action("RightButton", picks[PreferenceKey(category, desc.rank)] == option.id
+            local right = Preferred(option, picks[PreferenceKey(category, desc.rank)])
                 and Text("item_bars.tooltip.auto", "Restore automatic choice")
-                or Text("item_bars.tooltip.set_default", "Set as default"))
-            if not AUTO[category] and #desc.options > 1 then
+                or Text("item_bars.tooltip.set_default", "Set as default")
+            if use and compact then
+                Hint(formatter:FormatAction({ button = "LeftButton", text = use, textTone = "heading" })
+                    .. "  " .. formatter:FormatAction({ button = "RightButton", text = right, textTone = "heading" }))
+            else
+                Action("RightButton", right)
+            end
+            local peers = #desc.options
+            if desc.scrollStart then peers = entry.scroll and peers - desc.scrollStart + 1 or desc.scrollStart - 1 end
+            if not AUTO[category] and peers > 1 then
                 Hint(Text("item_bars.tooltip.drag", "Drag: Change priority"))
             end
         end
     else
-        if not option and category ~= "set" and entry and (not gear or entry.usable) then
+        if not option and category ~= "set" and entry and not blocked and not peaceOnly and (not gear or entry.usable) then
             local key = record and record.keys[desc.index]
             if category == "drink" then
                 local text = Text("item_bars.button.drink", "Drink")
@@ -588,6 +734,10 @@ function Bars:Tooltip(button, desc, option)
                 if food and food.id ~= entry.id then meal = meal .. " " .. formatter:IconText("", food.icon, nil, true) end
                 Hint(formatter:FormatAction({ button = "RightButton", text = meal,
                     textTone = combat and "secondary" or "heading" }))
+            elseif entry.hand then
+                Action("LeftButton", Text("item_bars.tooltip.apply"))
+            elseif entry.scroll then
+                Action("LeftButton", Text("item_bars.tooltip.use_self"))
             else
                 Action("LeftButton", Text("item_bars.tooltip.use", "Use"), aura and icon or nil)
             end
@@ -598,7 +748,8 @@ function Bars:Tooltip(button, desc, option)
         if not combat and category == "set" and not entry.isEquipped then
             Action("LeftButton", Text("item_bars.tooltip.switch_set", "Switch to this entire set"))
         elseif not combat and category == "trinket" and option then
-            Action("LeftButton", Text("item_bars.tooltip.equip", "Equip"))
+            Action("LeftButton", Context and string.format(Text("item_bars.tooltip.equip_slot"),
+                Text("item_bars.button." .. EQUIPMENT_SLOTS[desc.rank])) or Text("item_bars.tooltip.equip", "Equip"))
         elseif category == "potion" and not option and combat and desc.combatChoices then
             Action("RightButton", Text("item_bars.tooltip.combat_options", "Open prepared potions"))
         end
@@ -607,7 +758,7 @@ function Bars:Tooltip(button, desc, option)
         Hint(string.format(Text("item_bars.tooltip.pages", "Scroll: Page %d / %d"), menu.page, menu.pages))
     end
     if not combat then
-        if actionsStarted or category == "trinket" then tip:AddLine(" ") end
+        if (actionsStarted and not compact) or category == "trinket" then tip:AddLine(" ") end
         tip:AddLine(formatter:FormatAction({ button = "LeftButton", modifiers = { "ALT" } }, true), 1, 1, 1, true)
     end
     tip:Show()
@@ -618,7 +769,7 @@ function Bars:Tooltip(button, desc, option)
         background:Show()
     end
     PositionTooltip(tip, button, record, menu, combat)
-    self.tooltip = button
+    self.tooltip, self.tooltipHand = button, hand
 end
 
 function Bars:HideTooltip(button)
@@ -626,7 +777,7 @@ function Bars:HideTooltip(button)
     if self.tooltip and (not button or button == self.tooltip) then
         HideTooltipBackground()
         if tip and tip:IsOwned(self.tooltip) then YUI.HideGameTooltip() end
-        self.tooltip = nil
+        self.tooltip, self.tooltipHand = nil, nil
     end
 end
 
@@ -674,7 +825,7 @@ function Bars:SetDefaultItem(desc, entry)
     if not SpecialBars:IsConsumablePreference(key, itemID) then return false end
 
     local picks = Mixin({}, config.preferredItems or EMPTY)
-    if picks[key] == itemID then
+    if Preferred(entry, picks[key]) then
         picks[key] = nil
     else
         if AUTO[category] then
@@ -701,6 +852,7 @@ function Bars:MoveOption(category, fromID, toID, before)
         if entry.id == toID then to = #order end
     end
     if not (from and to) then return false end
+    if category == "elixir" and (ranked[from].scroll ~= nil) ~= (ranked[to].scroll ~= nil) then return false end
     if before ~= nil then
         to = to - (from < to and 1 or 0) + (before and 0 or 1)
         if from == to then return false end
@@ -731,9 +883,13 @@ function Bars:Equip(desc, option)
     return false
 end
 
-function Bars:ReadCount(id)
+function Bars:ReadCount(id, knownUses)
     if not id then return end
     Increment("countReads")
+    if Extras and Extras.items[id] then
+        local uses = Extras:ReadUses(id)
+        if uses or knownUses then return uses end
+    end
     return PublicNumber(Item.GetCount(id, false, false, false, false))
 end
 
@@ -905,12 +1061,17 @@ end
 
 local function OnExpiry()
     Bars.expiryTimer, Bars.expiryDeadline = nil, nil
-    local auraDue = Bars.auraDeadline and Bars.auraDeadline <= GetTime()
+    local now = GetTime()
+    local auraDue = Bars.auraDeadline and Bars.auraDeadline <= now
+    if Bars.weaponDeadline and Bars.weaponDeadline <= now then
+        Bars.weaponDeadline, Bars.weaponDirty = nil, true
+    end
     Bars:Request(auraDue and "aura" or "visibility")
 end
 
 function Bars:ScheduleExpiry(now, cooldownDeadline)
     local deadline = self.auraDeadline
+    if self.weaponDeadline and (not deadline or self.weaponDeadline < deadline) then deadline = self.weaponDeadline end
     if cooldownDeadline and (not deadline or cooldownDeadline < deadline) then deadline = cooldownDeadline end
     if deadline == self.expiryDeadline then return end
     StopTimer(self, "expiryTimer")
@@ -920,11 +1081,119 @@ function Bars:ScheduleExpiry(now, cooldownDeadline)
     end
 end
 
-function Bars:RefreshAuras(now, trackFood, trackFlask)
+local function RefreshWeapons(self, now, enabled)
+    local nextWeapons, pending
+    if enabled then
+        nextWeapons, pending = Extras:ReadWeapons(now, self.weapons, self.resetMain, self.resetOff)
+    end
+    self.resetMain, self.resetOff, self.enchantPending = nil, nil, pending
+    local changed, deadline
+    for _, category in ipairs({ "mainHand", "offHand" }) do
+        local before = self.weapons and self.weapons[category]
+        local effect = nextWeapons and nextWeapons[category]
+        if (before and before.id) ~= (effect and effect.id) then changed = true end
+        if effect then
+            if before and before.id == effect.id and math.abs(before.expirationTime - effect.expirationTime) < .5 then
+                effect = before
+                nextWeapons[category] = effect
+            end
+            if effect.expirationTime > now and (not deadline or effect.expirationTime < deadline) then
+                deadline = effect.expirationTime
+            end
+        end
+    end
+    self.weapons, self.weaponDeadline, self.weaponDirty = nextWeapons, deadline, nil
+    return changed
+end
+
+-- True means carried. A timestamp bridges a last-dose bag update and the
+-- aura event. Once confirmed, the aura itself keeps the spell tracked.
+local function TrackElixirStock(self, entries, now)
+    local spells, scrolls = self.elixirSpells, false
+    for id, carried in pairs(spells or EMPTY) do
+        if carried == true then spells[id] = false end
+    end
+    for _, entry in ipairs(entries or EMPTY) do
+        if entry.scroll then
+            scrolls = true
+        elseif entry.spellID then
+            spells = spells or {}
+            if spells[entry.spellID] ~= false then self.auraDirty = true end
+            spells[entry.spellID] = true
+        end
+    end
+    for id, carried in pairs(spells or EMPTY) do
+        if carried == false then
+            spells[id] = self.elixirs and self.elixirs[id] and now or now + 2
+            self.auraDirty = true
+        end
+    end
+    self.elixirSpells = spells
+    return scrolls
+end
+
+function Bars:RefreshAuras(now, trackFood, trackFlask, trackScrolls)
     local deadline, changed
-    local food, foodConfirmed, flask, flaskConfirmed
-    if trackFood or trackFlask then
-        food, foodConfirmed, flask, flaskConfirmed = Data.GetAuras(trackFood, trackFlask)
+    local food, foodConfirmed, flask, flaskConfirmed, scrolls, confirmedScrolls
+    local elixirs, confirmedElixirs
+    if trackFood or trackFlask or trackScrolls or self.elixirSpells then
+        food, foodConfirmed, flask, flaskConfirmed, scrolls, confirmedScrolls, elixirs, confirmedElixirs =
+            Data.GetAuras(trackFood, trackFlask, trackScrolls and now or nil, self.elixirSpells)
+    end
+    if self.elixirSpells or self.elixirs then
+        if self.elixirSpells and not confirmedElixirs then
+            for spell, previous in pairs(self.elixirs or EMPTY) do
+                if previous.expirationTime > now and not (elixirs and elixirs[spell]) then
+                    elixirs = elixirs or {}
+                    elixirs[spell] = previous
+                end
+            end
+        end
+        local soonest
+        for spell, effect in pairs(elixirs or EMPTY) do
+            if effect.duration <= 0 or effect.expirationTime <= now then
+                elixirs[spell] = nil
+            elseif not soonest or effect.expirationTime < soonest.expirationTime
+                or effect.expirationTime == soonest.expirationTime and spell < soonest.spellID then
+                soonest = effect
+            end
+        end
+        -- The category-wide status is only used after the last dose. A
+        -- usable button or menu option always shows its own effect.
+        local previous = self.auras.elixir
+        if not (self.items and self.items.elixir and self.items.elixir[1]) then
+            if (previous ~= nil) ~= (soonest ~= nil) then changed = true end
+            if self.tooltip and previous and (not soonest or previous.spellID ~= soonest.spellID) then
+                local record = self.records[CONSUMABLES]
+                if record and self.tooltip == record.primary[FIRST_INDEX.elixir] then self:HideTooltip() end
+            end
+        end
+        self.elixirs, self.auras.elixir = soonest and elixirs or nil, soonest
+        if soonest then deadline = soonest.expirationTime end
+        for spell, untilTime in pairs(self.elixirSpells or EMPTY) do
+            if untilTime ~= true and not (elixirs and elixirs[spell]) then
+                if untilTime <= now then self.elixirSpells[spell] = nil
+                elseif not deadline or untilTime < deadline then deadline = untilTime end
+            end
+        end
+        if self.elixirSpells and not next(self.elixirSpells) then self.elixirSpells = nil end
+    end
+    if trackScrolls or self.scrolls then
+        if trackScrolls and not confirmedScrolls then
+            scrolls = scrolls or {}
+            for stat, old in pairs(self.scrolls or EMPTY) do
+                if not scrolls[stat] and old.expirationTime > now then scrolls[stat] = old end
+            end
+        end
+        for stat, old in pairs(self.scrolls or EMPTY) do
+            local current = scrolls and scrolls[stat]
+            if not current or current.rank ~= old.rank then changed = true end
+        end
+        for stat, effect in pairs(scrolls or EMPTY) do
+            if not self.scrolls or not self.scrolls[stat] then changed = true end
+            if not deadline or effect.expirationTime < deadline then deadline = effect.expirationTime end
+        end
+        self.scrolls = scrolls
     end
     for _, category in ipairs(AURAS) do
         local aura, confirmed
@@ -1050,25 +1319,63 @@ local function PaintSpecialLabel(record, button, view, spec, value, quality)
     end
 end
 
+local function PaintMark(record, button, view, desc, hotkey)
+    local entry = desc.entry
+    local key = entry and entry.scroll
+    if Combat() then return end
+    local status
+    if entry and (entry.hand or entry.scroll or desc.scrollStart) then
+        if desc.blocked then
+            status = "|TInterface\\RaidFrame\\ReadyCheck-Ready:11:11|t"
+        elseif record.config.preferredItems and Preferred(entry, record.config.preferredItems[PreferenceKey(desc.category, desc.rank)]) then
+            status = "|A:bonus-objective-star:11:11|a"
+        end
+    end
+    local lower = #hotkey > 1
+    if view.markKey == key and view.markStatus == status and view.markLower == lower then return end
+    view.markKey, view.markStatus, view.markLower = key, status, lower
+    local mark = record.marks[button]
+    if key or status then
+        if not mark then
+            mark = CreateItemLabel(button, "LEFT")
+            mark:SetWordWrap(false)
+            record.marks[button] = mark
+        end
+        mark:ClearAllPoints()
+        local corner = lower and "BOTTOMLEFT" or "TOPLEFT"
+        mark:SetPoint(corner, button, corner, 1, lower and 1 or -1)
+        local text = key and Text("item_bars.mark." .. key) or ""
+        if status and (hotkey == "" or not key) then text = text .. status end
+        SetLabel(mark, text)
+    elseif mark then
+        SetLabel(mark, "")
+    end
+end
+
 function Bars:Paint(record, button, desc, now, force)
     local view = record.views[button]
     if not view then view = {}; record.views[button] = view end
     view.descriptor = desc
     local entry, category = desc.entry, desc.category
     local aura = not record.editing and not desc.option and self.auras[category] or nil
+    if category == "elixir" and entry then
+        aura = not record.editing and not entry.scroll and self.elixirs and self.elixirs[entry.spellID] or nil
+    end
+    local weapon = not record.editing and not desc.option and Hand(category) and CurrentCoating(category)
+    if weapon and (not entry or desc.blocked) then aura = weapon end
     local sourceIcon = entry and entry.icon
     local index = (record.id == EQUIPMENT and 0 or 3) + desc.index
-    local texture = aura and aura.icon or sourceIcon or record.editing and PREVIEW[index]
+    local texture = category == "elixir" and sourceIcon or aura and aura.icon or sourceIcon or record.editing and PREVIEW[index]
     if category == "set" and entry and (not texture or texture == QUESTION) then texture = PREVIEW[3] end
     local count = entry and entry.count
     if count ~= nil and not record.editing then
         local id = entry.id
         if self.countDirty and self.countCache[id] == nil then
-            local resolved = self:ReadCount(id)
+            local resolved = self:ReadCount(id, entry.uses)
             self.countCache[id] = resolved == nil and "unknown" or resolved
             if resolved ~= nil then self.counts[id] = resolved end
         end
-        count = self.counts[id] or count
+        count = self.counts[id] or entry.uses or count
     end
     local start, duration
     local trackVisibility = record.trackVisibilityCooldown and not desc.option and not view.trinketCooldownUnverified
@@ -1078,7 +1385,7 @@ function Bars:Paint(record, button, desc, now, force)
         RefreshItemCooldown(view, desc, now, trackVisibility)
     end
     if aura then
-        start, duration = aura.expirationTime - aura.duration, aura.duration
+        if aura.expirationTime and aura.duration then start, duration = aura.expirationTime - aura.duration, aura.duration end
     elseif not record.editing then
         start, duration = view.itemStart, view.itemDuration
     end
@@ -1086,9 +1393,11 @@ function Bars:Paint(record, button, desc, now, force)
     start, duration, cooling = ActiveCooldown(start, duration, now)
     local active = entry ~= nil or aura ~= nil or record.editing == true
     if active and not texture then texture = QUESTION end
-    local usable = active and (aura ~= nil or count == nil or count > 0)
-    local hotkey = not desc.option and record.keys[desc.index] or ""
-    local countText = count ~= nil and not record.editing and tostring(count) or ""
+    local usable = active and not (entry and entry.scroll and desc.blocked) and (aura ~= nil or count == nil or count > 0)
+    local hotkey = not desc.option and record.configSnapshot.showHotkeys ~= false
+        and not ((Hand(category) or category == "elixir") and not entry or desc.blocked) and record.keys[desc.index] or ""
+    local countText = count ~= nil and record.configSnapshot.showCounts ~= false
+        and not record.editing and not (weapon and aura) and tostring(count) or ""
     if (force or view.snapshot ~= record.configSnapshot) and not Combat() then
         view.cooldownUpdating = true
         YAB.Visuals:ApplyRuntimeSnapshot(button, record.configSnapshot)
@@ -1102,6 +1411,9 @@ function Bars:Paint(record, button, desc, now, force)
     end
     if category == "food" then
         Data.PaintExperienceBadge(button, entry, not aura and not record.editing and record.config.showExperienceFoodBadge ~= false)
+    end
+    if Extras and (category == "elixir" or desc.option and Hand(category)) then
+        PaintMark(record, button, view, desc, hotkey)
     end
     if category == "set" and not desc.option then
         PaintSpecialLabel(record, button, view, setNameText, entry and entry.name)
@@ -1126,6 +1438,7 @@ local function SameEntry(left, right)
     return left.id == right.id and left.link == right.link and left.icon == right.icon and left.level == right.level
         and left.quality == right.quality and left.bag == right.bag and left.slot == right.slot and left.name == right.name
         and left.guid == right.guid and left.experienceFood == right.experienceFood
+        and left.hand == right.hand and left.scroll == right.scroll and left.rank == right.rank and left.spellID == right.spellID
         and left.isEquipped == right.isEquipped and left.missing == right.missing and left.usable == right.usable
 end
 
@@ -1143,15 +1456,24 @@ local function SameInventory(previous, current)
         if #old ~= #entries then return false end
         for i, entry in ipairs(entries) do
             local before = old[i]
-            if not SameEntry(before, entry) or before.count ~= entry.count or before.stone ~= entry.stone
+            if not SameEntry(before, entry) or before.count ~= entry.count or before.uses ~= entry.uses or before.stone ~= entry.stone
                 or before.drinkOnly ~= entry.drinkOnly or before.manaRestored ~= entry.manaRestored then return false end
         end
     end
     return true
 end
 
+local function SameBlocks(a, b)
+    if a == b then return true end
+    if not a or not b then return false end
+    for id in pairs(a) do if not b[id] then return false end end
+    for id in pairs(b) do if not a[id] then return false end end
+    return true
+end
+
 local function SameDescriptor(left, right)
     return left and right and left.index == right.index and SameEntry(left.entry, right.entry)
+        and left.blocked == right.blocked and SameBlocks(left.blockedOptions, right.blockedOptions)
         and SameEntry(left.food, right.food)
         and SameEntry(left.currentSet, right.currentSet) and left.restoreAutomatic == right.restoreAutomatic
         and SameList(left.options, right.options)
@@ -1175,30 +1497,48 @@ local function PopupGap(record, button, direction)
     return MENU_GAP
 end
 
-local function MenuTitle(panel, title)
-    local label = panel.itemBarTitle
+local function MenuTitle(tag, title)
+    local label = tag.label
     if not label then
-        local tag = panel.itemBarTag
-        label = CreateItemLabel(tag, "CENTER", title, "color.text.secondary")
+        label = CreateItemLabel(tag, "CENTER", title, "color.text.primary")
+        tag:SetAlpha(.92)
         label:SetPoint("CENTER", tag, "CENTER", 0, 0)
         label:SetWordWrap(false)
-        panel.itemBarTitle = label
+        tag.label = label
     elseif label:GetText() ~= title then
         label:SetText(title)
     end
     return label
 end
 
-local function MenuSize(layout, sideways)
+local function MenuSize(layout)
     local gridWidth = layout.columns * layout.buttonWidth + (layout.columns - 1) * MENU_SPACING
     local gridHeight = layout.rows * layout.buttonHeight + (layout.rows - 1) * MENU_SPACING
     local trayWidth, trayHeight = gridWidth + 2 * MENU_INSET, gridHeight + 2 * MENU_INSET
-    if sideways then
-        trayHeight = math.max(trayHeight, layout.titleHeight + 2 * MENU_INSET)
-        return trayWidth + layout.titleWidth - MENU_TAG_JOIN, trayHeight, trayWidth, trayHeight
+    -- Centre on the icons and include either title overhang in the clamped rectangle.
+    local right = math.max(0, (layout.titleWidth - trayWidth + layout.rail) * .5)
+    local left = math.max(0, right - layout.rail)
+    return trayWidth + left + right, trayHeight + layout.titleHeight + MENU_INSET, trayWidth, trayHeight, left
+end
+
+-- The hover bridge keeps the menu open, but cannot stop another opener's
+-- OnEnter. A neighbour may gain options without moving either button.
+local function CrossesOpener(record, button, x, y, r, t)
+    if r <= x or t <= y then return false end
+    for _, other in ipairs(record.buttons) do
+        if other ~= button and other:IsShown() and Overlap(x, y, r, t, other) > 0 then return true end
     end
-    local panelWidth = math.max(trayWidth, layout.titleWidth)
-    return panelWidth, trayHeight + layout.titleHeight - MENU_TAG_JOIN, trayWidth, trayHeight
+    return false
+end
+
+local function MenuSlide(layout, sideways, center, extent, limit, scale, trayX)
+    local shift = 0
+    if not sideways and layout.alignFirst then
+        local firstCenter = trayX + MENU_INSET + (layout.buttonWidth + layout.rail) * .5
+        shift = extent * .5 - firstCenter * scale
+    end
+    local start = math.max(0, math.min(center + shift - extent * .5, limit - extent))
+    return start, (start + extent * .5 - center) / scale
 end
 
 local function PickMenuDirection(records, record, button, layout)
@@ -1210,26 +1550,28 @@ local function PickMenuDirection(records, record, button, layout)
     local cx, cy = (x + r) * .5, (y + t) * .5
     local manual = DIRECTIONS[configured] ~= nil
     local primary = manual and configured or (cy <= height * .5 and "up" or "down")
-    local best, bestOffset, bestOverflow, bestCoverage
+    local best, bestOffset, bestOverflow, bestCoverage, bestBlocked
     for _, direction in ipairs(DIRECTIONS[primary]) do
         local sideways = direction == "left" or direction == "right"
         local gap = PopupGap(record, button, direction) * scale
-        local w, h = MenuSize(layout, sideways)
+        local w, h, _, _, trayX = MenuSize(layout)
         w, h = w * scale, h * scale
-        local menuX, menuY, offset
+        local menuX, menuY, offset, blocked
         -- Slide along the bar edge before considering a different direction.
         if sideways then
             menuX = direction == "right" and hR + gap or l - gap - w
-            menuY = math.max(0, math.min(cy - h * .5, height - h))
-            offset = (menuY + h * .5 - cy) / scale
+            menuY, offset = MenuSlide(layout, true, cy, h, height, scale)
+            blocked = layout.avoidOpeners and CrossesOpener(record, button, direction == "right" and r or l, y,
+                direction == "right" and hR or x, t)
         else
-            menuX = math.max(0, math.min(cx - w * .5, width - w))
+            menuX, offset = MenuSlide(layout, false, cx, w, width, scale, trayX)
             menuY = direction == "up" and hT + gap or b - gap - h
-            offset = (menuX + w * .5 - cx) / scale
+            blocked = layout.avoidOpeners and CrossesOpener(record, button, x, direction == "up" and t or b, r,
+                direction == "up" and hT or y)
         end
         local overflow = math.max(0, -menuX, menuX + w - width) + math.max(0, -menuY, menuY + h - height)
-        local coverage = 0
-        if not manual then
+        local coverage = blocked and math.huge or 0
+        if not manual and not blocked then
             for _, other in pairs(records) do
                 if other ~= record and other.enabled then
                     coverage = coverage + Overlap(menuX, menuY, menuX + w, menuY + h, other.holder)
@@ -1241,48 +1583,141 @@ local function PickMenuDirection(records, record, button, layout)
                 end
             end
         end
-        if not best or overflow < bestOverflow or overflow == bestOverflow and coverage < bestCoverage then
-            best, bestOffset, bestOverflow, bestCoverage = direction, offset, overflow, coverage
+        if not best or bestBlocked and not blocked or bestBlocked == blocked
+            and (overflow < bestOverflow or overflow == bestOverflow and coverage < bestCoverage) then
+            best, bestOffset, bestOverflow, bestCoverage, bestBlocked = direction, offset, overflow, coverage, blocked
         end
         if overflow == 0 and coverage == 0 then break end
+    end
+    -- Choose the side for the largest page, then fit the actual page on that
+    -- same side. Turning the wheel must not move the menu across the opener.
+    if layout.pageRows then
+        layout.columns, layout.rows = layout.pageColumns, layout.pageRows
+        local sideways = best == "left" or best == "right"
+        local w, h, _, _, trayX = MenuSize(layout)
+        local _, offset = MenuSlide(layout, sideways, sideways and cy or cx,
+            (sideways and h or w) * scale, sideways and height or width, scale, trayX)
+        bestOffset = offset
     end
     return best, bestOffset
 end
 
-local function LabelCenter(center, extent, labelExtent)
-    local half = labelExtent * .5
-    return math.max(half, math.min(center, extent - half))
+local function FlyoutMetrics(record, button, desc, availableWidth)
+    local size = Extras and SpecialBars:NormalizeItemFlyoutSize("itemFlyoutSize", record.config.itemFlyoutSize) or 0
+    local w, h = button:GetWidth(), button:GetHeight()
+    if size > 0 then
+        w, h = YAB.BarManager:GetLayoutButtonSize(record.config, { size = size, skin = record.configSnapshot.skin }, record.db)
+    end
+    local sets = desc.category == "set"
+    local rail, textHeight, fontSize, widths = 0, 0
+    if Context and (sets or desc.category == "trinket") then
+        fontSize = SpecialBars:NormalizeItemFlyoutSize("itemFlyoutLabelSize", record.config.itemFlyoutLabelSize)
+        if fontSize == 0 then fontSize = YUI.GUI2:GetMetric("font.size.sm", 11) end
+        local first = not sets and record.byIndex[1]
+        local owner = first and first.options == desc.options and first or desc
+        rail, textHeight, widths = Context:Measure(button, owner, sets, fontSize)
+        rail = math.min(rail, math.max(0, availableWidth - w))
+        if rail <= 7 then rail, textHeight = 0, 0 end
+    end
+    local pad = math.max(0, math.ceil((textHeight - h) * .5))
+    return { width = w, height = h, row = h + 2 * pad, pad = pad, rail = rail, sets = sets, fontSize = fontSize,
+        independent = size > 0, widths = widths, labelHeight = math.min(h + 2 * pad, textHeight + 5) }
 end
 
-local function AnchorMenu(records, record, button, panel, children, count, slots, rowsPerColumn, title)
+local function MeasureMenuTitle(record, desc, title, scrollTitle)
+    if desc.measuredTitle == title and desc.measuredScroll == scrollTitle then return end
+    local label = record.sideTitleMeasure
+    if not label then
+        label = CreateItemLabel(record.holder, "CENTER", title, "color.text.primary")
+        label:SetWordWrap(false)
+        label:Hide()
+        record.sideTitleMeasure = label
+    else
+        label:SetText(title)
+    end
+    desc.measuredTitle, desc.measuredScroll = title, scrollTitle
+    desc.titleWidth = math.ceil(label:GetStringWidth()) + 2 * MENU_INSET
+    desc.titleHeight = math.ceil(label:GetStringHeight()) + 2 * MENU_TAG_INSET_Y
+    if scrollTitle then
+        label:SetText(scrollTitle)
+        desc.scrollWidth = math.ceil(label:GetStringWidth()) + 2 * MENU_INSET
+        desc.combinedTitle = title .. " / " .. scrollTitle
+        label:SetText(desc.combinedTitle)
+        desc.combinedWidth = math.ceil(label:GetStringWidth()) + 2 * MENU_INSET
+    end
+end
+
+-- Leave a clear vertical route for a tall menu. Measuring against the
+-- entire screen can force a middle opener sideways across its neighbours.
+local function FitFlyoutGrid(record, button, scale, room, width, overhead)
+    local x, y, r, t = PlacementRect(button)
+    local left, b, right, top = PlacementRect(record.holder)
+    if not (x and b) then return room, width end
+    local above = (UIParent:GetHeight() - top) / scale - PopupGap(record, button, "up")
+    local below = b / scale - MENU_GAP
+    if top > t and CrossesOpener(record, button, x, t, r, top) then above = 0 end
+    if b < y and CrossesOpener(record, button, x, b, r, y) then below = 0 end
+    local free = math.max(above, below)
+    if free > 0 then
+        -- The measured title height already includes its padding.
+        return math.min(room, free - overhead), width
+    end
+    -- A middle slot on a vertical bar can only open sideways. Fit both
+    -- the label column and the localised title before assigning page slots.
+    local west, east = left, UIParent:GetWidth() - right
+    if left < x and CrossesOpener(record, button, left, y, x, t) then west = 0 end
+    if right > r and CrossesOpener(record, button, r, y, right, t) then east = 0 end
+    local side = math.max(west, east) / scale
+    if side <= 0 then return room, width end
+    return room, side - MENU_GAP - 2 * MENU_INSET
+end
+
+local function PlaceIconColumn(backdrop, panel, x, y, width, rows, rowHeight)
+    local height = rows * (rowHeight + MENU_SPACING) - MENU_SPACING + 2 * MENU_INSET
+    backdrop:ClearAllPoints()
+    backdrop:SetSize(width + 2 * MENU_INSET, height)
+    backdrop:SetPoint("TOPLEFT", panel, "TOPLEFT", x - MENU_INSET, -y)
+end
+
+local function AnchorMenu(records, record, button, panel, children, count, slots, rowsPerColumn, title, metrics, split, category)
     if not panel or count == 0 then return end
-    local label = MenuTitle(panel, title)
-    local w, h = button:GetWidth(), button:GetHeight()
-    local columns = slots > rowsPerColumn and MENU_MAX_COLUMNS or 1
+    panel.itemBarTitle = MenuTitle(panel.itemBarTag, title)
+    local openerWidth, openerHeight = button:GetWidth(), button:GetHeight()
+    local w, h, rail = metrics.width, metrics.height, metrics.rail
+    local columns = (split or slots > rowsPerColumn) and MENU_MAX_COLUMNS or 1
+    local visibleColumns = (split or count > rowsPerColumn) and MENU_MAX_COLUMNS or 1
+    local scrolls = split and count - split
+    local alignFirst = split ~= nil or metrics.fontSize ~= nil
+    local compact = alignFirst or Hand(category) or Extras and category == "elixir"
     local layout = {
-        columns = columns, rows = math.ceil(slots / columns), buttonWidth = w, buttonHeight = h,
-        titleWidth = math.ceil(label:GetStringWidth()) + 2 * MENU_INSET,
-        titleHeight = math.ceil(label:GetStringHeight()) + 2 * MENU_TAG_INSET_Y,
+        columns = columns, rows = split and math.max(slots - scrolls, scrolls) or math.ceil(slots / columns),
+        buttonWidth = w + rail, buttonHeight = metrics.row, rail = rail, alignFirst = alignFirst,
+        avoidOpeners = compact or metrics.independent or not DIRECTIONS[record.config.flyoutDirection],
+        titleWidth = metrics.titleWidth, titleHeight = metrics.titleHeight,
     }
+    if compact and count ~= slots then
+        layout.pageColumns = visibleColumns
+        layout.pageRows = split and math.max(split, scrolls) or math.ceil(count / visibleColumns)
+    end
     local direction, offset = PickMenuDirection(records, record, button, layout)
     local sideways = direction == "left" or direction == "right"
-    local width, height, trayWidth, trayHeight = MenuSize(layout, sideways)
+    local width, height, trayWidth, trayHeight, trayX = MenuSize(layout)
     panel:SetSize(width, height)
     local bx, by = button:GetCenter()
     local gap = PopupGap(record, button, direction)
     local point, openerPoint, distance
     if direction == "up" then
         local edge = record.holder:GetTop()
-        point, openerPoint, distance = "BOTTOM", "TOP", gap + (edge and by and edge - by - h * .5 or 0)
+        point, openerPoint, distance = "BOTTOM", "TOP", gap + (edge and by and edge - by - openerHeight * .5 or 0)
     elseif direction == "down" then
         local edge = record.holder:GetBottom()
-        point, openerPoint, distance = "TOP", "BOTTOM", gap + (edge and by and by - h * .5 - edge or 0)
+        point, openerPoint, distance = "TOP", "BOTTOM", gap + (edge and by and by - openerHeight * .5 - edge or 0)
     elseif direction == "right" then
         local edge = record.holder:GetRight()
-        point, openerPoint, distance = "LEFT", "RIGHT", gap + (edge and bx and edge - bx - w * .5 or 0)
+        point, openerPoint, distance = "LEFT", "RIGHT", gap + (edge and bx and edge - bx - openerWidth * .5 or 0)
     else
         local edge = record.holder:GetLeft()
-        point, openerPoint, distance = "RIGHT", "LEFT", gap + (edge and bx and bx - w * .5 - edge or 0)
+        point, openerPoint, distance = "RIGHT", "LEFT", gap + (edge and bx and bx - openerWidth * .5 - edge or 0)
     end
     distance = math.max(gap, distance)
     local travel = (direction == "up" or direction == "right") and distance or -distance
@@ -1291,43 +1726,91 @@ local function AnchorMenu(records, record, button, panel, children, count, slots
     local bridge = panel.itemBarHoverBridge
     bridge:ClearAllPoints()
     bridge:SetPoint(point, button, openerPoint, 0, 0)
-    bridge:SetSize(sideways and distance or w, sideways and h or distance)
-    local visibleColumns = count > rowsPerColumn and MENU_MAX_COLUMNS or 1
-    -- Keep the secure hover rectangle stable when paging, with the tray fitted to visible choices.
-    if count ~= slots then
+    bridge:SetSize(sideways and distance or openerWidth, sideways and openerHeight or distance)
+    -- Legacy paged menus retain their anchor and dimensions across page turns.
+    local trim = count ~= slots and not compact
+    local topInset = 0
+    if trim then
         layout.columns, layout.rows = visibleColumns, math.ceil(count / visibleColumns)
-        local _, _, visibleWidth, visibleHeight = MenuSize(layout, sideways)
-        trayWidth, trayHeight = visibleWidth, visibleHeight
+        local visibleWidth, visibleHeight, tw, th, inset = MenuSize(layout)
+        trayWidth, trayHeight = tw, th
+        -- Keep the short page against the opening edge, including its title.
+        local spareX, spareY = width - visibleWidth, height - visibleHeight
+        if sideways then
+            trayX = inset + (direction == "left" and spareX or 0)
+            topInset = math.max(0, math.min(spareY, spareY * .5 + offset))
+        else
+            trayX = inset + math.max(0, math.min(spareX, spareX * .5 - offset))
+            topInset = direction == "up" and spareY or 0
+        end
     end
-    local trayX, trayY, tagX, tagY
-    if sideways then
-        trayX = direction == "left" and width - trayWidth or 0
-        trayY = (height - trayHeight) * .5
-        local y = LabelCenter(height * .5 + offset - trayY, trayHeight, layout.titleHeight + 2 * MENU_INSET)
-        tagX = trayX + (direction == "left" and MENU_TAG_JOIN - layout.titleWidth or trayWidth - MENU_TAG_JOIN)
-        tagY = trayY + y - layout.titleHeight * .5
-    else
-        trayX = (width - trayWidth) * .5
-        trayY = direction == "up" and height - trayHeight or 0
-        local labelExtent = math.min(trayWidth, layout.titleWidth + 2 * MENU_INSET)
-        local x = LabelCenter(width * .5 - offset - trayX, trayWidth, labelExtent)
-        tagX = trayX + x - layout.titleWidth * .5
-        tagY = trayY + (direction == "up" and MENU_TAG_JOIN - layout.titleHeight or trayHeight - MENU_TAG_JOIN)
-    end
+    local trayY = topInset + (direction == "down" and 0 or layout.titleHeight + MENU_INSET)
+    local tagX = trayX + (trayWidth + rail - layout.titleWidth) * .5
+    local tagY = direction == "down" and trayHeight + MENU_INSET or topInset
+    local leftCount = split or math.floor(count / visibleColumns)
+    local gridWidth = visibleColumns * layout.buttonWidth + (visibleColumns - 1) * MENU_SPACING
+    local left = trayX + (trayWidth - gridWidth) * .5 + rail
     local backdrop = panel.itemBarBackdrop
-    backdrop:ClearAllPoints()
-    backdrop:SetSize(trayWidth, trayHeight)
-    backdrop:SetPoint("TOPLEFT", panel, "TOPLEFT", trayX, -trayY)
+    -- Keep a continuous hover path, but only paint behind actual icons.
+    if rail > 0 then
+        local skip = direction == "up" and layout.rows - leftCount or 0
+        PlaceIconColumn(backdrop, panel, left, trayY + skip * (metrics.row + MENU_SPACING), w, leftCount, metrics.row)
+    else
+        backdrop:ClearAllPoints()
+        backdrop:SetSize(trayWidth, trayHeight)
+        backdrop:SetPoint("TOPLEFT", panel, "TOPLEFT", trayX, -trayY)
+    end
+    local second = panel.itemBarSecondBackdrop
+    if rail > 0 and visibleColumns == 2 then
+        if not second then
+            second = YUI.GUI2:CreatePanel(panel, {
+                surface = "color.surface.popup", border = "color.popup.border", radiusKey = "layout.radius.badge",
+            })
+            second:SetFrameLevel(panel:GetFrameLevel())
+            second:EnableMouse(false)
+            second:SetAlpha(.76)
+            panel.itemBarSecondBackdrop = second
+        end
+        PlaceIconColumn(second, panel, left + layout.buttonWidth + MENU_SPACING, trayY, w, count - leftCount, metrics.row)
+        second:Show()
+    elseif second then
+        second:Hide()
+    end
     local tag = panel.itemBarTag
+    if metrics.scrollTitle then tagX = left + (w - layout.titleWidth) * .5 end
     tag:ClearAllPoints()
     tag:SetSize(layout.titleWidth, layout.titleHeight)
     tag:SetPoint("TOPLEFT", panel, "TOPLEFT", tagX, -tagY)
-    local leftCount = math.floor(count / visibleColumns)
-    local gridWidth = visibleColumns * w + (visibleColumns - 1) * MENU_SPACING
-    local left = trayX + (trayWidth - gridWidth) * .5
+    if trim then
+        panel:SetHitRectInsets(math.min(trayX, tagX),
+            width - math.max(trayX + trayWidth, tagX + layout.titleWidth), math.min(trayY, tagY),
+            height - math.max(trayY + trayHeight, tagY + layout.titleHeight))
+        panel.itemBarTrimmed = true
+    elseif panel.itemBarTrimmed then
+        panel:SetHitRectInsets(0, 0, 0, 0)
+        panel.itemBarTrimmed = nil
+    end
+    -- Keep both captions over their own column if the translated text fits.
+    if metrics.scrollTitle then
+        if not panel.scrollTag then
+            local other = YUI.GUI2:CreateSolidRoundedSurface(panel, {
+                surface = "color.surface.popup", radiusKey = "layout.radius.badge", mouse = false,
+                frameLevel = panel:GetFrameLevel() + 1,
+            })
+            panel.scrollTag = other
+        end
+        local other = panel.scrollTag
+        MenuTitle(other, metrics.scrollTitle)
+        other:ClearAllPoints()
+        other:SetSize(metrics.scrollWidth, layout.titleHeight)
+        other:SetPoint("TOPLEFT", panel, "TOPLEFT", left + w + MENU_SPACING + (w - metrics.scrollWidth) * .5, -tagY)
+        other:Show()
+    elseif panel.scrollTag then
+        panel.scrollTag:Hide()
+    end
     local bottomUp = direction == "up"
-    local top = trayY + MENU_INSET
-    if bottomUp then top = trayY + trayHeight - MENU_INSET - h end
+    local top = trayY + MENU_INSET + metrics.pad
+    if bottomUp then top = trayY + trayHeight - MENU_INSET - h - metrics.pad end
     for index = 1, count do
         local column, row = 0, index - 1
         if index > leftCount then column, row = 1, row - leftCount end
@@ -1335,19 +1818,20 @@ local function AnchorMenu(records, record, button, panel, children, count, slots
         child:SetSize(w, h)
         child:ClearAllPoints()
         child:SetPoint("TOPLEFT", panel, "TOPLEFT",
-            left + column * (w + MENU_SPACING), -top + row * (bottomUp and 1 or -1) * (h + MENU_SPACING))
+            left + column * (layout.buttonWidth + MENU_SPACING), -top + row * (bottomUp and 1 or -1) * (metrics.row + MENU_SPACING))
     end
     return direction
 end
 
-local function MenuChoices(desc, first, last)
-    local choices = {}
+local function MenuChoices(desc, first, last, choices)
+    choices = choices or {}
     local kind = desc.category == "trinket" and "trinket" or desc.category == "set" and "gear" or "item"
     for index = first, last do
         local entry = desc.options[index]
         choices[#choices + 1] = {
             kind = kind, id = entry.id, entry = entry, option = true,
             index = desc.index, category = desc.category, rank = desc.rank,
+            scroll = entry.scroll, hand = entry.hand, blocked = desc.blockedOptions and desc.blockedOptions[entry.id],
         }
     end
     return choices
@@ -1373,6 +1857,10 @@ local function PaintChoices(self, record, children, now, count)
 end
 
 local function ReleaseVisual(record, button)
+    if Bars.tooltip == button then Bars:HideTooltip(button) end
+    if Context then Context:ClearLabel(button) end
+    local mark = record.marks[button]
+    if mark and mark:IsShown() then mark:Hide() end
     local label = record.labels[button]
     if label and label:IsShown() then label:Hide() end
     local view = record.views[button]
@@ -1414,37 +1902,88 @@ function Bars:PrepareMenu(record, button, desc, now, page, suppressCombat)
         return
     end
     local scale = button:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    local room = UIParent:GetHeight() / scale - MENU_GAP - 2 * (MENU_INSET + MENU_TAG_INSET_Y)
-        - YUI.GUI2:GetMetric("font.size.sm", 11) + MENU_TAG_JOIN + MENU_SPACING
-    local rowsPerColumn = math.max(1, math.min(MENU_COLUMN_LIMIT, math.floor(room / (button:GetHeight() + MENU_SPACING))))
     local width = UIParent:GetWidth() / scale - 2 * MENU_INSET
-    local maxColumns = width >= MENU_MAX_COLUMNS * button:GetWidth() + MENU_SPACING and MENU_MAX_COLUMNS or 1
+    local key = desc.category == "trinket" and EQUIPMENT_SLOTS[desc.rank] or desc.category
+    if desc.scrollStart == 1 then key = "scroll" end
+    local title = Text("item_bars.button." .. key)
+    local metrics = FlyoutMetrics(record, button, desc, width)
+    local scrollTitle = desc.scrollStart and desc.scrollStart > 1 and Text("item_bars.button.scroll") or nil
+    MeasureMenuTitle(record, desc, title, scrollTitle)
+    metrics.titleWidth, metrics.titleHeight = desc.titleWidth, desc.titleHeight
+    local overhead = 3 * MENU_INSET + desc.titleHeight - MENU_SPACING
+    local room = UIParent:GetHeight() / scale - MENU_GAP - overhead
+    room, width = FitFlyoutGrid(record, button, scale, room, width, overhead)
+    if metrics.fontSize then
+        local right = math.max(0, (metrics.titleWidth - metrics.width) * .5 - MENU_INSET)
+        metrics.rail = math.min(metrics.rail, width - metrics.width - right)
+        if metrics.rail <= 7 then metrics.rail = 0 end
+    end
+    local rowsPerColumn = math.max(1, math.min(MENU_COLUMN_LIMIT, math.floor(room / (metrics.row + MENU_SPACING))))
+    local pair = MENU_MAX_COLUMNS * (metrics.width + metrics.rail) + MENU_SPACING
+    local overhang = metrics.fontSize and math.max(0, (metrics.titleWidth - pair + metrics.rail) * .5 - MENU_INSET) or 0
+    local maxColumns = width >= pair + overhang and MENU_MAX_COLUMNS or 1
     local capacity = math.min(total, rowsPerColumn * maxColumns)
     local pages = math.ceil(total / capacity)
+    local split = scrollTitle and maxColumns == 2
+        and total - desc.scrollStart + 1 <= rowsPerColumn
+    if split then
+        pages = math.ceil((desc.scrollStart - 1) / rowsPerColumn)
+        capacity = math.min(rowsPerColumn, desc.scrollStart - 1) + total - desc.scrollStart + 1
+        -- Leave a visible gap between the two badges, even on small buttons.
+        local a, b = desc.titleWidth - 2, desc.scrollWidth - 2
+        if math.max(a, b) <= metrics.width + MENU_SPACING - 2 then
+            metrics.titleWidth, metrics.scrollWidth, metrics.scrollTitle = a, b, scrollTitle
+        else
+            title, metrics.titleWidth = desc.combinedTitle, desc.combinedWidth
+        end
+    end
     page = math.min(pages, math.max(1, page or 1))
     local allowCombat = not suppressCombat and desc.category == "potion" and CanPrepareCombatMenu()
     local panel, choices, combatPanel, combatChoices = Secure:CreateMenu(record, button, capacity, allowCombat)
     if not panel then return end
-    local first = (page - 1) * capacity + 1
-    local active = MenuChoices(desc, first, math.min(total, first + capacity - 1))
+    local first = (page - 1) * (split and rowsPerColumn or capacity) + 1
+    local active, splitAt
+    if split then
+        active = MenuChoices(desc, first, math.min(desc.scrollStart - 1, first + rowsPerColumn - 1))
+        splitAt = #active
+        MenuChoices(desc, desc.scrollStart, total, active)
+    else
+        active = MenuChoices(desc, first, math.min(total, first + capacity - 1))
+        -- A short screen can force elixirs and scrolls into ordinary pages.
+        if scrollTitle and first + #active > desc.scrollStart then
+            if first >= desc.scrollStart then
+                title, metrics.titleWidth = scrollTitle, desc.scrollWidth
+            else
+                title, metrics.titleWidth = desc.combinedTitle, desc.combinedWidth
+            end
+        end
+    end
     local prepared = allowCombat and MenuChoices(desc, 1, math.min(3, capacity))
     local ok, count, combatCount = Secure:BindChoices(button, active, nil, prepared or nil)
     if not ok then return end
-    local key = desc.category == "trinket" and EQUIPMENT_SLOTS[desc.rank] or desc.category
-    local title = Text("item_bars.button." .. key)
-    local direction = AnchorMenu(self.records, record, button, panel, choices, count, capacity, rowsPerColumn, title)
+    local direction = AnchorMenu(self.records, record, button, panel, choices, count, capacity,
+        rowsPerColumn, title, metrics, splitAt, desc.category)
     local combatDirection
     if combatCount > 0 then
         desc.combatChoices = true
         combatDirection = AnchorMenu(self.records, record, button, combatPanel, combatChoices,
-            combatCount, combatCount, rowsPerColumn, title)
+            combatCount, combatCount, rowsPerColumn, title, metrics)
     end
     PaintChoices(self, record, choices, now, count)
+    -- The active icon region and skin are resolved by PaintChoices.
+    if metrics.fontSize then
+        for i, child in ipairs(choices) do
+            Context:Bind(child, active[i] and active[i].entry, metrics, record.configSnapshot.skin)
+        end
+    end
     PaintChoices(self, record, combatChoices, now, combatCount)
     record.menus[button] = {
         page = page, pages = pages, panel = panel, choices = choices, direction = direction, combatDirection = combatDirection,
         combatPanel = combatPanel, combatChoices = combatChoices, combatCount = combatCount,
     }
+    if metrics.fontSize and prior and panel:IsVisible() and not self.tooltip then
+        Secure:RefreshChoiceHover(button)
+    end
 end
 
 local function RefreshPotionCombatMenu(self, suppressCombat)
@@ -1488,6 +2027,18 @@ function Bars:Request(reason)
     end
 end
 
+function Bars:OnClassEnhancementsChanged()
+    if not self.trackHands or self.pendingStop or self.consumableSelectionDirty or not Enabled(self.db, CONSUMABLES) then return end
+    local record = self.records[CONSUMABLES]
+    if not record or record.editing or record.config.hideClassEnhancements == false then return end
+    -- 战斗中只留刷新标记，脱战时与背包、换装等事件一起读取最终状态。
+    if Combat() then
+        self.consumableSelectionDirty = true
+    else
+        self:Request("selection")
+    end
+end
+
 local function NewLayoutCallbacks(record)
     record.onEnterEditMode = function() Bars:SetEditMode(record, true) end
     record.onExitEditMode = function() Bars:SetEditMode(record, false) end
@@ -1506,7 +2057,7 @@ function Bars:EnsureRecord(id, config, db)
         if not (mover and holder) then return end
         holder:SetFrameStrata("LOW")
         record = { id = id, kind = id, mover = mover, holder = holder, buttons = {},
-            primary = {}, views = {}, labels = {}, keys = {}, descriptors = {}, byIndex = {},
+            primary = {}, views = {}, labels = {}, marks = {}, keys = {}, descriptors = {}, byIndex = {},
             menus = {}, menuDirty = {} }
         self.records[id] = record
         NewLayoutCallbacks(record)
@@ -1564,11 +2115,14 @@ function Bars:GetKeptVisibilityRule(record, rule)
 end
 
 function Bars:RefreshInstance()
+    -- Only a confirmed raid instance permits raid-only reminders.
+    self.inRaidInstance = false
     local ok, inside, kind = pcall(_G.IsInInstance)
     if not ok or Security.IsSecretValue(inside) or type(inside) ~= "boolean" then return end
     if not inside then
         self.inPveInstance = false
     elseif not Security.IsSecretValue(kind) and type(kind) == "string" then
+        self.inRaidInstance = kind == "raid"
         self.inPveInstance = kind == "party" or kind == "raid"
     end
 end
@@ -1604,6 +2158,15 @@ end
 function Bars:ApplyVisibility()
     if not self.running or Combat() then return true end
     local manager, ok, refresh = YAB.BarManager, true, false
+    if Context then
+        if manager.bindPresentationActive then
+            self.contextSuspended = true
+            Context:Pause()
+        elseif self.contextSuspended then
+            self.contextSuspended = nil
+            Context:Sync(self.records[EQUIPMENT])
+        end
+    end
     for _, record in pairs(self.records) do
         if record.enabled and record.configSnapshot then
             refresh = refresh or record.keepVisible or record.trackVisibilityCooldown
@@ -1625,6 +2188,13 @@ function Bars:QueueVisibilityRefresh(id)
         record.visibilityDirty = true
         self:Request("visibility")
     end
+end
+
+function Bars:QueueFlyoutRefresh(id)
+    local record = self.records[id]
+    if not (record and record.enabled and next(record.menus)) then return end
+    for button in pairs(record.menus) do record.menuDirty[button] = true end
+    self:Request("flyout")
 end
 
 function Bars:ApplyRecord(record, now, layoutRequested)
@@ -1672,7 +2242,10 @@ function Bars:ApplyRecord(record, now, layoutRequested)
                 if desc.category == "trinket" and entry.usable then action = { kind = "trinket", id = 12 + desc.rank }
                 elseif desc.category == "set" then action = { kind = "gear", id = entry.id }
                 elseif desc.category == "drink" then action = { kind = "drink", id = entry.id, foodID = desc.food and desc.food.id }
-                elseif desc.category ~= "trinket" then action = { kind = "item", id = entry.id } end
+                elseif desc.category ~= "trinket" then
+                    action = { kind = "item", id = entry.id, count = entry.count,
+                        hand = entry.hand, scroll = entry.scroll, blocked = desc.blocked }
+                end
             end
             Secure:BindPrimary(button, action)
             record.menuDirty[button] = true
@@ -1736,6 +2309,7 @@ end
 function Bars:SetEditMode(record, editing)
     if not record.enabled or record.editing == editing or Combat() then return end
     record.editing = editing or false
+    if Context and editing then Context:Pause() end
     self:HideTooltip()
     self:Request("layout")
 end
@@ -1770,10 +2344,17 @@ function Bars:ReleaseRecord(record)
     record.visibilityDirty = nil
     if record.id == CONSUMABLES then
         self.auraDeadline, self.items = nil, nil
+        local tracked = self.trackHands
+        self.trackScrolls, self.collectScrolls, self.trackHands, self.handsDirty = nil, nil, nil, nil
+        self.elixirs, self.elixirSpells = nil, nil
+        if tracked then YAB.BarManager:SyncItemBarEvents() end
+        self.weapons, self.weaponDeadline, self.weaponDirty, self.scrolls = nil, nil, nil, nil
+        self.resetMain, self.resetOff, self.enchantPending, self.handsPending = nil, nil, nil, nil
         Data.Clear()
         wipe(self.auras)
         wipe(self.counts)
     else
+        if Context then Context:Stop() end
         self.equipment = nil
         Equipment.ClearPending()
     end
@@ -1790,12 +2371,23 @@ function Bars:Flush()
         RefreshPotionCombatMenu(self)
     end
     local trackFood, trackFlask = self.trackFood, self.trackFlask
-    local collectDrink
+    local collectDrink, collectHands, collectScrolls
+    local trackScrolls = self.trackScrolls
     if not combat then
         local config = Enabled(self.db, CONSUMABLES) and Config(self.db, CONSUMABLES)
         trackFood = config and Limit(config, "food") > 0 or false
         trackFlask = config and Limit(config, "flask") > 0 or false
         collectDrink = config and Limit(config, "drink") > 0 or false
+        if Extras then
+            collectHands = config and (Limit(config, "mainHand") > 0 or Limit(config, "offHand") > 0) or false
+            collectScrolls = config and Limit(config, "elixir") > 0 or false
+            if not collectScrolls and self.elixirSpells then
+                self.elixirSpells, self.auraDirty = nil, true
+            end
+            if config and (collectHands ~= self.trackHands or collectScrolls ~= self.collectScrolls) then
+                self.itemsDirty, self.weaponDirty = true, true
+            end
+        end
         if config and collectDrink ~= (self.collectedDrink == true) then self.itemsDirty = true end
     end
     local consumableChanged, equipmentChanged
@@ -1809,7 +2401,8 @@ function Bars:Flush()
         -- Items can be temporarily unusable while dead. Keep the last scan until revival.
         if self.itemsDirty and Enabled(self.db, CONSUMABLES) and not PlayerIsDeadOrGhost() then
             self.itemsDirty = false
-            local snapshot, pending, excluded, newFlaskAura, empty, slots = Data.Collect(collectDrink, reuse)
+            local snapshot, pending, excluded, newFlaskAura, empty, slots =
+                Data.Collect(collectDrink, reuse, collectHands, collectScrolls)
             bagPending = pending or not snapshot or not reuse
             if previous and not bagPending then noBagTrinkets, trinketSlots = empty, slots end
             Increment("consumableMetadataReuses", Data.lastMetadataReuses or 0)
@@ -1823,12 +2416,27 @@ function Bars:Flush()
                 self.items = snapshot
                 wipe(self.counts)
                 for _, category in ipairs(CATEGORIES) do
-                    for _, entry in ipairs(snapshot[category] or EMPTY) do self.counts[entry.id] = entry.count end
+                    for _, entry in ipairs(snapshot[category] or EMPTY) do self.counts[entry.id] = entry.uses or entry.count end
                 end
+                self.handsDirty, self.handsPending = nil, snapshot.handsPending
+                trackScrolls = collectScrolls and TrackElixirStock(self, snapshot.elixir, now) or false
             end
             self.collectedDrink = collectDrink
             if trackFlask and newFlaskAura then self.auraDirty = true end
             Increment("inventoryScans")
+        end
+        if Extras and Enabled(self.db, CONSUMABLES) then
+            if self.handsDirty and collectHands then
+                local changed, incomplete = Extras:RefreshHands(self.items)
+                if changed then consumableChanged = true end
+                self.handsDirty, self.handsPending = nil, incomplete
+            end
+            if self.weaponDirty or self.trackHands ~= collectHands then
+                if RefreshWeapons(self, now, collectHands) then consumableChanged = true end
+            end
+            local changed = (self.trackHands == true) ~= collectHands
+            self.trackHands, self.collectScrolls = collectHands, collectScrolls
+            if changed then YAB.BarManager:SyncItemBarEvents() end
         end
         if self.equipmentDirty and Enabled(self.db, EQUIPMENT) then
             self.equipmentDirty = false
@@ -1865,10 +2473,11 @@ function Bars:Flush()
             Increment("equipmentScans")
         end
     end
-    if self.auraDirty or trackFood ~= self.trackFood or trackFlask ~= self.trackFlask then
+    if self.auraDirty or trackFood ~= self.trackFood or trackFlask ~= self.trackFlask or trackScrolls ~= self.trackScrolls then
         self.auraDirty = false
         self.trackFood, self.trackFlask = trackFood, trackFlask
-        if self:RefreshAuras(now, trackFood, trackFlask) then
+        self.trackScrolls = trackScrolls
+        if self:RefreshAuras(now, trackFood, trackFlask, trackScrolls) then
             -- A status-only slot can appear or expire while protected layout is frozen.
             if combat then self.consumableSelectionDirty = true end
             consumableChanged = true
@@ -1896,6 +2505,10 @@ function Bars:Flush()
             if record and (missing or changed or self.structureDirty or self.layoutDirty) then
                 applied, layoutChanged = self:ApplyRecord(record, now, missing or self.layoutDirty)
                 if not applied then retryStructure = true end
+                if applied and Context and id == EQUIPMENT then
+                    Context:Sync(record)
+                    self.contextDirty = nil
+                end
             elseif not record then
                 retryStructure = true
             end
@@ -1933,6 +2546,10 @@ function Bars:Flush()
         end
     end
     if not combat then
+        if self.contextDirty and Context then
+            Context:Sync(self.records[EQUIPMENT])
+            self.contextDirty = nil
+        end
         self.layoutDirty, self.structureDirty = false, retryStructure == true
         self.consumableSelectionDirty = nil
         if self.bindingMapDirty then
@@ -1957,15 +2574,21 @@ local EVENTS = {
     "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT", "UPDATE_BINDINGS", "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED",
 }
 
-function Bars:OnEvent(event, arg, loaded)
-    if event == "PLAYER_REGEN_ENABLED" then
+function Bars:OnEvent(event, arg, loaded, _, _, success)
+    if event == "ENCOUNTER_END" then
+        if Context then Context:OnEncounterEnd(arg, success) end
+    elseif event == "PLAYER_REGEN_ENABLED" then
         if self.pendingStop then self:Stop(); return end
         if not self.tooltipBackground then self:PrepareTooltipBackground() end
         self:RefreshInstance()
         RefreshPotionCombatMenu(self)
         self.auraDirty, self.cooldownDirty = true, true
+        self.weaponDirty, self.contextDirty = self.trackHands, Context ~= nil
+        if self.handsPending then self.handsDirty = true end
         self:Request("regen")
     elseif event == "PLAYER_REGEN_DISABLED" then
+        Secure:CancelGearPress()
+        if Context then Context:Pause() end
         if self.drag then Secure:CancelDrag(self.drag.button) end
         self:HideTooltip()
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
@@ -1974,19 +2597,37 @@ function Bars:OnEvent(event, arg, loaded)
         self:Request("cooldown")
     elseif event == "PLAYER_ENTERING_WORLD" then
         self:RefreshInstance()
+        self.weaponDirty = self.trackHands
+        if Context then Context:Pause() end
         self.auraDirty, self.layoutDirty = true, true
         self:Request("bags")
+    elseif event == "PLAYER_TARGET_CHANGED" or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" then
+        if Context then Context:OnEvent(event) end
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         local previous = self.inPveInstance
         self:RefreshInstance()
+        if Context then Context:OnEvent(event) end
         if previous ~= self.inPveInstance then self:Request("visibility") end
+    elseif event == "WEAPON_ENCHANT_CHANGED" then
+        if self.trackHands then
+            if self.handsPending then self.handsDirty = true end
+            self.weaponDirty = true
+            if not Combat() then self:Request("weapon") end
+        end
     elseif event == "ADDON_RESTRICTION_STATE_CHANGED" then
         local types = _G.Enum and _G.Enum.AddOnRestrictionType
         local states = _G.Enum and _G.Enum.AddOnRestrictionState
+        if Context and types and PublicNumber(arg) and arg == types.Map then
+            Context:OnEvent("ZONE_CHANGED")
+        end
         -- The live restriction query reports false during this synchronous event.
         local inactive = states and PublicNumber(loaded) and loaded == states.Inactive
         if inactive then
+            if Context and Context.watchBuffs then Context:OnAura() end
             self.potionMenuDirty = true
+            if self.trackHands and (self.handsPending or self.enchantPending) then
+                self.handsDirty, self.weaponDirty = self.handsPending or self.handsDirty, true
+            end
         elseif not (types and PublicNumber(arg) and arg == types.Combat) then
             self.potionMenuDirty = nil
             RefreshPotionCombatMenu(self, true)
@@ -1994,7 +2635,7 @@ function Bars:OnEvent(event, arg, loaded)
         for _, record in pairs(self.records) do
             if record.trackVisibilityCooldown then self:Request("cooldown"); break end
         end
-        if self.trackFood or self.trackFlask then self:Request("aura")
+        if self.trackFood or self.trackFlask or self.trackScrolls or self.elixirSpells then self:Request("aura")
         elseif self.potionMenuDirty then self:Request("restriction") end
     elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
         local itemsReady = Data.OnItemDataLoadResult(arg, loaded)
@@ -2008,6 +2649,12 @@ function Bars:OnEvent(event, arg, loaded)
         if event == "EQUIPMENT_SWAP_FINISHED" then Equipment.OnEquipmentSwapFinished(arg, loaded) end
         if event == "PLAYER_EQUIPMENT_CHANGED" then
             local slot = PublicNumber(arg)
+            if self.tooltipHand and (not slot or slot == self.tooltipHand) then self:HideTooltip() end
+            if self.trackHands and (slot == 16 or slot == 17 or not slot) then
+                self.handsDirty, self.weaponDirty = true, true
+                if slot ~= 17 then self.resetMain = true end
+                if slot ~= 16 then self.resetOff = true end
+            end
             local record = self.records[EQUIPMENT]
             if record and (slot == 13 or slot == 14) then
                 local view = record.views[record.primary[slot - 12]]
@@ -2042,8 +2689,9 @@ function Bars:OnEvent(event, arg, loaded)
     end
 end
 
-function Bars:OnAura()
-    if self.trackFood or self.trackFlask then self:Request("aura") end
+function Bars:OnAura(_, _, update)
+    if Context and Context.watchBuffs then Context:OnAura(update) end
+    if self.trackFood or self.trackFlask or self.elixirSpells or self.trackScrolls and not Combat() then self:Request("aura") end
 end
 
 function Bars:Start()
@@ -2062,6 +2710,8 @@ function Bars:SyncEnabled(layout)
     self:PrepareTooltipBackground()
     self.pendingStop = nil
     if db ~= self.db then
+        if Context then Context:Stop() end
+        self.weaponDirty = Extras ~= nil
         self.db = db
         if self.selectedSetDB ~= db then self.selectedSet = nil end
         self.selectedSetDB = db
@@ -2086,6 +2736,7 @@ end
 
 function Bars:Stop()
     if not self.running then return true end
+    if Context then Context:Stop() end
     if Combat() then
         self.pendingStop = true
         return false, "combat lockdown"
@@ -2093,7 +2744,7 @@ function Bars:Stop()
     self.running, self.pendingStop, self.db = false, nil, nil
     StopTimer(self, "refreshTimer")
     StopTimer(self, "expiryTimer")
-    self.auraDeadline, self.expiryDeadline, self.inPveInstance = nil, nil, nil
+    self.auraDeadline, self.expiryDeadline, self.inPveInstance, self.inRaidInstance = nil, nil, nil, nil
     self.gcdReadAt, self.gcdStart, self.gcdDuration = nil, nil, nil
     YUI.Event:OffOwner(self)
     self:HideTooltip()
@@ -2101,6 +2752,9 @@ function Bars:Stop()
     self.equipment, self.items, self.auras = nil, nil, {}
     self.trackFood, self.trackFlask, self.consumableSelectionDirty, self.potionMenuDirty = nil, nil, nil, nil
     self.collectedDrink = nil
+    self.contextDirty, self.contextSuspended = nil, nil
+    self.trackScrolls, self.collectScrolls, self.trackHands, self.handsDirty = nil, nil, nil
+    self.weapons, self.weaponDeadline, self.weaponDirty, self.scrolls = nil, nil, nil, nil
     self.bagUpdate = nil
     wipe(self.countCache)
     self.drag = nil
@@ -2118,6 +2772,14 @@ function Bars:GetStats()
     local result = Mixin({}, self.counters)
     result.running = self.running == true
     result.listeners = result.running and #EVENTS + 1 or 0
+    if self.trackHands then result.listeners = result.listeners + 1 end
+    if Context then
+        if Context.record then result.listeners = result.listeners + 2 end
+        if Context.hasTarget then result.listeners = result.listeners + 1 end
+        if Context.world then result.listeners = result.listeners + 1 end
+        result.contextPaints, result.contextReminders = Context.updates, Context.reminders
+        result.contextTimer = Context.timer ~= nil
+    end
     result.pending = self.refreshTimer ~= nil
     result.auraTimer = self.expiryTimer ~= nil and self.auraDeadline ~= nil
     result.expiryTimer = self.expiryTimer ~= nil
@@ -2132,6 +2794,7 @@ end
 
 Bars.callbacks = {
     onEnter = function(button, record, index, choice)
+        if Context then Context:Dismiss() end
         local desc = record.byIndex[index]
         if not desc or record.editing or Bars.drag or YAB.BarManager.bindPresentationActive then return end
         if choice then Bars:Paint(record, button, choice, GetTime()) end
@@ -2144,9 +2807,11 @@ Bars.callbacks = {
         Secure:CloseMenu(record.primary[index])
         YAB:OpenSettings(record.id, "items")
     end,
-    onShowMenu = function(button, record, _, combat)
+    onShowMenu = function(button, record, index, combat)
+        if Context then Context:Dismiss() end
         local menu = record.menus[button]
         if not menu then return end
+        if Context and record.id == EQUIPMENT and index <= 2 then Context:OpenTrinkets(menu) end
         local tip = _G.GameTooltip
         if Bars.tooltip == button and tip and tip:IsOwned(button) then
             PositionTooltip(tip, button, record, menu, combat)
@@ -2156,7 +2821,7 @@ Bars.callbacks = {
             local choice = Secure:GetChoice(child)
             if choice then
                 if choice.entry.count ~= nil then
-                    local count = Bars:ReadCount(choice.id)
+                    local count = Bars:ReadCount(choice.id, choice.entry.uses)
                     if count ~= nil then Bars.counts[choice.id] = count end
                 end
                 local view = record.views[child]

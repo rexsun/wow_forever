@@ -3589,6 +3589,11 @@ function GUI2.Form:CreateDropdown(parent, opts)
 
     frame:SetScript("OnMouseUp", function(self)
         if self.gui2Disabled then return end
+        if opts.getMenuOptions and GUI2.DropdownFrame and GUI2.DropdownFrame.anchor == self
+            and GUI2.DropdownFrame:IsShown() then
+            GUI2:CloseDropdown(true)
+            return
+        end
         local resolvedOptions = ResolveOptions()
         if type(opts.getLabel) ~= "function" then
             local selected = FindOption(self.value, resolvedOptions)
@@ -3601,13 +3606,17 @@ function GUI2.Form:CreateDropdown(parent, opts)
                 )
             end
         end
+        -- Expensive menu-only choices must not run during SetValue or theme refresh.
+        local choices = opts.getMenuOptions and opts.getMenuOptions(resolvedOptions) or resolvedOptions
         local menuOptions = {}
-        for _, option in ipairs(resolvedOptions) do
+        for _, option in ipairs(choices) do
             local optionTable = NormalizeOption(option)
             local opt = optionTable
             menuOptions[#menuOptions + 1] = {
                 text = opt.text or tostring(opt.value),
                 description = opt.description,
+                groupHeader = opt.groupHeader,
+                searchKeywords = opt.searchKeywords,
                 value = opt.value,
                 checked = MatchesOptionValue(opt, self.value),
                 disabled = opt.disabled,

@@ -699,3 +699,22 @@ BiuBiuBiu	pew_pew_pew.ogg
 团本通用（诅咒）	raid_curse.ogg
 团本通用（疾病）	raid_disease.ogg
 团本通用（魔法）	raid_magic.ogg
+团本通用（快转火）	raid_switch_now.ogg
+团本通用（坦克带位）	raid_tank_position.ogg
+团本通用（准备分摊）	raid_prepare_soak.ogg
+团本通用（准备走位）	raid_prepare_move.ogg
+团本通用（准备 AOE）	raid_prepare_aoe.ogg
+团本通用（小怪刷新）	raid_adds_spawned.ogg
+团本通用（准备点名）	raid_prepare_target.ogg
+团本通用（打断小怪）	raid_interrupt_adds.ogg
+团本通用（易伤阶段）	raid_vulnerability_phase.ogg
+团本通用（注意点名）	raid_watch_target.ogg
+团本通用（注意拉人）	raid_watch_pull.ogg
+团本通用（远离大怪）	raid_away_from_big_add.ogg
+团本通用（准备头前）	raid_prepare_frontal.ogg
+团本通用（躲开正面）	raid_dodge_frontal.ogg
+团本通用（准备回蓝）	raid_prepare_mana.ogg
+团本通用（回蓝）	raid_mana_recovery.ogg
+团本通用（快集合）	raid_gather_now.ogg
+团本通用（准备重击）	raid_prepare_heavy_hit.ogg
+团本通用（准备转火）	raid_prepare_switch.ogg

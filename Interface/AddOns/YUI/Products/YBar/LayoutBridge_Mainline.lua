@@ -190,7 +190,12 @@ function Bridge:RefreshView(view)
         if module.OnDBReload then module:OnDBReload()
         elseif view.moduleType=="RaidMarkers" or view.moduleType=="MeetingStone" then module:OnInitialize() end
     end
-    if module.UpdateBarItem then module:UpdateBarItem(module.frame,module.parent)
+    if view.moduleType=="RaidMarkers" and module.UpdateBarItem then
+        local session=self.session or self.settingsSession
+        local sample=session and session.rolePreview
+        module:UpdateBarItem(module.frame,module.parent,sample)
+        view.showingRolePreview=sample~=nil
+    elseif module.UpdateBarItem then module:UpdateBarItem(module.frame,module.parent)
     elseif module.Update then module:Update() end
 end
 function Bridge:Measure(view)
@@ -215,7 +220,8 @@ function Bridge:Measure(view)
     end
     if view.preview and module.frame then module.frame:Show() end
     local width=module.GetWidth and module:GetWidth() or module.frame:GetWidth()
-    local size=self.lib.Model.Resolve(self:GetModel(),view.id,"size") or config.size or 14
+    local model=self:GetModel()
+    local size=self.lib.Model.Resolve(model,view.id,"size") or config.size or 14
     local height=module.contentHeight
     if view.moduleType=="Clock" then
         -- Text ink reserves follow the final style, independently of vPadding.
@@ -226,7 +232,12 @@ function Bridge:Measure(view)
         module.frame:SetSize(math.max(width,1),math.max(height,1))
         view.snapshot:Update(module.frame)
     end
-    return width,height,true
+    -- While attached to the clock, System leaves only an anchor on its own bar.
+    local detached
+    if view.moduleType=="System" and module.content and (model.instances[view.id].slotWidth or 0)>0 then
+        detached=module._attachRetryPending or module.content:GetParent()~=module.frame
+    end
+    return width,height,true,detached
 end
 function Bridge:CreateRuntime()
     local bridge,ybar=self,self.ybar
@@ -314,6 +325,9 @@ function Bridge:CreateRuntime()
         end,
         refreshView=function(view)bridge:RefreshView(view)end,
         measureView=function(view)return bridge:Measure(view)end,
+        ensureHidden=function(view)
+            if view.displayFrame:IsShown() then view.displayFrame:Hide() end
+        end,
         placeView=function(view,x,y,width,height,visible)
             local frame=view.displayFrame
             frame:ClearAllPoints();frame:SetPoint("TOPLEFT",view.host,"TOPLEFT",x,-y)
@@ -354,7 +368,18 @@ function Bridge:OnCombatEnded()
 end
 function Bridge:OnCombatStarted()
     self:CloseModuleSettings()
-    if self.session then self.session:Suspend() end
+    if not self.session then return end
+    self.session:Suspend()
+    -- Hide only the non-interactive snapshot. Restore actual data after combat, including pending menu changes.
+    local runtime=self.runtime
+    local id=self.config.first.RaidMarkers
+    local view=runtime and runtime.views[id]
+    self.session.rolePreview=nil
+    if view and view.preview and view.showingRolePreview then
+        if view.snapshot then view.snapshot.frame:Hide() end
+        runtime.applied[id]=nil
+        runtime.reconcilePending=true
+    end
 end
 function Bridge:OnViewportChanged()
     if self.runtime then self.runtime:MarkDirty() end
@@ -460,16 +485,27 @@ function Bridge:CommitDesigner(model,raw)
     return false,ok and (reason or "runtime-activation-failed") or "runtime-activation-failed"
 end
 function Bridge:CloseModuleSettings()
-    if not self.settingsSession then return end
+    local session=self.settingsSession
+    if not session then return end
     local pending=self.designerRefresh
     local affected=self.designerAffected
+    local markerId=self.config.first.RaidMarkers
+    local marker=self.runtime and self.runtime.views[markerId]
+    local restore=marker and (session.rolePreview or marker.showingRolePreview or session.originalMarkerText)
     if pending then pending:Cancel();self.designerRefresh=nil;self.designerAffected=nil end
     self.settingsSession=nil
     if self.designer and self.designer.liveSettings then
         self.designer.liveSettings=nil;self.designer:Hide()
     end
-    if pending and self.runtime then
-        if self:InCombat()then self.reloadPending=true else self:Changed(affected)end
+    if (pending or restore) and self.runtime then
+        if self:InCombat() then
+            -- Only restore the label in combat. Re-measure the live action host after combat.
+            if restore and session.originalMarkerText then marker.module.frame.text:SetText(session.originalMarkerText) end
+            if pending then self.reloadPending=true else self.runtime.reconcilePending=true end
+        else
+            if restore and not pending then affected=markerId end
+            self:Changed(affected)
+        end
     end
 end
 function Bridge:OpenModuleSettings(moduleName)
@@ -511,6 +547,7 @@ function Bridge:OpenModuleSettings(moduleName)
     return true
 end
 function Bridge:OpenDesigner()
+    local rolePreview=self.settingsSession and self.settingsSession.rolePreview
     self:CloseModuleSettings()
     if self:InCombat() then return false,"combat" end
     if self.session then
@@ -542,6 +579,7 @@ function Bridge:OpenDesigner()
     if not session then return false,reason end
     if self.runtime then self.runtime:Close();self.signals:Close() end
     self:ParkModules()
+    session.rolePreview=rolePreview
     self.session=session;self.active=true
     self:CreateRuntime();self.ybar.db=self.config.root
     self:BindEvents()
@@ -748,6 +786,7 @@ function Bridge:Install()
     function ybar:OnLifecycleDisable()
         local style=bridge.yui.GUI2 and bridge.yui.GUI2.FontStyle
         if style and style.CloseForProvider then style:CloseForProvider("ybar") end
+        bridge:CloseModuleSettings()
         if bridge.session then bridge.session:Discard() end
         bridge.original.OnLifecycleDisable(self)
         if bridge.active and bridge.runtime then bridge.runtime:SetEnabled(false) end

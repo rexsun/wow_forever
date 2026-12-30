@@ -183,8 +183,7 @@ function IL.UpdatePanel()
     if not (p and p.IsShown and p:IsShown()) then return end
     for _, inv in ipairs(IL.SLOTS) do setLabel(slotButton(inv), equipped(inv), skipSlot) end
     if not avgFrame then
-        avgFrame = CreateFrame("Frame", nil, p)
-        avgFrame:SetSize(160, 16)
+        avgFrame = CreateFrame("Frame", nil, p); avgFrame:SetSize(160, 22)
         avgFrame:SetPoint("TOP", p, "TOP", 0, -56)
         avgFrame.t = avgFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         avgFrame.t:SetPoint("CENTER")
@@ -192,7 +191,8 @@ function IL.UpdatePanel()
     end
     local a = IL.Enabled() and IL.Average()
     if a then
-        avgFrame.t:SetText(string.format(L("平均装等 %.1f", "Avg iLvl %.1f"), a))
+        avgFrame._avg = a
+        if IL.StyleAvg then IL.StyleAvg(avgFrame, a) else avgFrame.t:SetText(string.format(L("平均装等 %.1f", "Avg iLvl %.1f"), a)) end
         avgFrame:Show()
     else
         avgFrame:Hide()

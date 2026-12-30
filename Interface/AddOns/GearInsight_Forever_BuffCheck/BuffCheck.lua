@@ -755,7 +755,7 @@ return function()
  win:SetSize(B.W,44);win:SetFrameStrata("MEDIUM");win:SetClampedToScreen(true);win:SetMovable(true);win:EnableMouse(true)
  if win.RegisterForDrag then win:RegisterForDrag("LeftButton") end
  win:SetScript("OnDragStart",function(self) if not inCombat() and not B.attached then self:StartMoving() end end)
- win:SetScript("OnDragStop",function(self) self:StopMovingOrSizing();savePos() end)
+ win:SetScript("OnDragStop",function(self) if not inCombat() then self:StopMovingOrSizing();savePos() end end)
  win:SetScript("OnMouseUp",menu)
  win:SetScript("OnEnter",function(self)
   if not GameTooltip then return end

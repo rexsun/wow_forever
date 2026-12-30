@@ -18,22 +18,18 @@ local _, ns = ...
 local LR = {}
 ns.LowRank = LR
 
-local function L(cn, en) return ns.L(cn, en) end
+local L = ns.L
 
 LR.GRACE = 2          -- 队友：比更高一级的学习等级再高 2 级才提醒
 LR.BATCH = 4          -- 收到第一个低级技能后等几秒再发（把接连放的几个合成一条）
 LR.MAX_AGE = 600      -- 一直在战斗里发不出去的，10 分钟后作废
 LR.PREFIX = "GIFLR"
 
-LR.SKIP = {
-    -- 治疗：降级省蓝是常规打法
-    ["圣光术"] = true, ["圣光闪现"] = true, ["次级治疗术"] = true, ["治疗术"] = true, ["强效治疗术"] = true, ["快速治疗"] = true,
-    ["恢复"] = true, ["治疗祷言"] = true, ["愈合祷言"] = true, ["苦修"] = true, ["治疗波"] = true, ["次级治疗波"] = true,
-    ["治疗链"] = true, ["激流"] = true, ["治疗之触"] = true, ["愈合"] = true, ["回春术"] = true, ["野性成长"] = true, ["治疗宠物"] = true,
-    -- 法师给低级朋友做吃喝
-    ["造水术"] = true, ["造食术"] = true,
-}
-LR.SKIP_RANK1 = { ["寒冰箭"] = true, ["放逐术"] = true }
+local SKIP = "|圣光术|圣光闪现|次级治疗术|治疗术|强效治疗术|快速治疗|恢复|治疗祷言|愈合祷言|苦修|治疗波|次级治疗波|治疗链|激流|治疗之触|愈合|回春术|野性成长|治疗宠物|造水术|造食术|"
+local SKIP_R1 = "|寒冰箭|放逐术|"
+-- GI-531：目标等级不足（< 法术学习等级 - 10）时暴雪会自动降级施放的单体友方增益
+local TARGET_BUFF = "|奥术智慧|魔法增效|魔法抑制|真言术：韧|真言术：盾|神圣之灵|防护暗影|野性印记|荆棘术|力量祝福|智慧祝福|光明祝福|庇护祝福|保护祝福|牺牲祝福|"
+local sentTgt, sentGuid, sentId
 
 -- ---------- 设置 ----------
 local function ui() ns.db.ui = ns.db.ui or {}; return ns.db.ui end
@@ -65,13 +61,12 @@ function LR.SetParty(v) if ns.db then ui().lowRankP2 = v and true or nil; ui().l
 
 -- ---------- 数据：法术 id → { n, r, ranks = { {r, lv, id, pre}… 按 r 升序 } } ----------
 local index
-local CLASSES = { "Warrior", "Paladin", "Hunter", "Rogue", "Priest", "Shaman", "Mage", "Warlock", "Druid" }
 function LR.Index()
     if index then return index end
     local TN = ns.TrainNow
     if not (TN and TN.Rows) then return nil end
     index = {}
-    for _, cls in ipairs(CLASSES) do
+    for cls in ("Warrior Paladin Hunter Rogue Priest Shaman Mage Warlock Druid"):gmatch("%a+") do
         local byName = {}
         for _, e in ipairs(TN.Rows(cls) or {}) do
             if e.r and e.r > 0 and e.id then
@@ -80,7 +75,7 @@ function LR.Index()
             end
         end
         for n, ranks in pairs(byName) do
-            if #ranks > 1 and not LR.SKIP[n] then
+            if #ranks > 1 and not SKIP:find("|" .. n .. "|", 1, true) then
                 table.sort(ranks, function(a, b) return a.r < b.r end)
                 for _, k in ipairs(ranks) do index[k.id] = { n = n, r = k.r, cls = cls, ranks = ranks } end
             end
@@ -93,7 +88,7 @@ function LR.Info(id)
     local idx = LR.Index()
     local info = idx and id and idx[id]
     if not info then return nil end
-    if info.r == 1 and LR.SKIP_RANK1[info.n] then return nil end
+    if info.r == 1 and SKIP_R1:find("|" .. info.n .. "|", 1, true) then return nil end
     return info
 end
 
@@ -122,16 +117,6 @@ local told = {}       -- [guid .. "|" .. 技能名] = true：这次登录已经�
 local pending = {}    -- [guid] = { name, unit, due, at, list = { {n, r, best, lv}… } }
 LR.told, LR.pending = told, pending
 
-local function now() return GetTime and GetTime() or 0 end
-local function inPvp()
-    if UnitInBattleground and UnitInBattleground("player") then return true end
-    if IsInInstance then
-        local _, t = IsInInstance()
-        if t == "pvp" or t == "arena" then return true end
-    end
-    return false
-end
-local function groupUnit(u) return u == "player" or (type(u) == "string" and (u:match("^party%d+$") or u:match("^raid%d+$"))) end
 local function spellText(id, n)
     local f = GetSpellLink or (C_Spell and C_Spell.GetSpellLink)   -- 11-19 新客户端可能只有 C_Spell.GetSpellLink
     local link = f and f(id)
@@ -139,10 +124,13 @@ local function spellText(id, n)
 end
 
 -- 返回提醒类型（"self" / "mate" / nil），测试用
-function LR.OnCast(unit, spellID)
-    if not LR.On() or not groupUnit(unit) or not UnitGUID then return nil end
+function LR.OnCast(unit, spellID, castGUID)
+    if not LR.On() or not UnitGUID then return nil end
+    if unit ~= "player" and not (type(unit) == "string" and (unit:match("^party%d+$") or unit:match("^raid%d+$"))) then return nil end
     local info = LR.Info(spellID)
-    if not info or inPvp() then return nil end
+    if not info then return nil end
+    if UnitInBattleground and UnitInBattleground("player") then return nil end
+    if IsInInstance then local _, t = IsInInstance(); if t == "pvp" or t == "arena" then return nil end end
     local guid = UnitGUID(unit)
     if not guid then return nil end
     local key = guid .. "|" .. info.n
@@ -151,6 +139,42 @@ function LR.OnCast(unit, spellID)
     if unit == "player" or (UnitIsUnit and UnitIsUnit(unit, "player")) then
         local best = LR.BestKnown(info)
         if not best or best.r <= info.r then return nil end
+        -- GI-531：暴雪对低级目标自动降级的增益施放不误报
+        local matched = castGUID and sentGuid == castGUID
+        if matched and sentId then
+            if sentId == best.id then return nil end
+            local si = LR.Info(sentId)
+            if si and si.n == info.n and si.r > info.r then return nil end
+        end
+        if TARGET_BUFF:find("|" .. info.n .. "|", 1, true) and (best.lv or 0) > 11 then
+            local minLv = best.lv - 10
+            if matched and type(sentTgt) == "string" then
+                local me = (UnitName and UnitName("player") or "")
+                me = me:match("^([^%-]+)") or me
+                local tgt = sentTgt:match("^([^%-]+)") or sentTgt
+                if tgt ~= "" and (me == "" or tgt ~= me) then
+                    local lv
+                    if UnitName and UnitLevel then
+                        local n1, n2 = UnitName("target"), UnitName("mouseover")
+                        if n1 and (n1:match("^([^%-]+)") or n1) == tgt then lv = UnitLevel("target")
+                        elseif n2 and (n2:match("^([^%-]+)") or n2) == tgt then lv = UnitLevel("mouseover")
+                        else
+                            local inR = IsInRaid and IsInRaid()
+                            local pfx, cnt = inR and "raid" or "party", inR and (GetNumGroupMembers and GetNumGroupMembers() or 0) or 4
+                            for i = 1, cnt do
+                                local u = pfx .. i; local n = UnitName(u)
+                                if n and (n:match("^([^%-]+)") or n) == tgt then lv = UnitLevel(u); break end
+                            end
+                        end
+                    end
+                    if not (type(lv) == "number" and lv >= minLv) then return nil end
+                end
+            elseif UnitExists and UnitExists("target") and UnitIsFriend and UnitIsFriend("player", "target")
+                and not (UnitIsUnit and UnitIsUnit("target", "player")) and UnitLevel then
+                local lv = UnitLevel("target")
+                if type(lv) == "number" and lv > 0 and lv < minLv then return nil end
+            end
+        end
         told[key] = true
         ns.Print(string.format(L("你刚才用的 %s 是 %d 级，你已经学会 %d 级了，动作条上的可以换成高级的。",
             "You just cast %s rank %d but you know rank %d. Update your action bar."), spellText(spellID, info.n), info.r, best.r)
@@ -158,6 +182,7 @@ function LR.OnCast(unit, spellID)
         return "self"
     end
 
+    if TARGET_BUFF:find("|" .. info.n .. "|", 1, true) then return nil end
     if not LR.WhisperOn() and not LR.PartyOn() then return nil end
     local lv = UnitLevel and UnitLevel(unit) or 0
     if not lv or lv <= 0 then return nil end
@@ -172,8 +197,9 @@ function LR.OnCast(unit, spellID)
     end
     told[key] = true
     local p = pending[guid]
+    local t0 = GetTime and GetTime() or 0
     if not p then
-        p = { name = full, short = name, at = now(), due = now() + LR.BATCH + math.random(0, 30) / 10, list = {} }
+        p = { name = full, short = name, at = t0, due = t0 + LR.BATCH + math.random(0, 30) / 10, list = {} }
         pending[guid] = p
     end
     table.insert(p.list, { n = info.n, r = info.r, best = best.r, id = spellID })
@@ -188,17 +214,12 @@ local function cut255(msg)
 end
 LR.Cut255 = cut255
 
--- 11-19 发给别人的技能名：对外语言和客户端一样 → 客户端名；对外英文但客户端是中文（数据里只有中文名）→ 技能链接（[名字] 仍是客户端语言，拿不到才退回中文名）
-local function chatSpell(s)
-    if ns.ChatLang() == "en" and ns.clientZh then return spellText(s.id, s.n) end
-    return "【" .. ns.ChatName(s.n, nil, s.id, "spell") .. "】"
-end
 local function spellList(p)
-    local parts = {}
-    local CL = ns.ChatL
+    local parts, CL = {}, ns.ChatL
     for i, s in ipairs(p.list) do
         if i > 3 then break end
-        parts[#parts + 1] = string.format(CL("%s%d级（能学%d级了）", "%s rank %d (rank %d available)"), chatSpell(s), s.r, s.best)
+        local nm = (ns.ChatLang() == "en" and ns.clientZh) and spellText(s.id, s.n) or ("【" .. ns.ChatName(s.n, nil, s.id, "spell") .. "】")
+        parts[#parts + 1] = string.format(CL("%s%d级（能学%d级了）", "%s rank %d (rank %d available)"), nm, s.r, s.best)
     end
     return table.concat(parts, CL("、", ", "))
 end
@@ -214,22 +235,9 @@ function LR.PartyMessage(p)
     return cut255(withTag(string.format(ns.ChatL("%s 刚才用的 %s，记得去训练师学一下、换上新的～", "%s just used %s - time to visit the trainer!"), p.short or p.name, spellList(p))))
 end
 
-local function groupChannel()
-    if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and not (LE_PARTY_CATEGORY_HOME and IsInGroup(LE_PARTY_CATEGORY_HOME)) then return nil end
-    if IsInRaid and IsInRaid() then return "RAID" end
-    if IsInGroup and IsInGroup() then return "PARTY" end
-end
-
-local function claim(guid, list)
-    if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
-    local ch = (IsInRaid and IsInRaid()) and "RAID" or ((IsInGroup and IsInGroup()) and "PARTY" or nil)
-    if not ch then return end
-    for _, s in ipairs(list) do pcall(C_ChatInfo.SendAddonMessage, LR.PREFIX, "C\t" .. guid .. "\t" .. s.n, ch) end
-end
-
 -- 到点的私聊发出去（自己战斗中先压着）
 function LR.Flush(t)
-    t = t or now()
+    t = t or (GetTime and GetTime() or 0)
     local fighting = (UnitAffectingCombat and UnitAffectingCombat("player")) or (InCombatLockdown and InCombatLockdown())
     local sent = 0
     for guid, p in pairs(pending) do
@@ -241,10 +249,13 @@ function LR.Flush(t)
             for _, s in ipairs(p.list) do if not p.claimed or not p.claimed[s.n] then keep[#keep + 1] = s end end
             if #keep > 0 and SendChatMessage then
                 p.list = keep
-                claim(guid, keep)
+                local ch0 = (IsInRaid and IsInRaid()) and "RAID" or ((IsInGroup and IsInGroup()) and "PARTY" or nil)
+                if ch0 and C_ChatInfo and C_ChatInfo.SendAddonMessage then
+                    for _, s in ipairs(keep) do pcall(C_ChatInfo.SendAddonMessage, LR.PREFIX, "C\t" .. guid .. "\t" .. s.n, ch0) end
+                end
                 if LR.WhisperOn() then SendChatMessage(LR.Message(p), "WHISPER", nil, p.name); sent = sent + 1 end
-                local ch = LR.PartyOn() and groupChannel()
-                if ch then SendChatMessage(LR.PartyMessage(p), ch); sent = sent + 1 end
+                local isInst = IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and not (LE_PARTY_CATEGORY_HOME and IsInGroup(LE_PARTY_CATEGORY_HOME))
+                if LR.PartyOn() and ch0 and not isInst then SendChatMessage(LR.PartyMessage(p), ch0); sent = sent + 1 end
             end
         end
     end
@@ -265,6 +276,7 @@ end
 -- ---------- 事件 ----------
 local f = CreateFrame("Frame")
 LR.frame = f
+f:RegisterEvent("UNIT_SPELLCAST_SENT")
 f:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 f:RegisterEvent("CHAT_MSG_ADDON")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -280,10 +292,12 @@ f:SetScript("OnUpdate", function(_, el)
     LR.Flush()
 end)
 f:SetScript("OnEvent", function(_, ev, a1, a2, a3, a4)
-    if ev == "UNIT_SPELLCAST_SUCCEEDED" then
+    if ev == "UNIT_SPELLCAST_SENT" then
+        if a1 == "player" then sentTgt, sentGuid, sentId = a2, a3, a4 end
+    elseif ev == "UNIT_SPELLCAST_SUCCEEDED" then
         -- 经典客户端：unit, castGUID, spellID
         local id = a3 or a2
-        if type(id) == "number" and ns.db then pcall(LR.OnCast, a1, id) end
+        if type(id) == "number" and ns.db then pcall(LR.OnCast, a1, id, type(a2) == "string" and a2 or nil) end
     elseif ev == "CHAT_MSG_ADDON" then
         if a1 == LR.PREFIX then LR.OnClaim(a2, a4) end
     elseif ev == "PLAYER_REGEN_ENABLED" then

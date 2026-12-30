@@ -3,6 +3,7 @@ local Model = {}
 Model.MAX_HISTORY = 50
 Model.MAX_BARS = 32
 Model.MAX_INSTANCES = 128
+Model.MAX_SLOT_WIDTH = 1000
 local function Finite(value)
     return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
@@ -336,6 +337,10 @@ function Model.Validate(db)
         end
         ids[id] = true
         if inst.alignment~=nil and inst.alignment~="LEFT" and inst.alignment~="RIGHT" then return false,"invalid-alignment" end
+        local width=inst.slotWidth
+        if width~=nil and (not Finite(width) or width<0 or width>Model.MAX_SLOT_WIDTH or width%1~=0) then
+            return false,"invalid-slot-width"
+        end
         if inst.expandBarHeight~=nil and type(inst.expandBarHeight)~="boolean" then return false,"invalid-expand-bar-height" end
         if inst.verticalAlignment~=nil and inst.verticalAlignment~="TOP" and inst.verticalAlignment~="CENTER"
             and inst.verticalAlignment~="BOTTOM" then return false,"invalid-vertical-alignment" end

@@ -6,6 +6,8 @@ if not (YUI and YUI.IsForever and S) or S.RaidRules then return end
 local R = { active = {}, native = {}, status = {}, previewOwner = {}, caller = false }
 S.RaidRules = R
 local effects = { tone = 'sfx-sonar-double', bell = 'sfx-bell-bright', alarm = 'sfx-alarm-double' }
+-- 连续点名只用短音效。旧存档中的录音和朗读选择只在读取时回落，保留原设置。
+local effectsOnly = { ['249.1084.fireball'] = true }
 local activeEdges = { cast=true, timer=true, phase=true, derived=true, bossAura=true }
 
 -- Use the same bundled files for preview, queued calls and native aura bindings.
@@ -27,8 +29,10 @@ local function MatchesRecommended(uid, clip)
     return name and S.RaidClips and name == S.RaidClips[uid]
 end
 
+-- 梦境只在确认有法力且本人新获得增益时由机制模块提交，不能预注册第二个声音。
+local dream, raven, pool = '2981.3348.dream', '3052.3490.raven', '3052.3490.pool'
 local function Native(item)
-    return item.source == 'aura' or item.source == 'otherTank'
+    return item.source == 'aura' and item.uid ~= dream or item.source == 'otherTank'
 end
 
 -- 仅限坦克的指令不能被旧职责覆盖或团长、助理全听放宽。
@@ -36,12 +40,26 @@ local function TankOnly(item)
     return item.tankOnly == true or item.source == 'otherTank'
 end
 
+-- 职责明确的行动口令只能缩小受众，团长全听和旧配置都不能扩大。
+local avatar, pulse = '3052.3490.cue1292836', '3052.3484.pulse'
+local function CueRoles(item)
+    if item.raidCue or item.uid == '3052.3484.attunement' or item.uid == '3052.3488.portal' then
+        local roles = item.audioWho or item.who
+        if roles ~= 'ALL' then return roles end
+    end
+end
+
+local function Includes(who, role)
+    return who == 'ALL' or (role == 'T' or role == 'H' or role == 'D') and who:find(role, 1, true) ~= nil
+end
+
 local function Playable(item)
     return item and item.visualOnly ~= true and type(item.voice) == 'string' and item.voice ~= ''
 end
 
 local function Verified(item)
-    return Playable(item) and item.status ~= 'verify' and (Native(item) or activeEdges[item.source])
+    return Playable(item) and item.status ~= 'verify'
+        and (item.source == 'aura' or item.source == 'otherTank' or activeEdges[item.source])
 end
 
 local function Item(uid)
@@ -57,7 +75,9 @@ local function Effective(item, override)
     local enabled = Verified(item) and item.audio == true or false
     if override.enabled ~= nil then enabled = override.enabled end
     local clip = override.clip
-    if not clip or MatchesRecommended(item.uid, clip) then clip = 'native' end
+    if not clip or MatchesRecommended(item.uid, clip) or (effectsOnly[item.uid] and not effects[clip]) then
+        clip = 'native'
+    end
     local defaultTrigger = S.RuleModel:DefaultRaidTrigger(item.uid, item)
     return { enabled = enabled, clip = clip,
         trigger = defaultTrigger and (override.trigger or defaultTrigger), defaultTrigger = defaultTrigger,
@@ -97,10 +117,21 @@ end
 function R:ResolveClip(key)
     local name = commonFiles[key] or (S.RaidClips and S.RaidClips[key])
     if type(key) == 'string' and not commonFiles[key] then
-        local item = Item(key:match('^(.+):removed$') or key)
+        local prepare = key:match('^(.+):prepare$')
+        local item = Item(prepare or key:match('^(.+):removed$') or key)
+        if prepare then
+            name = S.RaidPrepareClips and S.RaidPrepareClips[prepare]
+            if not item or not name then return nil, 'unknown-raid-rule' end
+        end
         -- 旧机制退出目录且不再映射录音时，不要把残留请求降级成提示音。
         if not item and not name then return nil, 'unknown-raid-rule' end
         if item and item.visualOnly == true then return nil, 'raid-source-unavailable' end
+        if name == 'tts' then
+            if not Playable(item) or Native(item) or prepare and not item.prepareOnly then
+                return nil, 'raid-source-unavailable'
+            end
+            return { kind = 'tts', value = item.voice }
+        end
     end
     local assets = YUI.Assets
     local kind, file
@@ -108,7 +139,10 @@ function R:ResolveClip(key)
     local tone = kind == 'file' and { kind = kind, value = file } or nil
     if type(name) == 'string' and name:match('^[^/\\:]+%.ogg$') and assets and assets.Bundle then
         local path = assets:Bundle('voice-default', name)
-        if path then return { kind = 'file', value = path, notificationFallback = tone } end
+        if path then
+            local durations = S.RaidClipDurations
+            return { kind = 'file', value = path, duration = durations and durations[name], notificationFallback = tone }
+        end
     end
     if tone then return tone end
     return nil, 'aura-sound-file-required'
@@ -116,6 +150,10 @@ end
 
 local function Selection(item, clip, removed)
     if item.testTargetAura and clip == 'native' then return { kind = 'system', value = effects.alarm } end
+    if clip == 'native' and not removed and S.RaidClips and S.RaidClips[item.uid] == 'tts' then
+        if not Native(item) then return { kind = 'tts', value = item.voice } end
+        return
+    end
     if clip == 'native' or (removed and commonFiles[clip]) then
         return { kind = 'raidClip', value = removed and item.uid .. ':removed' or item.uid }
     elseif commonFiles[clip] then
@@ -136,7 +174,7 @@ function R:Choices(uid)
     out[1] = { value = 'native', text = loc['sound.center.voiceRecommended'] or item.voice }
     local general = loc['sound.center.general']
     for _, id in ipairs(commonClips) do
-        if commonFiles[id] and not MatchesRecommended(uid, id) then
+        if not effectsOnly[uid] and commonFiles[id] and not MatchesRecommended(uid, id) then
             local label = S:GetEntryLabel(id)
             out[#out+1] = { value = id, text = general and general .. ' · ' .. label or label }
         end
@@ -147,7 +185,10 @@ function R:Choices(uid)
             out[#out + 1] = {value = clip, text = loc[def.labelKey] or def.label}
         end
     end
-    if not Native(item) and S.Runtime and S.Runtime.tts and S.Runtime.tts.api and S.Runtime.tts.api.SpeakText then
+    local prep = S.RaidPrepareClips and S.RaidPrepareClips[uid]
+    local recommendedTTS = S.RaidClips and S.RaidClips[uid] == 'tts' and (not prep or prep == 'tts')
+    if not effectsOnly[uid] and not Native(item) and not recommendedTTS
+        and S.Runtime and S.Runtime.tts and S.Runtime.tts.api and S.Runtime.tts.api.SpeakText then
         out[#out + 1] = {value = 'tts', text = loc['sound.center.tts'] or 'TTS'}
     end
     return out
@@ -170,6 +211,9 @@ function R:PatchMany(changes)
             if old then rows[uid], changed = nil, true end
         else
             if TankOnly(item) and patch.roles ~= nil and patch.roles ~= 'T' then return nil, 'invalid-raid-rule' end
+            if effectsOnly[uid] and patch.clip ~= nil and patch.clip ~= 'native' and not effects[patch.clip] then
+                return nil, 'invalid-raid-rule'
+            end
             local valid, code = S.RuleModel:NormalizeRaidOverrides({[uid]=patch}, nil, self.provider)
             if not valid then return nil, code end
             if not Verified(item) then return nil, 'raid-source-unavailable' end
@@ -216,7 +260,7 @@ end
 -- The extra feed is limited to team signals. Personal targets, auras, tank
 -- handoffs and assigned duties still use the player's own eligibility.
 function R:CanCall(item)
-    if not Verified(item) or TankOnly(item) or item.personal or item.requiresAssignment then return false end
+    if not Verified(item) or TankOnly(item) or CueRoles(item) or item.personal or item.requiresAssignment then return false end
     local source, edge = item.source, item.edge
     return source == 'cast' and edge ~= 'firstOrPersonal' or source == 'timer' or source == 'bossAura'
         or source == 'phase' or source == 'derived' and
@@ -225,18 +269,30 @@ end
 
 local function Accepts(item, row, ctx, caller)
     if TankOnly(item) then return ctx.role == 'T' end
-    local who, role = row.roles, ctx.role
-    return who == 'ALL' or (role == 'T' or role == 'H' or role == 'D') and who:find(role, 1, true) ~= nil
-        or caller and R:CanCall(item)
+    local limit = CueRoles(item)
+    if limit and not Includes(limit, ctx.role) then return false end
+    return Includes(row.roles, ctx.role) or caller and R:CanCall(item)
+end
+
+-- 原生句柄自行播放，没有命中回执。仅明确没有接管时才允许公开事件兜底。
+local function NativeOwns(item)
+    if not item.testTargetAura and item.uid ~= raven and item.uid ~= pool then return false end
+    local state = R.status[item.uid]
+    return state and (state.registered > 0 or state.issue == 'aura-sound-removal-failed'
+        or state.issue == 'aura-sound-conflict')
+end
+
+local function EventOwner(item)
+    local owner = item and R.active[item.uid]
+    if not owner or owner.item ~= item or item.visualOnly or item.prepareOnly then return end
+    if owner.prepareOnly and (item.uid ~= pulse or not owner.prepared) then return end
+    -- 渡鸦锁定与原生光束是不同事件。原生接管时仍需放行锁定的短警音。
+    if item.uid ~= raven and NativeOwns(item) then return end
+    return owner
 end
 
 function R:WantsEvent(item)
-    local owner = self.active[item.uid]
-    if item.testTargetAura then
-        local state = self.status[item.uid]
-        if state and state.registered > 0 then return false end
-    end
-    return owner ~= nil and owner.item == item and item.visualOnly ~= true
+    return EventOwner(item) ~= nil
 end
 
 local function AddNative(requests, members, item, row, unit, event, file, channel, overridden)
@@ -358,17 +414,26 @@ function R:PublishAuras(_, desired, registrations, same)
 end
 
 local function CompileEvents(active, boss, ctx, rows, caller, watching)
+    watching = not not watching
     for _, item in ipairs(boss.items) do
-        if (not watching or item.raidWide) and not Native(item) and Verified(item) then
-            local row = Effective(item, rows[item.uid] or {})
-            if row.enabled and Accepts(item, row, ctx, caller) then
+        if (not watching or item.raidWide) and (not Native(item) or item.uid == raven or item.uid == pool)
+            and Verified(item) then
+            local override = rows[item.uid]
+            local row = Effective(item, override or {})
+            -- 化身只有输出接现场转火。坦克可另接准备小怪，不放宽玩家自选职责。
+            local accepted = Accepts(item, row, ctx, caller)
+            local prepareOnly = not accepted and not watching and ctx.prepare and ctx.prepare[item.uid]
+                and (item.uid == pulse and not (override and override.roles)
+                    or item.uid == avatar and ctx.role == 'T' and (not override or not override.roles
+                        or Includes(override.roles, ctx.role))) or false
+            if row.enabled and (accepted or prepareOnly) then
                 local old = R.active[item.uid]
                 if old and old.epoch == ctx.epoch and old.clip == row.clip and old.item == item
-                    and old.throttle == row.throttle then
+                    and old.throttle == row.throttle and old.prepareOnly == prepareOnly and old.watching == watching then
                     active[item.uid] = old
                 else
-                    active[item.uid] = {item=item, epoch=ctx.epoch, clip=row.clip,
-                        throttle=row.throttle, sound=Selection(item,row.clip)}
+                    active[item.uid] = {item=item, epoch=ctx.epoch, clip=row.clip, watching=watching,
+                        throttle=row.throttle, sound=Selection(item,row.clip), prepareOnly=prepareOnly}
                 end
             end
         end
@@ -458,6 +523,7 @@ end
 
 function R:ReplaceActive(active, stopPreview)
     local playback = S.Runtime and S.Runtime.playback
+    if not next(active) then self.lastRaidCue = nil end
     if playback and (stopPreview or next(self.active)) then
         -- Retire the entire batch before the shared queue can start another cue.
         playback:Hold(self)
@@ -486,7 +552,7 @@ end
 function R:Quarantine()
     local runtime, active = S.Runtime, self.active
     self.context, self.nativeContext, self.resumePending, self.caller = nil, nil, nil, false
-    self.active, self.native, self.status = {}, {}, {}
+    self.active, self.native, self.status, self.lastRaidCue = {}, {}, {}, nil
     local playback = runtime and runtime.playback
     if playback then
         pcall(playback.Hold, playback, self)
@@ -513,33 +579,176 @@ end
 
 function R:SetContext(ctx, rankOnly)
     local caller = self.caller
+    if not ctx or not self.context or ctx.epoch ~= self.context.epoch or ctx.dead ~= self.context.dead then
+        self.lastRaidCue = nil
+    end
     self.context = ctx
     self:Refresh(rankOnly)
     if self.caller ~= caller and YUI.Event then YUI.Event:Emit('YUI_SOUND_BINDING_STATUS_CHANGED') end
 end
 
+-- 票据只属于一次团本申请。按原票据判断限频，旧请求失败不会解除新请求的限频。
+local Ticket = {}
+local PREPARE, IMMEDIATE, PERSONAL = 1, 2, 3
+local function SubmitCue(owner, slot, key, sound, lock, advance)
+    local now, last = GetTime(), owner[slot]
+    if last and last.nextAt and not last.failure and now < last.nextAt then return false, 'throttled' end
+    local item = owner.item
+    local personal = item.personal or item.uid == raven or item.uid == pool
+    local priority = personal and PERSONAL or (advance or item.source == 'timer') and PREPARE or IMMEDIATE
+    -- 限制最晚起播，不截断已经播放的录音。打断类可在施法入口再收紧。
+    local ticket = setmetatable({lock=lock, raidPriority=priority, at=now, startBefore=now+1.5}, Ticket)
+    local ok, why = S:Submit(owner, key, sound, nil, nil, ticket)
+    if not ok then return ok, why end
+    if ticket.failure then return false, ticket.failure end
+    R.lastRaidCue = ticket
+    if owner.throttle > 0 and owner[slot] == last then
+        ticket.nextAt = now + owner.throttle
+        owner[slot] = ticket
+    end
+    return true, why, ticket
+end
+
+function R:CancelPending(ticket)
+    if getmetatable(ticket) ~= Ticket then return false end
+    local playback = S.Runtime and S.Runtime.playback
+    return playback and playback:CancelPending(ticket) or false
+end
+
+-- 现场接管时只认本次预告。还在排队就让位给现场，不停止已经开始的声音。
+function R:ConsumeAdvance(ticket)
+    if getmetatable(ticket) ~= Ticket or ticket.failure or ticket.consumed then return false end
+    if not ticket.started then
+        self:CancelPending(ticket)
+        return false
+    end
+    -- 同场战复可能重建 owner，已起播的事实仍有效。调用方只在原战斗和对应轮次持有票据。
+    ticket.consumed = true
+    return true
+end
+
 -- A nearby unconfirmed long cast may request only this shared warning sound.
 -- Keep it on the normal owner, channel and throttle, never the spoken order.
 local warningTone = { kind = 'system', value = effects.alarm }
-function R:Notify(item, edge)
-    local owner = item and self.active[item.uid]
-    if not owner or owner.item ~= item or item.visualOnly == true or not owner.sound
-        or not (S.Runtime and S.Runtime.active and S.Submit) then return false end
+local hitTone = { kind = 'system', value = effects.tone }
+-- 只借用同一句“快躲开”的现有录音，队列归属、音量和开关仍由本次施法决定。
+local avoidPair = { kind = 'raidClip', value = '3052.3488.rain' }
+
+-- 两次公开确认必须带同一个追击标识。排队、失败或退回音效均不认作已播整句。
+local function RavenCue(owner, edge, round)
+    local native = NativeOwns(owner.item)
+    if edge == 'lock' then
+        if not round then return false end
+        local prior = owner.lockTicket
+        if prior and prior.lock == round and not prior.failure then return false, 'throttled' end
+        if prior then R:CancelPending(prior) end
+        local sound = native and (effects[owner.clip] and owner.sound or warningTone) or owner.sound
+        local ok, why, ticket = SubmitCue(owner, 'lockTicket', raven .. ':lock', sound, round)
+        if ticket then ticket.warning = native end
+        if ok then owner.lockTicket = ticket end
+        return ok, why, ticket
+    end
+    if edge ~= 'hit' and edge ~= 'aura' then return false end
+    local lock = owner.lockTicket
+    local same = lock and round and lock.lock == round
+    if same and not lock.started then R:CancelPending(lock) end
+    if native then return false end
+    local short = same and lock.fileStarted and not lock.warning and not lock.failure and not effects[owner.clip]
+    return SubmitCue(owner, 'cueTicket', raven, short and hitTone or owner.sound)
+end
+
+-- 通用预警与现场语音独立，避免把治疗自选的现场口令提前播给全团。
+-- 专项语音仍共用单项设置。保留手选朗读，缺失映射不自动朗读。
+local function PreparationClip(owner)
+    if owner.clip == 'tts' or (owner.item.raidCue and owner.clip ~= 'native') then return owner.clip end
+    return S.RaidPrepareClips and S.RaidPrepareClips[owner.item.uid]
+end
+
+-- 预告只占空闲通道，不挤占个人应对，也不使用现场提醒的限频槽。
+function R:CanPrepare(item)
+    local owner, ctx = item and self.active[item.uid], self.context
+    if not (owner and owner.item == item and owner.sound and item.source == 'cast'
+        and not item.visualOnly and ctx and not ctx.dead and ctx.prepare and ctx.prepare[item.uid]) then return false end
+    local clip = PreparationClip(owner)
+    if not clip then return false end
+    if clip ~= 'tts' then return true end
+    local tts = S.Runtime and S.Runtime.tts
+    return tts and tts.api and tts.api.SpeakText ~= nil
+end
+
+-- 给更紧急的声音让位，时间轴只在仍来得及的情况下重新检查。
+function R:PreparationDelay(now)
+    local playback = S.Runtime and S.Runtime.playback
+    local last = self.lastRaidCue
+    local gap = last and not last.failure and last.started and (last.startedAt or last.at) + 1.5 - now
+    if gap and gap > 0 then return math.max(.1, gap) end
+    if playback and (playback.busy or playback.pumping or next(playback.owners) or #playback.queue > 0) then return .65 end
+end
+
+function R:Prepare(item, text)
+    local runtime = S.Runtime
+    if not (self:CanPrepare(item) and runtime and runtime.active and runtime.playback and S.Submit) then return false end
+    local owner = self.active[item.uid]
+    local now = GetTime()
+    if self:PreparationDelay(now) then return false, 'throttled' end
+    local key, sound = item.uid .. ':prepare', owner.sound
+    if PreparationClip(owner) == 'tts' then
+        if type(text) ~= 'string' or text == '' then return false end
+        sound = {kind='tts', value=text}
+    elseif not item.prepareOnly and (owner.clip == 'native' or not item.raidCue) then
+        sound = {kind='raidClip', value=key}
+    end
+    local ticket = setmetatable({prepare=true, at=now, raidPriority=PREPARE}, Ticket)
+    local ok, why = S:Submit(owner, key, sound, nil, nil, ticket)
+    if not ok or ticket.failure then return false, ticket.failure or why end
+    if not ticket.started then
+        self:CancelPending(ticket)
+        return false, 'throttled'
+    end
+    if not item.prepareOnly and not (item.uid == avatar and owner.prepareOnly) then owner.prepared = ticket end
+    self.lastRaidCue = ticket
+    return true, why, ticket
+end
+
+local function CloseToPreparation(owner)
+    local ticket = owner.prepared
+    if not ticket then return false end
+    owner.prepared = nil
+    local now = GetTime()
+    if ticket.failure or ticket.fileStarted == false or now < ticket.at or now - ticket.at > 6 then return false end
+    if ticket.finishedAt then return now - ticket.finishedAt < 2, true end
+    -- 朗读请求成功不代表实际出声。只在收到本句开头的书签后视为正在播。
+    local busy = S.Runtime.playback.busy
+    local speech = S.Runtime.tts and S.Runtime.tts.receipt
+    local playing = busy and busy.ticket == ticket and (ticket.fileStarted
+        or speech and speech.token == busy.token and speech.id ~= nil)
+    return playing, playing
+end
+function R:Notify(item, edge, round, mode)
+    local owner = EventOwner(item)
+    if not (owner and owner.sound and S.Runtime and S.Runtime.active and S.Submit) then return false end
+    if item.uid == raven then return RavenCue(owner, edge, round) end
+    if edge == 'avoidPair' and (item.uid == '2981.3341.cue1288388' or item.uid == '2981.3341.cue1293989') then
+        return SubmitCue(owner, 'cueTicket', item.uid, effects[owner.clip] and owner.sound or avoidPair)
+    end
     -- The encounter runtime confirms and correlates alternate public casts
     -- (e.g. Deep Breath and Putrefaction) with their primary edge.
     local candidate = edge == 'novaTone' and item.uid == '249.1084.nova'
     -- 笼罩落地只响警示音。共用声音开关、职责和队列，单独限频，不重读准备口令。
     if edge == 'success' and item.uid == '3052.3490.veil' then
-        local now = GetTime()
-        if owner.nextImpact and now < owner.nextImpact then return false, 'throttled' end
-        local ok, why = S:Submit(owner, item.uid .. ':impact', warningTone)
-        if ok then owner.nextImpact = now + owner.throttle end
-        return ok, why
+        return SubmitCue(owner, 'impactTicket', item.uid .. ':impact', warningTone)
     end
     if not candidate and edge ~= item.source and not (edge == 'cast' and item.castIDs and #item.castIDs > 0) then return false end
-    local now = GetTime()
-    if owner.nextAt and now < owner.nextAt then return false, 'throttled' end
-    local ok, why = S:Submit(owner, item.uid, candidate and warningTone or owner.sound)
-    if ok and owner.throttle > 0 then owner.nextAt = now + owner.throttle end
-    return ok, why
+    local nova = item.uid == '3052.3485.passion' and owner.clip == 'native'
+    local advance = mode == 'advance' or mode == 'novaQuiet' or mode == 'novaWarning'
+    if advance and (nova and mode == 'novaQuiet' or self:PreparationDelay(GetTime())) then return false, 'throttled' end
+    local close, heard
+    if edge == 'cast' then close, heard = CloseToPreparation(owner) end
+    if owner.prepareOnly then
+        -- 非治疗只接通用团伤的确认音，绝不播放治疗专属口令。
+        if not heard then return false end
+        close = true
+    end
+    local short = candidate or close or nova and mode == 'novaWarning'
+    return SubmitCue(owner, 'cueTicket', item.uid, short and warningTone or owner.sound, nil, advance)
 end

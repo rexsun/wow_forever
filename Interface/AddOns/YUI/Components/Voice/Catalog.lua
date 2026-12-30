@@ -11,7 +11,7 @@ S.voicePacks = S.voicePacks or {}
 S.voicePackMetadata = S.voicePackMetadata or {}
 -- Discovery metadata does not register recordings or change playback preferences.
 S.knownVoicePacks = {
-    ['yui.default'] = { names={enUS='Yanxi',zhCN='言汐',zhTW='言汐'},
+    ['yui.default'] = { names={enUS='Yanxi 2.0',zhCN='言汐 2.0',zhTW='言汐 2.0'},
         icon=136183, author='阿言', language='zhCN', listOrder=1 },
     wyjjdb = { names={enUS='忘忧景久',zhCN='忘忧景久',zhTW='忘憂景久'}, icon=134229, author='忘忧景久',language='zhCN',
         recommendClients={mainline=true,wrath=true,mists=true},
@@ -719,20 +719,27 @@ function S:GetEntries(options)
     options=options or {}
     local rows={}
     local query=string.lower(options.query or "")
-    local client=options.client or Client()
+    local activeClient=Client()
+    local client=options.client or activeClient
     for id,entry in pairs(self.entries) do
         local label=self:GetEntryLabel(id,options.language)
+        local raidGroup=client==activeClient and entry.raidGroup or nil
         local classMatch=not options.class or options.class=="all"
-              or options.class=='events' and entry.categories and entry.categories.events
-            or options.class=='buffs' and entry.categories and entry.categories.buffs or options.class=="general" and entry.class==nil or entry.class==options.class
-          local specMatch=options.class=='events' and (not options.spec or entry.eventGroup==options.spec)
-              or options.class~='events' and (options.class=='buffs' or not options.spec or entry.spec==nil or entry.spec==options.spec)
+            or options.class=='raid' and raidGroup~=nil
+            or options.class=='events' and entry.categories and entry.categories.events
+            or options.class=='buffs' and entry.categories and entry.categories.buffs
+            or options.class=="general" and entry.class==nil or entry.class==options.class
+        local specMatch=not options.spec or options.class=='buffs'
+            or options.class=='raid' and raidGroup==options.spec
+            or options.class=='events' and entry.eventGroup==options.spec
+            or options.class~='raid' and options.class~='events' and (not entry.spec or entry.spec==options.spec)
         if entry.clients[client] and not (client == 'forever' and entry.foreverLegacy)
             and not entry.factionPart and not entry.retired and classMatch and specMatch
             and (query=="" or string.find(string.lower(label),query,1,true)) then
             local icon=entry.icon
             if type(icon)=="table" then icon=icon[client] end
-              rows[#rows+1]={id=id,name=label,icon=icon,class=entry.class,spec=entry.spec,listOrder=entry.listOrder,categories=entry.categories,eventGroup=entry.eventGroup}
+            rows[#rows+1]={id=id,name=label,icon=icon,class=entry.class,spec=entry.spec,listOrder=entry.listOrder,
+                categories=entry.categories,eventGroup=entry.eventGroup,raidGroup=raidGroup}
         end
     end
     for id,group in pairs(self.factionVoices or {}) do

@@ -1,6 +1,50 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
+-- YUI-Notes-Record: yactionbar-128|forever|3c65332a7380ab7b7d985b377c3aba4e38cb979da5247b6c5afd0582b45f404c
+    {
+        version = "yactionbar-128",
+        date = "2026-12-30",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：职业条 猎人可切换追踪，右键取消当前猎人追踪。",
+                "新增：职业条 可为主副手选择武器油、磨刀石或平衡石，并查看强化剩余时间。",
+                "新增：装备条 根据所在区域或当前目标提示更换饰品，可设为仅团本提醒。",
+                "优化：消耗品条 显示药剂剩余时间，可隐藏职业条已显示的武器强化。",
+                "新增：物品条 消耗品和装备可分别设置展开方向与按钮大小。",
+                "新增：装备条 可分别设置装备方案名称和饰品装等的字体、位置和颜色。",
+                "优化：布局编辑器 可按名称或分类查找动作条和锚定对象，工具栏可让出屏幕顶部。",
+                "修复：职业条 未学会双持时可能显示不适用的副手强化。",
+            },
+            enUS = {
+                "Added: Class Bar lets hunters switch tracking and right-click to cancel it.",
+                "Added: Class Bar lets you select oils, sharpening stones or weightstones for each weapon and check buff timers.",
+                "Added: Equipment Bar suggests trinket swaps for your location or target, with a raids-only option.",
+                "Improved: Consumables Bar shows elixir timers and can hide weapon buffs already on the Class Bar.",
+                "Added: Item Bars let you set flyout direction and button size separately for consumables and gear.",
+                "Added: Equipment Bar lets you style and position gear set names and trinket item levels separately.",
+                "Improved: Layout Editor lets you search bars and anchors by name or category and move the toolbar out of the way.",
+                "Fixed: Class Bar could offer off-hand weapon buffs before you learned Dual Wield.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yactionbar-128|mainline|b90c377cce65681d8202a6fd3ed7c9bc71feebffe052c4aef9135baae4b540b8
+    {
+        version = "yactionbar-128",
+        date = "2026-12-30",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "优化：布局编辑器 可按名称或分类查找动作条和锚定对象，工具栏可让出屏幕顶部。",
+                "修复：外观设置 材质选择未生效时，预览与实际效果不一致。",
+            },
+            enUS = {
+                "Improved: Layout Editor lets you search bars and anchors by name or category and move the toolbar out of the way.",
+                "Fixed: Appearance could preview a texture even when the selection did not take effect.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yactionbar-127|forever|90263ccec106f7a402f8940826203f87bd95641930de9b66842c3be668631177
     {
         version = "yactionbar-127",
@@ -304,11 +348,10 @@ CL:Register("yactionbar", {
         },
     },
 -- YUI-Notes-Record: yactionbar-118|mainline|7a644f1dff492ea5df5b6674d93126401304c95d46cbd8539c6a786d9514769a
--- YUI-Notes-Record: yactionbar-118|forever|7627ed35dc7c0c204988e8894bdd61213303d6d25aa77bb541efa65420dfca89
     {
         version = "yactionbar-118",
         date = "2026-11-13",
-        clients = { "Retail", "Forever" },
+        clients = { "Retail" },
         content = {
             zhCN = {
                 "修复动作条图标偶尔消失或残留旧图标的问题。",
@@ -317,20 +360,6 @@ CL:Register("yactionbar", {
             enUS = {
                 "Fixed action bar icons occasionally disappearing or displaying an outdated image.",
                 "Fixed macro names and cooldown displays failing to update when actions change.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-117|mainline|319992e04187267d2ad10cd9c480185c574ba79a7a72344c1d7a8cc54b2826d2
-    {
-        version = "yactionbar-117",
-        date = "2026-11-13",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated compatibility with newer YUI addons.",
             },
         },
     },

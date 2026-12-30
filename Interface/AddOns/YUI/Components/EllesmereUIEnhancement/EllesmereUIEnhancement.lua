@@ -75,6 +75,9 @@ local DEFAULTS = {
     damageMeterMythicReset = true,
     damageMeterRaidPrompt = true,
     damageMeterDungeonPrompt = false,
+    damageMeterThemeCorners = true,
+    damageMeterBossOnly = YUI.IsForever == true,
+    damageMeterBossRaidOnly = YUI.IsForever == true,
     tabFontSize = 13,
     characterDetailFontSize = DEFAULT_CHARACTER_DETAIL_FONT_SIZE,
     merchantItemNameFontSize = DEFAULT_MERCHANT_ITEM_NAME_FONT_SIZE,
@@ -113,6 +116,7 @@ local runtime = {
     isForever = YUI.IsForever == true,
     foreverStatsBoxes = setmetatable({}, { __mode = "k" }),
     hotkeys = YUI._EllesmereUIHotkeys,
+    meterCorners = YUI._EllesmereUIDamageMeterCorners,
     questTrackerScroll = YUI._EllesmereUIQuestTrackerScroll,
     questAutomation = YUI._EllesmereUIQuestAutomation,
     enabled = false,
@@ -177,6 +181,11 @@ runtime.NormalizeDamageMeterConfig = function(db)
     db.damageMeterMythicReset = db.damageMeterMythicReset ~= false
     db.damageMeterRaidPrompt = db.damageMeterRaidPrompt ~= false
     db.damageMeterDungeonPrompt = db.damageMeterDungeonPrompt == true
+    db.damageMeterThemeCorners = db.damageMeterThemeCorners ~= false
+    if runtime.isForever then
+        db.damageMeterBossOnly = db.damageMeterBossOnly ~= false
+        db.damageMeterBossRaidOnly = db.damageMeterBossRaidOnly ~= false
+    end
     db.damageMeterSmartReset = nil
 end
 
@@ -3072,6 +3081,157 @@ local RELEVANT_ADDONS = {
     Auctionator = true,
 }
 
+-- 按实际进入的副本判断。野外团队和无法确认的场景均不启用团本限定功能。
+function runtime.GetDamageMeterInstanceType()
+    if type(_G.IsInInstance) ~= "function" then return end
+    local ok, inside, kind = pcall(_G.IsInInstance)
+    if not ok or IsSecretValue(inside) or IsSecretValue(kind) then return end
+    if inside == true and type(kind) == "string" then return kind end
+end
+
+-- 只接管无限服片段按钮的鼠标点击。原按钮保留图标、悬停和脚本，关闭时隐藏自有点击层。
+do
+    local overlays = setmetatable({}, { __mode = "k" })
+    local hookedMeter
+
+    local function GetMeter()
+        local ui = _G.EllesmereUI
+        if type(ui) ~= "table" or type(ui._ModuleNS) ~= "table" then return end
+        local meter = ui._ModuleNS.EllesmereUIDamageMeters
+        if type(meter) == "table" and type(meter._windows) == "table" and type(meter.ApplySegmentSelection) == "function"
+            and type(ui.ShowContextMenu) == "function" and type(ui.ContextMenuOwner) == "function"
+            and type(ui.CloseContextMenu) == "function" and Enum and Enum.DamageMeterSessionType
+            and C_DamageMeter and type(C_DamageMeter.GetAvailableCombatSessions) == "function" then
+            return meter, ui
+        end
+    end
+
+    local function CloseOwnedMenu(button)
+        local ui = _G.EllesmereUI
+        if ui and ui.ContextMenuOwner and ui.CloseContextMenu and ui.ContextMenuOwner() == button then
+            ui.CloseContextMenu()
+        end
+    end
+
+    local function ShowBossMenu(button)
+        local window = button.window
+        if not window or window.curDMType == "threat" then return true end
+        local meter, ui = GetMeter()
+        if not meter then return false end
+        if ui.HideWidgetTooltip then ui.HideWidgetTooltip() end
+        if ui.ContextMenuOwner() == button then
+            ui.CloseContextMenu()
+            return true
+        end
+
+        local sessions = C_DamageMeter.GetAvailableCombatSessions()
+        if IsSecretValue(sessions) or type(sessions) ~= "table" then return false end
+        local classicLook = meter.DMForever and meter.DMForever()
+        local timerColor = classicLook and meter.DM_FV and meter.DM_FV.tan
+        local timerFormat = "%s    %d:%02d"
+        if timerColor or ui.GetAccentColor then
+            local r, g, b
+            if timerColor then r, g, b = timerColor.r, timerColor.g, timerColor.b
+            else r, g, b = ui.GetAccentColor() end
+            local tint = ("|cff%02x%02x%02x"):format(math.floor(r*255), math.floor(g*255), math.floor(b*255))
+            timerFormat = "%s    " .. tint .. "%d:%02d|r"
+        end
+        local items = {}
+        local function AddEntry(text, sessionType, id)
+            items[#items + 1] = {
+                text = text, noLoc = id ~= nil,
+                isActive = window.curSessionID == id and (id ~= nil or window.curSession == sessionType),
+                onClick = function()
+                    if button.window == window and window.curDMType ~= "threat" then
+                        meter.ApplySegmentSelection(window, sessionType, id)
+                    end
+                end,
+            }
+        end
+        -- 从最新记录往前找满 20 场，再恢复原菜单顺序。同名的多次尝试按各自 ID 选择。
+        for i = #sessions, 1, -1 do
+            local session = sessions[i]
+            if not IsSecretValue(session) and type(session) == "table" then
+                local name, id = session.name, session.sessionID
+                if not IsSecretValue(name) and type(name) == "string" and name:sub(1, 3) == "(!)"
+                    and not IsSecretValue(id) and type(id) == "number" then
+                    local seconds = session.durationSeconds
+                    if not IsSecretValue(seconds) and type(seconds) == "number" then
+                        name = timerFormat:format(name, math.floor(seconds / 60), math.floor(seconds % 60))
+                    end
+                    AddEntry(name, nil, id)
+                    if #items == 20 then break end
+                end
+            end
+        end
+        for i = 1, math.floor(#items / 2) do
+            local other = #items + 1 - i
+            items[i], items[other] = items[other], items[i]
+        end
+        if #items > 0 then items[#items + 1] = "---" end
+        AddEntry("Current", Enum.DamageMeterSessionType.Current)
+        AddEntry("Overall", Enum.DamageMeterSessionType.Overall)
+        ui.ShowContextMenu(button, items, {
+            above = true, fontKey = "damageMeters",
+            look = classicLook and "meterForever" or "meter",
+        })
+        return true
+    end
+
+    local function OnClick(button, ...)
+        local ok, shown = pcall(ShowBossMenu, button)
+        if ok and shown then return end
+        local parent = button:GetParent()
+        local original = parent:GetScript("OnClick")
+        if original then original(parent, ...) end
+    end
+
+    function runtime.SyncBossSegments(inRaid)
+        if not runtime.isForever then return end
+        local enabled = runtime.enabled and runtime.config.damageMeterBossOnly
+        if enabled and runtime.config.damageMeterBossRaidOnly then
+            if inRaid == nil then inRaid = runtime.GetDamageMeterInstanceType() == "raid" end
+            enabled = inRaid
+        end
+        local meter = enabled and GetMeter()
+        runtime.bossSegmentsPending = meter and IsInCombat() or false
+        for parent, button in pairs(overlays) do
+            local window = button.window
+            if window and (not meter or meter._windows[window.idx] ~= window or window.segmentBtn ~= parent) then
+                button.window = nil
+                button:Hide()
+                CloseOwnedMenu(button)
+            end
+        end
+        if not meter or runtime.bossSegmentsPending or not (GUI2 and GUI2.CreateButtonFrame) then return end
+        -- 首次创建、增减窗口和切换配置都会重新登记窗口，避免轮询或依赖登录时序。
+        local security = YUI.API and YUI.API.Security
+        if hookedMeter ~= meter and security and security.SafeHook and meter.RegisterDMUnlock then
+            if security.SafeHook("EllesmereUIEnhancement.Segments", meter, "RegisterDMUnlock", function()
+                if runtime.enabled and runtime.config.damageMeterBossOnly then runtime.SyncBossSegments() end
+            end) then hookedMeter = meter end
+        end
+        for _, window in ipairs(meter._windows) do
+            local parent = window.segmentBtn
+            if parent and not IsForbidden(parent) and not IsProtectedObject(parent) then
+                local button = overlays[parent]
+                if not button then
+                    button = GUI2:CreateButtonFrame(parent, {
+                        allPoints = true, clicks = "LeftButtonUp", onClick = OnClick,
+                    })
+                    button:SetMouseMotionEnabled(false)
+                    button:HookScript("OnHide", CloseOwnedMenu)
+                    overlays[parent] = button
+                end
+                if button.window ~= window then
+                    button.window = window
+                    button:Show()
+                end
+            end
+        end
+    end
+end
+
 runtime.CanSmartResetDamageMeter = function()
     return runtime.enabled
         and runtime.config
@@ -3099,12 +3259,10 @@ end
 
 eventOwner.OnDamageMeterWorldReady = function(_, isInitialLogin, isReloadingUi)
     runtime.HideDamageMeterPrompt()
-    if not runtime.CanSmartResetDamageMeter() then return end
-    if type(_G.IsInInstance) ~= "function" then return end
-
-    local ok, inInstance, instanceType = pcall(_G.IsInInstance)
-    if not ok or IsSecretValue(inInstance) or IsSecretValue(instanceType) then return end
-    if inInstance ~= true then return end
+    if not runtime.enabled then return end
+    local instanceType = runtime.GetDamageMeterInstanceType()
+    runtime.SyncBossSegments(instanceType == "raid")
+    if not instanceType or not runtime.CanSmartResetDamageMeter() then return end
     local promptKey
     if instanceType == "raid" then
         promptKey = "damageMeterRaidPrompt"
@@ -3159,17 +3317,24 @@ local function AttachEvents()
     if runtime.eventsAttached or not (Event and type(Event.On) == "function") then return end
     runtime.eventsAttached = true
     Event:On("ADDON_LOADED", function(_, addonName)
+        if addonName == "EllesmereUIDamageMeters" then runtime.SyncBossSegments() end
+        if runtime.meterCorners and (addonName == "EllesmereUIDamageMeters"
+            or (runtime.isForever and addonName == "EllesmereUIForeverEssentials")) then
+            runtime.meterCorners:Refresh()
+        end
         if RELEVANT_ADDONS[addonName] then
             TryAttachHooks()
             ScheduleRefresh()
         end
     end, eventOwner, { moduleId = MODULE_ID, traceName = "EllesmereUIEnhancement:ADDON_LOADED" })
     Event:On("PLAYER_REGEN_ENABLED", function()
+        if runtime.meterCorners and runtime.meterCorners.pending then runtime.meterCorners:Refresh() end
         if runtime.restorePending then
             runtime.restorePending = false
             RestoreAll()
             if not runtime.enabled then DetachEvents() end
         elseif runtime.enabled then
+            if runtime.bossSegmentsPending then runtime.SyncBossSegments() end
             ScheduleRefresh()
         end
     end, eventOwner, {
@@ -3234,11 +3399,13 @@ end
 function Enhancement:SetEnabled(value, config)
     runtime.config = NormalizeConfig(type(config) == "table" and config or runtime.config or GetDB())
     local enabled = value == true
+    if runtime.meterCorners then runtime.meterCorners:SetEnabled(enabled and runtime.config.damageMeterThemeCorners) end
     if runtime.hotkeys then runtime.hotkeys:SetEnabled(enabled, runtime.config) end
     if runtime.questTrackerScroll then runtime.questTrackerScroll:SetEnabled(enabled, runtime.config) end
     if runtime.questAutomation then runtime.questAutomation:SetEnabled(enabled) end
     if runtime.enabled == enabled then
         if enabled then
+            runtime.SyncBossSegments()
             RegisterAppearanceOverride()
             RefreshSharedAppearance()
             ScheduleRefresh()
@@ -3247,6 +3414,7 @@ function Enhancement:SetEnabled(value, config)
     end
 
     runtime.enabled = enabled
+    runtime.SyncBossSegments()
     if enabled then
         runtime.restorePending = false
         RegisterAppearanceOverride()
@@ -3275,6 +3443,8 @@ end
 
 function Enhancement:Refresh(config)
     runtime.config = NormalizeConfig(type(config) == "table" and config or GetDB())
+    if runtime.meterCorners then runtime.meterCorners:SetEnabled(runtime.enabled and runtime.config.damageMeterThemeCorners) end
+    runtime.SyncBossSegments()
     if runtime.hotkeys then runtime.hotkeys:SetEnabled(runtime.enabled, runtime.config) end
     if runtime.questTrackerScroll then runtime.questTrackerScroll:SetEnabled(runtime.enabled, runtime.config) end
     if runtime.questAutomation then runtime.questAutomation:SetEnabled(runtime.enabled) end
@@ -3681,7 +3851,50 @@ function Feature:GetOptions()
             },
         },
     }
+    options[#options + 1] = {
+        type = "checkbox",
+        label = T("settings.damage_meter.theme_corners", runtime.isForever
+            and "职业图标和进度条跟随主题圆角（含仇恨统计）" or "职业图标和进度条跟随主题圆角"),
+        tooltip = T("settings.damage_meter.theme_corners.tooltip", runtime.isForever
+            and "同时应用于伤害统计和独立仇恨统计。职业图标、宠物图标和进度条各自显示圆角。仅适用于 EUI 自定义风格，保留细线、已有行圆角和可见的自定义边框。切回直角或关闭后恢复原外观。"
+            or "仅适用于 EUI 自定义风格。圆角主题下，图标和进度条各自显示圆角。使用细线、行圆角或可见的自定义边框时保留原样。切回直角或关闭后恢复原外观。"),
+        width = 456,
+        get = function() return db.damageMeterThemeCorners ~= false end,
+        set = function(value)
+            db.damageMeterThemeCorners = value == true
+            if runtime.meterCorners then runtime.meterCorners:SetEnabled(runtime.enabled and db.damageMeterThemeCorners) end
+        end,
+    }
     if runtime.isForever then
+        options[#options + 1] = {
+            type = "row",
+            gap = SETTINGS_FIELD_GAP,
+            children = {
+                {
+                    type = "checkbox",
+                    label = T("settings.damage_meter.boss_only", "只显示 BOSS 片段"),
+                    tooltip = T("settings.damage_meter.boss_only.tooltip", "从游戏仍保留的记录中筛选带 (!) 的首领战，最多显示最近 20 场。保留当前和总体，不影响统计或重置。"),
+                    width = SETTINGS_FIELD_WIDTH,
+                    get = function() return db.damageMeterBossOnly == true end,
+                    set = function(value)
+                        db.damageMeterBossOnly = value == true
+                        RefreshSettings(self, true)
+                    end,
+                },
+                {
+                    type = "checkbox",
+                    label = T("settings.damage_meter.boss_raid_only", "仅限团本"),
+                    tooltip = T("settings.damage_meter.boss_raid_only.tooltip", "只在团队副本内筛选 BOSS 片段。离开团本后恢复原菜单。取消勾选后，所有场景都筛选 BOSS 片段。"),
+                    width = SETTINGS_FIELD_WIDTH,
+                    disabled = not db.damageMeterBossOnly,
+                    get = function() return db.damageMeterBossRaidOnly == true end,
+                    set = function(value)
+                        db.damageMeterBossRaidOnly = value == true
+                        RefreshSettings(self)
+                    end,
+                },
+            },
+        }
         options[#options + 1] = {
             type = "divider",
             label = T("settings.section.quest_tracker", "任务追踪器"),

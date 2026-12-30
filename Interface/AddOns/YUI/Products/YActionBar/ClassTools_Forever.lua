@@ -24,7 +24,7 @@ for index, key in ipairs(Tools.manaGemKeys) do Tools.manaGemSlot[key] = index en
 
 Tools.buttonKeys = {
     mageTools = { "scroll", "intellect", "armor", "water", "bread", unpack(Tools.manaGemKeys) },
-    aspects = { "aspect1", "aspect2", "aspect3", "aspect4", "aspect5", "aspect6", "aspect7", "aspect8", "trueshotAura", "pet", "ammo" },
+    aspects = { "aspect1", "aspect2", "aspect3", "aspect4", "aspect5", "aspect6", "aspect7", "aspect8", "trueshotAura", "tracking", "pet", "ammo" },
     totems = { "summon", "earth", "fire", "water", "air", "recall", "imbue", "shield" },
     warlockTools = { "demon", "soulLink", "healthstone", "soulstone", "firestone", "spellstone", "armor", "ritual" },
     rogueTools = { "mainhand", "mainhandStone", "offhand", "offhandStone" }, priestTools = { "fortitude", "spirit", "shadow", "innerfire" },
@@ -34,6 +34,21 @@ Tools.buttonKeys = {
 }
 table.insert(Tools.buttonKeys.mageTools, "teleport")
 table.insert(Tools.buttonKeys.mageTools, "portal")
+-- Forever 1.60.1.71619, Dual Wield (118). The Shaman row also present in
+-- client data is not a learnable Forever skill. Actual gear gates visibility.
+local DUAL_WIELD = { warriorTools=true, aspects=true, rogueTools=true }
+local function UnsupportedOffhand(id, key)
+    return key == "offhandStone" and not DUAL_WIELD[id]
+end
+
+-- Keep the existing Rogue keys and interleaved order, including saved bindings.
+for _, id in pairs(Tools.classes) do
+    if id ~= "rogueTools" then
+        local keys = Tools.buttonKeys[id]
+        keys[#keys + 1] = "mainhandStone"
+        if DUAL_WIELD[id] then keys[#keys + 1] = "offhandStone" end
+    end
+end
 local LEGACY_FIELDS = { scroll = "mageScroll", intellect = "mageIntellect", armor = "mageArmor" }
 
 function Tools:GetManaGemCount(config)
@@ -117,7 +132,7 @@ function Tools:GetClassToken(id)
     for class, candidate in pairs(self.classes) do if candidate == id then return class end end
 end
 
-local ADDED_AFTER = { ammo="pet", soulLink="demon", mainhandStone="mainhand", offhandStone="offhand", firestone="soulstone", spellstone="firestone" }
+local ADDED_AFTER = { tracking="trueshotAura", ammo="pet", soulLink="demon", mainhandStone="mainhand", offhandStone="offhand", firestone="soulstone", spellstone="firestone" }
 
 function Tools:GetButtonOrder(id, config)
     local defaults, result, seen = self.buttonKeys[id] or {}, {}, {}
@@ -149,7 +164,7 @@ end
 
 function Tools:GetButtonLabel(id, key)
     if id == "paladinBlessings" then return YUI.Locale:Get("YActionBar")["class_tools.blessing_" .. key] end
-    if not self:IsClassBar(id) or not key then return end
+    if not self:IsClassBar(id) or not key or UnsupportedOffhand(id, key) then return end
     local locale = YUI.Locale:Get("YActionBar")
     local slot = id == "mageTools" and self.manaGemSlot[key]
     if slot and slot > 1 then return locale["class_tools.manaGem"] .. " " .. slot end
@@ -164,6 +179,7 @@ function Tools:GetButtonLabel(id, key)
 end
 
 function Tools:IsButtonEnabled(id, key, config)
+    if UnsupportedOffhand(id, key) then return false end
     if id == "paladinBlessings" then return true end
     config = config or self:GetConfig(id) or {}
     local slot = id == "mageTools" and self.manaGemSlot[key]
@@ -178,7 +194,7 @@ function Tools:IsButtonEnabled(id, key, config)
 end
 
 function Tools:SetButtonEnabled(id, key, enabled)
-    if id == "paladinBlessings" then return false end
+    if id == "paladinBlessings" or UnsupportedOffhand(id, key) then return false end
     local db = YAB:GetDB()
     local config = db.specialBars and db.specialBars[id]
     if not (config and self:IsClassBar(id)) then return false end
@@ -342,10 +358,12 @@ function Tools:BeginDrag(button, id, candidates, rows)
 
     self:CancelDrag()
     local preview = YAB.ClassToolData and YAB.ClassToolData.preview[id]
+    local catalog = YAB.ClassToolData and YAB.ClassToolData.catalog and YAB.ClassToolData.catalog[id]
     local spell = preview and preview[key]
     local info = spell and YUI.API.Spell.GetInfo(spell)
     local security = YUI.API.Security
-    local texture = info and (security.SafeNumber(info.originalIconID) or security.SafeNumber(info.iconID))
+    local texture = catalog and catalog[key] and catalog[key].previewIcon
+        or info and (security.SafeNumber(info.originalIconID) or security.SafeNumber(info.iconID))
     local drag = { source = button, id = id, members = members, displayed = displayed }
     if not reorder:Begin(self, button, ordered, {
         texture = texture or 134400,

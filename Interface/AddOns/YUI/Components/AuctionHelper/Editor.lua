@@ -38,6 +38,7 @@ local function RegisterAppearance(frame, heading, role)
         blizzardWindow = "auctionhouse",
         themeProvider = GetAppearanceTheme,
         heading = heading,
+        nativeBorderOverflow = true,
         role = role,
     })
 end
@@ -62,14 +63,37 @@ local function CreateText(parent, text, size, color, justify)
     return label
 end
 
+local function ControlSkin()
+    return Appearance:Resolve(GetAppearanceTheme(), { blizzardWindow = "auctionhouse" })
+end
+
+local function StyleField(field)
+    if YUI.IsForever and YUI.AuctionHelperControls then
+        return YUI.AuctionHelperControls:Field(field, ControlSkin)
+    end
+    return field
+end
+
+local function CreateDropdown(parent, options)
+    return StyleField(GUI2.Form:CreateDropdown(parent, options))
+end
+
+local function CreateEditBox(parent, options)
+    return StyleField(GUI2.Form:CreateEditBox(parent, options))
+end
+
 local function CreateButton(parent, text, width, onClick, tone)
-    return GUI2.Form:CreateButton(parent, {
+    local options = {
         text = text,
         width = width,
         height = 26,
         tone = tone or "default",
         onClick = onClick,
-    })
+    }
+    if YUI.IsForever and YUI.AuctionHelperControls then
+        return YUI.AuctionHelperControls:Button(parent, options, ControlSkin)
+    end
+    return GUI2.Form:CreateButton(parent, options)
 end
 
 local function ResolveItemIcon(itemID)
@@ -110,9 +134,6 @@ end
 
 local function StyleItemTag(label)
     label.gui2ColorKey = nil
-    if label.SetFont and GUI2.Fonts and GUI2.Fonts.normal then
-        label:SetFont(GUI2.Fonts.normal, 12, "OUTLINE")
-    end
     if label.SetShadowOffset then label:SetShadowOffset(1, -1) end
     if label.SetTextColor then label:SetTextColor(1, 0.82, 0) end
     if label.SetWordWrap then label:SetWordWrap(false) end
@@ -126,8 +147,27 @@ local function ResolveRuntimeItemTag(item)
     local text = type(item.tag) == "string" and item.tag
         or (tagKey and L[tagKey])
         or ""
-    if isEnglish and #text > 6 then text = text:sub(1, 6) end
     return text
+end
+
+local function SetPreviewTag(label, value, db)
+    local config = Editor.config
+    if config and config.applyTagFont then
+        config.applyTagFont(label, db or config.getDB(), value)
+    else
+        label:SetText(value)
+    end
+end
+
+function Editor:RefreshTagFonts(db)
+    if not self.window or not self.window:IsShown() or not self.config or not self.config.applyTagFont then return end
+    db = db or self.config.getDB()
+    for _, entry in ipairs(self.itemButtons or {}) do
+        self.config.applyTagFont(entry.tag, db)
+    end
+    if self.previewTag and self.itemEditorPanel:IsShown() then
+        self.config.applyTagFont(self.previewTag, db)
+    end
 end
 
 local function AttachItemTooltip(frame, itemIDProvider)
@@ -595,11 +635,44 @@ local function ShowDeleteConfirm(config, profileID, onDone)
     remove:SetPoint("BOTTOMRIGHT", -20, 18)
 end
 
-local function ShowNewProfileDialog(config, onDone)
+local function QuickItemLabel(item)
+    local id = item.ids[1]
+    local name = ResolveItemNameAndQuality(id)
+    local tag = ResolveRuntimeItemTag(item)
+    return ("|T%s:18:18|t %s"):format(ResolveItemIcon(id), name or (tag ~= "" and tag) or tostring(id))
+end
+
+local function CanQuickAdd(request)
+    if Editor.window and Editor.window:IsShown() then
+        Notify(L["forever.quick.editing"])
+        return false
+    end
+    if request and request.config.getDB() ~= request.db then
+        Notify(L["editor.error.generic"])
+        return false
+    end
+    return true
+end
+
+-- 两种快捷添加弹窗各建一次。关闭时释放目录、物品和回调，只保留控件。
+local function ReuseQuickModal(panel)
+    function panel:Close()
+        local anchor = GUI2.DropdownFrame and GUI2.DropdownFrame.anchor
+        if anchor and (anchor == self.lists or anchor == self.categories) then
+            GUI2:CloseDropdown(false)
+        end
+        self.request = nil
+        if self.nameEdit then self.nameEdit:ClearFocus() end
+        self:HideModal()
+    end
+    GUI2:EnableEscapeClose(panel, panel.Close)
+end
+
+local function BuildNewProfileDialog(quick)
     local panel = CreateModal(430, 238, L["profiles.new_title"])
     local nameLabel = CreateText(panel, L["profiles.name"])
     nameLabel:SetPoint("TOPLEFT", 24, -58)
-    local nameEdit = GUI2.Form:CreateEditBox(panel, {
+    local nameEdit = CreateEditBox(panel, {
         width = 382,
         height = 28,
         text = L["profiles.new_default_name"],
@@ -610,40 +683,56 @@ local function ShowNewProfileDialog(config, onDone)
     local sourceLabel = CreateText(panel, L["profiles.source"])
     sourceLabel:SetPoint("TOPLEFT", 24, -120)
     local sourceOptions = {}
-    for _, official in ipairs(Profiles:GetOfficialProfiles()) do
+    local blank = Profiles.blankTemplate
+    if blank then
+        sourceOptions[1] = { text = L[blank.nameKey], value = blank.id }
+    end
+    if not quick then
+        for _, official in ipairs(Profiles:GetOfficialProfiles()) do
+            sourceOptions[#sourceOptions + 1] = {
+                text = string.format(
+                    L["profiles.source.official"],
+                    Profiles:GetProfileName(official, L)
+                ),
+                value = official.id,
+            }
+        end
         sourceOptions[#sourceOptions + 1] = {
-            text = string.format(
-                L["profiles.source.official"],
-                Profiles:GetProfileName(official, L)
-            ),
-            value = official.id,
+            text = L["profiles.source.current"],
+            value = "current",
         }
     end
-    sourceOptions[#sourceOptions + 1] = {
-        text = L["profiles.source.current"],
-        value = "current",
-    }
     local source = sourceOptions[1].value
-    local sourceDropdown = GUI2.Form:CreateDropdown(panel, {
+    local sourceDropdown = CreateDropdown(panel, {
         width = 382,
         value = source,
         options = sourceOptions,
         onChange = function(_, value)
-            source = value
+            if not quick then source = value end
         end,
     })
     sourceDropdown:SetPoint("TOPLEFT", 24, -142)
+    if quick then
+        sourceDropdown:SetDisabled(true)
+        panel.nameEdit, panel.sourceLabel = nameEdit, sourceLabel
+        sourceLabel:SetWidth(382)
+        sourceLabel:SetWordWrap(false)
+        ReuseQuickModal(panel)
+    end
 
     local cancel = CreateButton(panel, L["common.cancel"], 100, function()
         panel:Close()
     end)
     cancel:SetPoint("BOTTOMRIGHT", -130, 18)
-    local create = CreateButton(panel, L["common.create"], 100, function()
+    local function CreateProfile()
+        local request = panel.request
+        local config = request.config
         local profile, code = Profiles:Create(
             config.getDB(),
             nameEdit:GetText(),
             source,
-            config.getDefaultName()
+            config.getDefaultName(),
+            request.item
         )
         if not profile then
             Notify(code == "invalid_name"
@@ -652,20 +741,111 @@ local function ShowNewProfileDialog(config, onDone)
             return
         end
         panel:Close()
+        if quick then
+            Editor:FinishQuickAdd(config, profile)
+            return
+        end
         RefreshRuntime(config)
-        if onDone then onDone(profile) end
+        if request.onDone then request.onDone(profile, blank and source == blank.id) end
+    end
+    local create = CreateButton(panel, L["common.create"], 100, function()
+        if YUI.IsForever then
+            if modalStack[#modalStack] ~= panel then return end
+            if quick and not CanQuickAdd(panel.request) then return end
+            if not Profiles:NormalizeProfileName(nameEdit:GetText()) then
+                Notify(L["profiles.error.invalid_name"])
+                return
+            end
+        end
+        -- 确认新建时才处理旧草稿，取消新建不会提前保存或切换。
+        if YUI.IsForever and Editor.window and Editor.window:IsShown() then
+            Editor:ConfirmProfileSwitch(CreateProfile)
+        else
+            CreateProfile()
+        end
     end, "warning")
     create:SetPoint("BOTTOMRIGHT", -20, 18)
     nameEdit:SetScript("OnEnterPressed", function()
         create:Click()
     end)
+    return panel
+end
+
+local function ShowNewProfileDialog(config, onDone)
+    local panel = BuildNewProfileDialog(false)
+    panel.request = { config = config, onDone = onDone }
+end
+
+local function BuildQuickAddDialog()
+    local panel = CreateModal(392, 230, L["forever.quick.title"])
+    ReuseQuickModal(panel)
+    panel.itemLabel = CreateText(panel, "", "font.size.md", "color.text.primary", "CENTER")
+    panel.itemLabel:SetPoint("TOP", 0, -43)
+    panel.itemLabel:SetWidth(344)
+    panel.itemLabel:SetWordWrap(false)
+
+    local listLabel = CreateText(panel, L["forever.view.custom"])
+    listLabel:SetPoint("TOPLEFT", 24, -70)
+    local categoryLabel = CreateText(panel, L["editor.tabs_categories"])
+    categoryLabel:SetPoint("TOPLEFT", 24, -123)
+    panel.lists = CreateDropdown(panel, {
+        width = 344, height = 26,
+        options = function() return panel.request and panel.request.lists or {} end,
+        onChange = function(_, id) panel:SelectList(id) end,
+    })
+    panel.lists:SetPoint("TOPLEFT", 24, -88)
+    panel.categories = CreateDropdown(panel, {
+        width = 344, height = 26,
+        options = function() return panel.request and panel.request.categories or {} end,
+        placeholder = L["forever.quick.empty"],
+    })
+    panel.categories:SetPoint("TOPLEFT", 24, -141)
+    local cancel = CreateButton(panel, L["common.cancel"], 100, function() panel:Close() end)
+    cancel:SetPoint("BOTTOMRIGHT", -130, 18)
+    panel.add = CreateButton(panel, L["common.add"], 100, function()
+        local request = panel.request
+        if not request or not CanQuickAdd(request) then return end
+        local target = request.categories[panel.categories:GetValue()]
+        if not target then return end
+        local added, code = Profiles:AppendQuickItem(request.db, request.profile, target.category, request.item)
+        if not added then
+            if code == "duplicate" then Notify(L["forever.quick.duplicate"])
+            elseif code == "full" then Notify(L["forever.quick.full"])
+            else panel:Close(); Notify(L["editor.error.generic"]) end
+            return
+        end
+        panel:Close()
+        Editor:FinishQuickAdd(request.config)
+    end, "warning")
+    panel.add:SetPoint("BOTTOMRIGHT", -20, 18)
+
+    function panel:SelectList(id)
+        local request = self.request
+        if not request then return end
+        local profile = request.byID[id]
+        if not profile then return end
+        request.profile = profile
+        local options = {}
+        for _, tab in ipairs(profile.tabs) do
+            local tabName = Profiles:ResolveText(tab, "name", "nameKey", L)
+            for _, category in ipairs(tab.categories) do
+                local name = Profiles:ResolveText(category, "name", "nameKey", L)
+                options[#options + 1] = { value = #options + 1, text = tabName .. " / " .. name, category = category }
+            end
+        end
+        request.categories = options
+        self.categories:SetValue(#options > 0 and 1 or nil, { silent = true, force = true })
+        self.categories:SetDisabled(#options < 2)
+        self.add:SetDisabled(#options == 0)
+    end
+    return panel
 end
 
 local function CreateMultilineEdit(parent, width, height)
     local scroll = GUI2:CreateScrollFrame(parent)
     scroll:SetSize(width, height)
     scroll:EnableMouseWheel(true)
-    local edit = GUI2.Form:CreateEditBox(scroll, {
+    local edit = CreateEditBox(scroll, {
         width = width - 22,
         height = height,
         text = "",
@@ -775,12 +955,17 @@ function Editor:CreateSettingsSection(parent, config, yPos)
         if remove then remove:SetDisabled(official) end
         if edit then edit:SetDisabled(official) end
     end
-    local dropdown = GUI2.Form:CreateDropdown(parent, {
+    local dropdown = CreateDropdown(parent, {
         width = 272,
         height = 28,
         value = catalog and catalog.activeId,
         options = function() return GetProfileOptions(config) end,
-        onChange = function(_, value)
+        onChange = function(control, value)
+            if YUI.IsForever and self.window and self.window:IsShown() then
+                control:SetValue(self.profileID, true)
+                self:RequestProfileSwitch(value)
+                return
+            end
             local profile = Profiles:Select(
                 config.getDB(),
                 value,
@@ -809,6 +994,7 @@ function Editor:CreateSettingsSection(parent, config, yPos)
     end, "danger")
     remove:SetPoint("TOPLEFT", 14, yPos)
     local create = CreateButton(parent, L["common.new"], 86, function()
+        if YUI.IsForever then return self:NewCustom(config) end
         ShowNewProfileDialog(config, RefreshDropdown)
     end)
     create:SetPoint("LEFT", remove, "RIGHT", 7, 0)
@@ -989,7 +1175,7 @@ function Editor:AddTab()
     local panel = CreateModal(430, 286, L["editor.add_tab"])
     local nameLabel = CreateText(panel, L["editor.tab_name"])
     nameLabel:SetPoint("TOPLEFT", 24, -58)
-    local name = GUI2.Form:CreateEditBox(panel, {
+    local name = CreateEditBox(panel, {
         width = 382, height = 28, text = L["editor.new_tab_name"], autoFocus = true,
     })
     name:SetPoint("TOPLEFT", 24, -80)
@@ -1027,7 +1213,7 @@ function Editor:AddCategory()
     local panel = CreateModal(430, 238, L["editor.add_category"])
     local nameLabel = CreateText(panel, L["editor.category_name"])
     nameLabel:SetPoint("TOPLEFT", 24, -58)
-    local name = GUI2.Form:CreateEditBox(panel, {
+    local name = CreateEditBox(panel, {
         width = 382, height = 28, text = L["editor.new_category_name"], autoFocus = true,
     })
     name:SetPoint("TOPLEFT", 24, -80)
@@ -1070,6 +1256,8 @@ end
 
 function Editor:HideItemEditor()
     self.itemEditorGeneration = (self.itemEditorGeneration or 0) + 1
+    self.previewTag = nil
+    self.getPendingItemSave = nil
     if self.itemEditorPanel then self.itemEditorPanel:Hide() end
 end
 
@@ -1104,6 +1292,7 @@ function Editor:OpenItemDialog(category, selection)
     local previewTag = CreateText(previewButton, "", 12, "color.text.accent", "CENTER")
     previewTag:SetPoint("TOP", 0, -2)
     StyleItemTag(previewTag)
+    self.previewTag = previewTag
     local previewTitle = CreateText(
         previewPanel,
         L["editor.item_preview"],
@@ -1119,7 +1308,7 @@ function Editor:OpenItemDialog(category, selection)
 
     local primaryLabel = CreateText(content, L["editor.primary_item_id"], "font.size.xs", "color.text.secondary")
     primaryLabel:SetPoint("TOPLEFT", 0, -88)
-    local primary = GUI2.Form:CreateEditBox(content, {
+    local primary = CreateEditBox(content, {
         width = 276,
         height = 28,
         text = editing and tostring(item.ids[1]) or "",
@@ -1133,7 +1322,7 @@ function Editor:OpenItemDialog(category, selection)
     tagLabel:SetPoint("TOPLEFT", 0, -152)
     local tagHint = CreateText(content, L["editor.short_tag_hint"], "font.size.xs", "color.text.muted", "RIGHT")
     tagHint:SetPoint("TOPRIGHT", 0, -152)
-    local tag = GUI2.Form:CreateEditBox(content, {
+    local tag = CreateEditBox(content, {
         width = 276,
         height = 28,
         text = editing and Profiles:ResolveText(item, "tag", "tagKey", L) or "",
@@ -1144,7 +1333,7 @@ function Editor:OpenItemDialog(category, selection)
     otherLabel:SetPoint("TOPLEFT", 0, -216)
     local otherHint = CreateText(content, L["editor.other_quality_hint"], "font.size.xs", "color.text.muted", "RIGHT")
     otherHint:SetPoint("TOPRIGHT", 0, -216)
-    local other = GUI2.Form:CreateEditBox(content, {
+    local other = CreateEditBox(content, {
         width = 276,
         height = 28,
         text = editing and OtherIDsText(item.ids) or "",
@@ -1155,11 +1344,13 @@ function Editor:OpenItemDialog(category, selection)
     otherPreview:SetSize(276, 76)
     otherPreview:SetPoint("TOPLEFT", 0, -274)
 
+    local function RefreshPreviewTag()
+        SetPreviewTag(previewTag, tag:GetText():match("^%s*(.-)%s*$"))
+    end
     local function RenderPreviews(requestLoad)
         local primaryID = math.floor(tonumber(primary:GetText()) or 0)
         local primaryTexture, primaryFound = ResolveItemIcon(primaryID)
         previewButton:SetIcon(primaryTexture)
-        previewTag:SetText(tag:GetText():match("^%s*(.-)%s*$"))
         local itemName, itemQuality = ResolveItemNameAndQuality(primaryID)
         previewValue:SetText(itemName or (primaryID > 0 and tostring(primaryID) or L["editor.primary_item_id"]))
         previewQualityBadge:ClearAllPoints()
@@ -1214,8 +1405,9 @@ function Editor:OpenItemDialog(category, selection)
         end
     end
     primary:HookScript("OnTextChanged", function() RenderPreviews(true) end)
-    tag:HookScript("OnTextChanged", function() RenderPreviews(false) end)
+    tag:HookScript("OnTextChanged", RefreshPreviewTag)
     other:HookScript("OnTextChanged", function() RenderPreviews(true) end)
+    RefreshPreviewTag()
     RenderPreviews(true)
 
     local function ReadItemValues()
@@ -1251,6 +1443,16 @@ function Editor:OpenItemDialog(category, selection)
         end
         self:MarkDirty()
         return true
+    end
+
+    -- 物品输入框尚未写入方案草稿，切换时才比对，避免每次输入都刷新草稿。
+    if YUI.IsForever then
+        local initialID, initialTag, initialOther = primary:GetText(), tag:GetText(), other:GetText()
+        self.getPendingItemSave = function()
+            if primary:GetText() ~= initialID or tag:GetText() ~= initialTag or other:GetText() ~= initialOther then
+                return ApplyItemValues
+            end
+        end
     end
 
     local cancel = CreateButton(content, L["common.cancel"], 100, function()
@@ -1539,7 +1741,7 @@ function Editor:RefreshRight()
     local initialName = target.name
     local initialNameKey = target.nameKey
     local initialDisplayName = Profiles:ResolveText(target, "name", "nameKey", L)
-    local name = GUI2.Form:CreateEditBox(panel, {
+    local name = CreateEditBox(panel, {
         width = isCategory and 240 or 280,
         height = 28,
         text = initialDisplayName,
@@ -1629,6 +1831,7 @@ function Editor:RefreshRight()
     grid:SetPoint("TOPRIGHT", 0, -186)
     grid:SetHeight(150)
 
+    local tagDB = self.config.getDB()
     local y = 0
     for rowIndex, row in ipairs(target.rows) do
         local currentRowIndex = rowIndex
@@ -1648,15 +1851,17 @@ function Editor:RefreshRight()
             button:SetPoint("TOPLEFT", x, y)
             local tag = CreateText(
                 button,
-                ResolveRuntimeItemTag(item),
+                "",
                 12,
                 "color.text.accent",
                 "CENTER"
             )
             tag:SetPoint("TOP", 0, -2)
             StyleItemTag(tag)
+            SetPreviewTag(tag, ResolveRuntimeItemTag(item), tagDB)
             self.itemButtons[#self.itemButtons + 1] = {
                 button = button,
+                tag = tag,
                 rowIndex = currentRowIndex,
                 itemIndex = currentItemIndex,
             }
@@ -1761,14 +1966,15 @@ function Editor:RefreshWindowActions()
     actions.cancel:SetText(readOnly and L["common.close"] or L["common.cancel"])
 end
 
-function Editor:LoadProfile(profile)
+function Editor:LoadProfile(profile, selectFirstCategory)
     if not profile then return false end
+    self.quickCreated = nil
     self.profileID = profile.id
     self.readOnly = Profiles:IsOfficial(profile)
     self.draft = Profiles:Copy(profile)
     self.cleanDraft = Profiles:Copy(profile)
     self.selectedTab = 1
-    self.selectedCategory = nil
+    self.selectedCategory = selectFirstCategory and 1 or nil
     self.selectedItem = nil
     self.expandedTabs = { [1] = true }
     self.openGeneration = (self.openGeneration or 0) + 1
@@ -1809,8 +2015,13 @@ end
 function Editor:RequestProfileSwitch(profileID)
     if not profileID or profileID == self.profileID then return end
     self:RefreshEditorProfileDropdown(self.profileID)
-    if not self.dirty then
-        self:SwitchProfile(profileID)
+    self:ConfirmProfileSwitch(function() self:SwitchProfile(profileID) end)
+end
+
+function Editor:ConfirmProfileSwitch(onConfirmed)
+    local saveItem = self.getPendingItemSave and self.getPendingItemSave()
+    if not self.dirty and not saveItem then
+        onConfirmed()
         return
     end
 
@@ -1827,15 +2038,23 @@ function Editor:RequestProfileSwitch(profileID)
     message:SetHeight(44)
     message:SetWordWrap(true)
     local save = CreateButton(panel, L["editor.save_switch"], 126, function()
+        local hadItem = saveItem ~= nil
+        if saveItem then
+            if not saveItem() then return end
+            saveItem = nil
+            self:HideItemEditor()
+        end
         if self:Save(true) then
             panel:Close()
-            self:SwitchProfile(profileID)
+            onConfirmed()
+        elseif hadItem then
+            self:RefreshRight()
         end
     end, "warning")
     save:SetPoint("BOTTOMLEFT", 20, 18)
     local discardButton = CreateButton(panel, L["editor.discard"], 126, function()
         panel:Close()
-        self:SwitchProfile(profileID)
+        onConfirmed()
     end, "danger")
     discardButton:SetPoint("BOTTOM", 0, 18)
     local cancel = CreateButton(panel, L["common.cancel"], 126, function()
@@ -1863,6 +2082,10 @@ function Editor:Save(suppressRefresh)
     self.cleanDraft = Profiles:Copy(profile)
     self:SetDirtyState(false)
     if not suppressRefresh then
+        if self.quickCreated then
+            Profiles:Select(self.config.getDB(), self.profileID, self.config.getDefaultName())
+            self.quickCreated = nil
+        end
         RefreshRuntime(self.config)
         if self.RefreshSettings then self:RefreshSettings() end
     end
@@ -1874,7 +2097,7 @@ function Editor:RenameProfile()
     local panel = CreateModal(430, 190, L["profiles.rename_title"])
     local label = CreateText(panel, L["profiles.name"])
     label:SetPoint("TOPLEFT", 24, -58)
-    local edit = GUI2.Form:CreateEditBox(panel, {
+    local edit = CreateEditBox(panel, {
         width = 382,
         height = 28,
         text = self.draft.name,
@@ -1908,6 +2131,7 @@ function Editor:RenameProfile()
 end
 
 function Editor:CreateProfile()
+    if YUI.IsForever then return self:NewCustom(self.config) end
     if self.dirty and not self:Save() then return end
     ShowNewProfileDialog(self.config, function()
         if self.RefreshSettings then self:RefreshSettings() end
@@ -2018,7 +2242,7 @@ function Editor:BuildWindow()
         self:Close()
     end)
     close:SetPoint("TOPRIGHT", -14, -14)
-    local profileDropdown = GUI2.Form:CreateDropdown(window, {
+    local profileDropdown = CreateDropdown(window, {
         width = 220,
         height = 28,
         options = function() return GetProfileOptions(self.config) end,
@@ -2178,12 +2402,95 @@ function Editor:FinishOpen(openGeneration)
     return true
 end
 
-function Editor:Open(config)
+local function OpenProfile(self, config, profile, selectFirstCategory)
     self.config = config
-    local profile = Profiles:GetActive(config.getDB(), config.getDefaultName())
-    if not profile then return end
     if not self.window then self:BuildWindow() end
     self.window:ShowModal()
     self:RestoreEscapeCapture()
-    self:LoadProfile(profile)
+    self:LoadProfile(profile, selectFirstCategory)
+end
+
+function Editor:NewCustom(config)
+    if not YUI.IsForever or #modalStack > 0 then return false end
+    ShowNewProfileDialog(config, function(profile, blank)
+        if self.RefreshSettings then self:RefreshSettings() end
+        OpenProfile(self, config, profile, blank)
+    end)
+    return true
+end
+
+function Editor:FinishQuickAdd(config, created)
+    if config.onQuickAdded then config.onQuickAdded() end
+    Notify(L["forever.quick.added"])
+    if created then
+        -- 新清单先在编辑器中打开，玩家明确保存并使用时才切换侧栏。
+        OpenProfile(self, config, created, true)
+        self.quickCreated = true
+    end
+end
+
+function Editor:CancelQuickAdd()
+    local closed = false
+    if self.quickNewPanel and self.quickNewPanel.request then
+        self.quickNewPanel:Close()
+        closed = true
+    end
+    if self.quickAddPanel and self.quickAddPanel.request then
+        self.quickAddPanel:Close()
+        closed = true
+    end
+    return closed
+end
+
+function Editor:QuickAdd(config, item)
+    if not YUI.IsForever or not CanQuickAdd() or #modalStack > 0 then return false end
+    local copy = Profiles:QuickItem(item)
+    if not copy then return false end
+    local db = config.getDB()
+    if not db then return false end
+    local request = { config = config, db = db, item = copy }
+    local catalog = db.shoppingProfiles
+    local profiles = catalog and catalog.profiles
+    if not profiles or #profiles == 0 then
+        local panel = self.quickNewPanel
+        if panel then
+            panel.nameEdit:SetValue(L["profiles.new_default_name"], true)
+            panel:ShowModal()
+        else
+            panel = BuildNewProfileDialog(true)
+            self.quickNewPanel = panel
+        end
+        panel.request = request
+        panel.sourceLabel:SetText(L["profiles.source.blank"] .. "   " .. QuickItemLabel(copy))
+        panel.nameEdit:SetFocus()
+        return true
+    end
+
+    local panel = self.quickAddPanel
+    if panel then
+        panel:ShowModal()
+    else
+        panel = BuildQuickAddDialog()
+        self.quickAddPanel = panel
+    end
+    request.lists, request.byID = {}, {}
+    for i, profile in ipairs(profiles) do
+        request.lists[i] = { text = profile.name, value = profile.id }
+        request.byID[profile.id] = profile
+    end
+    local id = request.byID[catalog.activeId] and catalog.activeId or profiles[1].id
+    panel.request = request
+    panel.itemLabel:SetText(QuickItemLabel(copy))
+    panel.lists:SetValue(id, { silent = true, force = true })
+    panel.lists:SetDisabled(#profiles == 1)
+    panel:SelectList(id)
+    return true
+end
+
+function Editor:Open(config)
+    local alreadyOpen = YUI.IsForever and self.window and self.window:IsShown()
+    if alreadyOpen and (self.quickCreated or self.dirty or (self.getPendingItemSave and self.getPendingItemSave())) then return end
+    local profile = Profiles:GetActive(config.getDB(), config.getDefaultName())
+    if not profile or (alreadyOpen and self.profileID == profile.id) then return end
+    OpenProfile(self, config, profile)
 end

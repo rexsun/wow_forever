@@ -170,6 +170,33 @@ function P.TrackAnchorDependency(entry, name)
         dependents[name][entry.id] = true
     end
 end
+
+-- Follow requested anchors (including temporary fallbacks) without resolving
+-- providers, walking every placement chain or building a second reverse index.
+function P.GetBlockedAnchorNames(source)
+    local name = source.nameIndexName
+    if not name or name == "UIParent" then return {} end
+    local blocked = { [name] = true }
+    if not dependents[name] then return blocked end
+    local queue = { name }
+    local index = 1
+    while index <= #queue do
+        local list = dependents[queue[index]]
+        if list then
+            for id in pairs(list) do
+                local entry = Layout.frames[id]
+                local child = entry and entry.nameIndexName
+                if child and child ~= "UIParent" and not blocked[child] then
+                    blocked[child] = true
+                    queue[#queue + 1] = child
+                end
+            end
+        end
+        index = index + 1
+    end
+    return blocked
+end
+
 local function CaptureAnchorDefinition(entry)
     local frame = P.ResolveEntryFrame(entry)
     if not Usable(frame) or not frame.GetName then return end

@@ -474,6 +474,9 @@ function DesignerUI:ToggleSpecializationPicker()
     local sections = Designer:GetSpecializationSections()
     if type(sections) ~= "table" then return end
     EnsureSpecializationPickerCapacity(picker, sections)
+    if self.AnchorToolbarPopup then
+        self:AnchorToolbarPopup(picker, self.viewSpecButton, 6)
+    end
     picker:Show()
     self:RefreshSpecializationPicker(sections)
 end
@@ -583,6 +586,7 @@ function DesignerUI:EnsureSpecializationToolbar()
         shadow = true,
     })
     picker:SetPoint("TOPLEFT", viewSpec, "BOTTOMLEFT", 0, -6)
+    picker:SetClampedToScreen(true)
     picker:SetFrameStrata("FULLSCREEN_DIALOG")
     picker:SetFrameLevel(650)
     picker:EnableMouse(true)

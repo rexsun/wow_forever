@@ -63,6 +63,150 @@ local DATE_OPTIONS = {
     { value = 90, text = L["filter.days"]:format(90) },
 }
 
+-- 两个记录窗口都挂在 UIParent 下。只在主动联查时排一次，之后允许各自拖动。
+function History:CanLink()
+    local assistant = YUI.MailAssistant
+    return assistant and assistant.MailLogView and assistant.runtime.enabled and self:IsAvailable()
+end
+
+local function FitTitleDrag(button)
+    button.drag:SetWidth(button.dragWidth - (button:IsShown() and button:GetWidth() + 6 or 0))
+end
+
+function History:RefreshLinks()
+    local mail = YUI.MailAssistant and YUI.MailAssistant.MailLogView
+    if not mail then return end
+    local visible = self:CanLink() == true
+    if not visible then
+        mail.linked = nil
+        if View.menuAnchor then View:CloseMenu() end
+        if mail.partyMenuAnchor then mail:ClosePartyMenu() end
+    end
+    for _, view in ipairs({ View, mail }) do
+        local button = view.historyLink
+        if button then
+            button:SetShown(visible)
+            FitTitleDrag(button)
+        end
+    end
+end
+
+-- 原生标题栏上下都有金边，两个窗口的关闭和跳转按钮共用同一条中线。
+local NATIVE_TITLE_Y, NATIVE_CLOSE_SIZE, NATIVE_CLOSE_INSET = -12, 22, 9
+function History:CreateNativeClose(view, parent)
+    local close = GUI:CreateButtonFrame(parent, {
+        template = "UIPanelCloseButton", width = NATIVE_CLOSE_SIZE, height = NATIVE_CLOSE_SIZE, clicks = "LeftButtonUp",
+    })
+    close:SetPoint("RIGHT", parent, "TOPRIGHT", -NATIVE_CLOSE_INSET, NATIVE_TITLE_Y)
+    close:SetScript("OnClick", function() view:Hide() end)
+    return close
+end
+
+local LINK_GOLD, LINK_HIGHLIGHT = { 0.94, 0.83, 0.61, 1 }, { 1, 0.91, 0.60, 1 }
+local LINK_GAP, LINK_PADDING = 4, 7
+
+local function PaintLink(button, hovered)
+    local color = hovered and LINK_HIGHLIGHT or LINK_GOLD
+    button.text:SetTextColor(unpack(color))
+    button.icon:SetVertexColor(unpack(color))
+    button.underline:SetShown(hovered)
+end
+
+function History:CreateHistoryLink(view, drag)
+    local toMail = view == View
+    local button = GUI:CreateButtonFrame(view.window, {
+        width = 80, height = 16, clicks = "LeftButtonUp",
+        onClick = function() History:OpenLinked(view) end,
+    })
+    local caption = toMail and YUI.MailAssistant:Translate("log.title", "Mail History") or L["title"]
+    button.text = GUI:CreateText(button, caption, 12, "color.text.heading")
+    button.text.gui2ColorKey = nil
+    button.text:SetWordWrap(false)
+    button.text:SetPoint("RIGHT", button, "RIGHT", -LINK_PADDING, 0)
+    -- 旧版共享 Core 先加载时仍可使用通用记录图标。
+    local icon = GUI:GetUIIcon(toMail and "mail" or "arrow-left-right") or GUI:GetUIIcon("file-text")
+    button.icon = GUI:CreateIcon(button, { icon = icon, size = 16, crop = false })
+    button.icon:SetPoint("RIGHT", button.text, "LEFT", -LINK_GAP, 0)
+    button.underline = GUI:CreateTexture(button, { layer = "ARTWORK", height = GUI.mult or 1 })
+    button.underline:SetColorTexture(unpack(LINK_HIGHLIGHT))
+    button.underline:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -LINK_PADDING, 0)
+    local divider = GUI:CreateTexture(button, { layer = "ARTWORK", width = GUI.mult or 1, height = 11 })
+    divider:SetColorTexture(0.80, 0.70, 0.30, 0.55)
+    divider:SetPoint("CENTER", button, "RIGHT", 4, 0)
+    button:SetScript("OnEnter", function() PaintLink(button, true) end)
+    button:SetScript("OnLeave", function() PaintLink(button, false) end)
+    button:SetScript("OnHide", function() PaintLink(button, false) end)
+    PaintLink(button, false)
+    button.drag, button.dragWidth = drag, drag:GetWidth()
+    view.historyLink = button
+    view.window:HookScript("OnHide", function() History.linkedWidth = nil end)
+    self:RefreshLinks()
+end
+
+local function StyleButton(button, native, context)
+    for key, value in pairs(NATIVE_FILTER_STYLE) do button[key] = native and value or nil end
+    Appearance:ApplyFont(button.text, context)
+    button:RefreshTheme()
+end
+
+function History:StyleHistoryLink(view, context)
+    local native = context and context.source == "native"
+    local button = view.historyLink
+    local text = button.text
+    Appearance:ApplyFont(text, context)
+    local measure = text.GetUnboundedStringWidth or text.GetStringWidth
+    local textWidth = math.ceil(measure(text))
+    button.underline:SetWidth(textWidth)
+    local width = math.max(80, textWidth + button.icon:GetWidth() + LINK_GAP + LINK_PADDING * 2)
+    button:SetSize(width, native and 16 or 22)
+    button:ClearAllPoints()
+    if native then
+        button:SetPoint("RIGHT", view.window, "TOPRIGHT", -NATIVE_CLOSE_INSET - NATIVE_CLOSE_SIZE - 9, NATIVE_TITLE_Y)
+    elseif view == View then
+        button:SetPoint("RIGHT", view.window, "TOPRIGHT", -42, -21)
+    else
+        button:SetPoint("RIGHT", view.window, "TOPRIGHT", -36, -13)
+    end
+    FitTitleDrag(button)
+end
+
+local function CenterAt(window, x, y)
+    local scale = window:GetScale()
+    window:ClearAllPoints()
+    window:SetPoint("CENTER", _G.UIParent, "CENTER", x / scale, y / scale)
+end
+
+function History:OpenLinked(source, partyKey, name)
+    if not self:CanLink() or not source.window:IsShown() then return false end
+    local mail = YUI.MailAssistant.MailLogView
+    local target = source == View and mail or View
+    if not target:Open(partyKey, name) then return false end
+    if source == View then
+        source:CloseMenu()
+        source:ActiveSearch():ClearFocus()
+    else
+        mail:ReleaseInput()
+    end
+    mail.linked = true
+    local tradeWidth = View.window:GetWidth() * View.window:GetScale()
+    local mailWidth = mail.window:GetWidth() * mail.window:GetScale()
+    local gap = 16
+    local width = tradeWidth + mailWidth + gap
+    if width + 32 > _G.UIParent:GetWidth() then
+        source:Hide()
+        CenterAt(target.window, 0, 0)
+    elseif self.linkedWidth ~= width then
+        -- 按较高窗口居中，较矮的一侧上移半个高度差。两个窗口仍可独立拖动。
+        local tradeHeight = View.window:GetHeight() * View.window:GetScale()
+        local mailHeight = mail.window:GetHeight() * mail.window:GetScale()
+        local height = math.max(tradeHeight, mailHeight)
+        CenterAt(View.window, -(mailWidth + gap) / 2, (height - tradeHeight) / 2)
+        CenterAt(mail.window, (tradeWidth + gap) / 2, (height - mailHeight) / 2)
+        self.linkedWidth = width
+    end
+    return true
+end
+
 local function Label(parent, text, size, color, x, y, width, justify)
     local label = GUI:CreateText(parent, text, size, color, justify or "LEFT")
     label:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
@@ -485,7 +629,13 @@ function View:OpenPartyMenu(row)
     self:ActiveSearch():ClearFocus()
     self.window:Raise()
     self.menuAnchor = button
-    GUI:OpenDropdown(button, record.demo and self.demoPartyActions or self.partyActions, function(action)
+    local actions = record.demo and self.demoPartyActions or self.partyActions
+    local key, label
+    if not record.demo and History:CanLink() then
+        key, label = YUI.MailAssistant:GetHistoryPartyKey(name)
+        if key then actions = self.linkedPartyActions end
+    end
+    GUI:OpenDropdown(button, actions, function(action)
         self.menuAnchor = nil
         if row.record ~= record or not self.window:IsShown() then return end
         if action == "whisper" and not record.demo then
@@ -495,6 +645,8 @@ function View:OpenPartyMenu(row)
         elseif action == "filter" then
             self.partyFilter:SetValue(name, true)
             self:SetFilter("party", name)
+        elseif action == "mail" and key then
+            History:OpenLinked(self, key, label)
         end
     end, nil, 212, nil, self.skin == "native" and "native" or nil)
 end
@@ -585,8 +737,9 @@ function View:RenderPage()
     self.emptyTitle:SetText(self.hasRecords and L["empty.results"] or L["empty.history"])
     local filtered = self.query ~= "" or self.party ~= "" or self.character ~= CURRENT or self.days ~= DEFAULT_DAYS
         or self.gearOnly or self.hasOutgoing
-    self.reset:SetShown(self.hasRecords and filtered and self.skin ~= "native")
-    if self.nativeReset then self.nativeReset:SetShown(self.hasRecords and filtered and self.skin == "native") end
+    local canReset = filtered and (self.hasRecords or self.linkedParty ~= nil)
+    self.reset:SetShown(canReset and self.skin ~= "native")
+    if self.nativeReset then self.nativeReset:SetShown(canReset and self.skin == "native") end
     self.count:SetText(L["footer.count"]:format(#self.filtered))
     self.pageLabel:SetText(("%d / %d"):format(self.page, self.pages))
     self:RenderPageControls()
@@ -615,10 +768,12 @@ function View:ApplyFilters()
     local character = self.character == CURRENT and self.currentKey or self.character
     local query, filtered, count = self.query, self.filtered, 0
     local gearOnly, hasOutgoing = self.gearOnly, self.hasOutgoing
+    local linkedParty = self.linkedParty
     for i = #records, 1, -1 do
         local record = records[i]
         if record.at >= cutoff and (self.character == ALL or record.characterKey == character)
-            and (self.party == "" or record.party == self.party)
+            and (self.party == "" or (not linkedParty and record.party == self.party)
+                or (linkedParty and not record.demo and record.party:lower() == linkedParty))
             and (not hasOutgoing or #record.sent > 0 or (record.sentMoney or 0) > 0)
             and (query == "" or ContainsItem(record.sent, query) or ContainsItem(record.received, query))
             and (not gearOnly or ContainsEquipment(record.sent) or ContainsEquipment(record.received)) then
@@ -640,6 +795,7 @@ end
 
 function View:SetFilter(key, value)
     if self[key] == value then return end
+    if key == "party" then self.linkedParty = nil end
     self[key], self.page = value, 1
     if key == "gearOnly" then SetToggle(self.gearFilter, value)
     elseif key == "hasOutgoing" then SetToggle(self.outgoingFilter, value)
@@ -648,16 +804,19 @@ function View:SetFilter(key, value)
     self:ApplyFilters()
 end
 
-function View:ResetFilters()
-    self.character, self.party, self.days, self.query, self.page = CURRENT, "", DEFAULT_DAYS, "", 1
+function View:ResetFilters(partyKey, name)
+    self.linkedParty = partyKey
+    self.character, self.party, self.days = partyKey and ALL or CURRENT, name or "", partyKey and 90 or DEFAULT_DAYS
+    self.query, self.page = "", 1
     self.gearOnly, self.hasOutgoing = false, false
     self.search:SetValue("", true)
     SetToggle(self.gearFilter, false)
     SetToggle(self.outgoingFilter, false)
-    self.characterFilter:SetValue(CURRENT, true)
-    self.partyFilter:SetValue("", true)
-    self.dateFilter:SetValue(DEFAULT_DAYS, true)
+    self.characterFilter:SetValue(self.character, true)
+    self.dateFilter:SetValue(self.days, true)
     self:SyncNativeSearch()
+    if partyKey then return self:RefreshIfShown() end
+    self.partyFilter:SetValue("", true)
     self:SyncNativeSelectors()
     self:SelectRow(nil)
     self:ApplyFilters()
@@ -673,6 +832,11 @@ end
 local function SortOptions(a, b)
     if a.text == b.text then return a.value < b.value end
     return a.text < b.text
+end
+
+-- 仅有邮件往来的玩家可以显示在筛选栏里，但不加入交易对象列表。
+local function PartyLabel(name)
+    return name and name ~= "" and Plain(name) or L["filter.all_parties"]
 end
 
 function View:RefreshIfShown()
@@ -693,6 +857,7 @@ function View:RefreshIfShown()
         end
         if name ~= "" and not seenParties[name] then
             seenParties[name] = true
+            if self.linkedParty and name:lower() == self.linkedParty then self.party = name end
             parties[#parties + 1] = { value = name, text = Plain(name) }
         end
     end
@@ -705,7 +870,7 @@ function View:RefreshIfShown()
     if self.character ~= CURRENT and self.character ~= ALL and not seenCharacters[self.character] then
         self.character, self.page = CURRENT, 1
     end
-    if self.party ~= "" and not seenParties[self.party] then self.party, self.page = "", 1 end
+    if not self.linkedParty and self.party ~= "" and not seenParties[self.party] then self.party, self.page = "", 1 end
     self.characterFilter:SetValue(self.character, { silent = true, force = true })
     self.partyFilter:SetValue(self.party, { silent = true, force = true })
     self:SyncNativeSelectors()
@@ -732,10 +897,14 @@ end
 function View:SyncNativeSelectors()
     if not self.nativeSelectors then return end
     for key, control in pairs(self.nativeSelectors) do
-        for _, option in ipairs(self:GetSelectorOptions(key) or {}) do
-            if option.value == self[key] then
-                control:OverrideText(option.text)
-                break
+        if key == "party" then
+            control:OverrideText(PartyLabel(self.party))
+        else
+            for _, option in ipairs(self:GetSelectorOptions(key) or {}) do
+                if option.value == self[key] then
+                    control:OverrideText(option.text)
+                    break
+                end
             end
         end
     end
@@ -776,11 +945,7 @@ function View:EnsureNativeUI()
         title.gui2ColorKey = nil
         title:SetTextColor(gold.r, gold.g, gold.b)
     end
-    local close = GUI:CreateButtonFrame(chrome, {
-        template = "UIPanelCloseButton", width = 22, height = 22, clicks = "LeftButtonUp",
-    })
-    close:SetPoint("TOPRIGHT", chrome, "TOPRIGHT", -10, -2)
-    close:SetScript("OnClick", function() View:Hide() end)
+    self.nativeClose = History:CreateNativeClose(self, chrome)
 
     local search = GUI:CreateFrame(chrome, { type = "EditBox", template = "InputBoxTemplate", height = 32 })
     search:SetPoint("LEFT", self.search, "LEFT", 6, 0)
@@ -884,11 +1049,9 @@ function View:RefreshAppearance()
     self.listPanel:SetShown(not native)
     self.detailPanel:SetShown(not native)
     local context = native and Appearance:GetContext(self.nativeShell) or nil
-    for _, button in ipairs({ self.gearFilter, self.outgoingFilter }) do
-        for key, value in pairs(NATIVE_FILTER_STYLE) do button[key] = native and value or nil end
-        Appearance:ApplyFont(button.text, context)
-        button:RefreshTheme()
-    end
+    StyleButton(self.gearFilter, native, context)
+    StyleButton(self.outgoingFilter, native, context)
+    if self.historyLink then History:StyleHistoryLink(self, context) end
     for label, tone in pairs(self.labels) do
         Appearance:ApplyFont(label, context)
         if native then
@@ -962,11 +1125,12 @@ function View:EnsureUI()
         icon:SetPoint("LEFT", drag, "LEFT", 15, 0)
     end
     local title = Label(drag, L["title"], 16, "color.text.heading", History.icon and 43 or 15, 11, 320)
-    local close = GUI:CreateIconButton(window, { icon = "atlas:uitools-icon-close", size = 26, padding = 5, crop = false,
+    local close = GUI:CreateIconButton(window, { icon = "atlas:uitools-icon-close", size = 26, padding = 4, crop = false,
         clicks = "LeftButtonUp",
         onClick = function() View:Hide() end,
     })
     close:SetPoint("TOPRIGHT", window, "TOPRIGHT", -9, -8)
+    if YUI.MailAssistant and YUI.MailAssistant.MailLogView then History:CreateHistoryLink(self, drag) end
 
     self.search = GUI:CreateEditBox(window, { width = SEARCH_WIDTH, height = 32,
         placeholder = L["filter.items"], searchPlaceholder = true,
@@ -998,6 +1162,7 @@ function View:EnsureUI()
     self.outgoingFilter = FilterButton(self.gearFilter, "hasOutgoing", "filter.has_outgoing")
     local function Selector(left, key, width, options, searchable, gap)
         local field = GUI:CreateDropdown(window, { width = width, height = 32, options = options, value = self[key],
+            getLabel = key == "party" and PartyLabel or nil,
             searchable = searchable, searchPlaceholder = searchable and L["filter.search_parties"] or nil,
             searchEmptyText = L["empty.results"],
             onChange = function(_, value) View:SetFilter(key, value) end,
@@ -1054,6 +1219,8 @@ function View:EnsureUI()
         { value = "filter", text = L["party.filter"] },
     }
     self.demoPartyActions = { self.partyActions[2], self.partyActions[3] }
+    self.linkedPartyActions = { self.partyActions[1], self.partyActions[2], self.partyActions[3],
+        { value = "mail", text = L["party.mail"] } }
 
     local footerRule = Fill(window, "color.border.subtle", WIDTH - 32, GUI.mult or 1, 16, BODY_TOP + BODY_HEIGHT + 7)
     self.paints[footerRule] = "color.border.subtle"
@@ -1088,14 +1255,26 @@ function View:Hide()
     if self.window then self.window:Hide() end
 end
 
+function View:Open(partyKey, name)
+    local window = self:EnsureUI()
+    local shown = window:IsShown()
+    if not shown then
+        local parent = _G.UIParent
+        window:SetScale(math.min(1, (parent:GetWidth() - 24) / WIDTH, (parent:GetHeight() - 24) / HEIGHT))
+        window:Show()
+        self:RefreshAppearance()
+    end
+    window:Raise()
+    if partyKey then
+        self:CloseMenu()
+        self:CloseCopy()
+        self:ActiveSearch():ClearFocus()
+        self:ResetFilters(partyKey, name)
+    elseif not shown then self:RefreshIfShown() end
+    return true
+end
+
 function View:Toggle()
     if self.window and self.window:IsShown() then self:Hide(); return false end
-    local window = self:EnsureUI()
-    local parent = _G.UIParent
-    window:SetScale(math.min(1, (parent:GetWidth() - 24) / WIDTH, (parent:GetHeight() - 24) / HEIGHT))
-    window:Show()
-    window:Raise()
-    self:RefreshAppearance()
-    self:RefreshIfShown()
-    return true
+    return self:Open()
 end

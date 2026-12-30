@@ -615,8 +615,10 @@ function LY.ChanRoom()
     if n >= LY.CHAN_LIMIT then return false, n end
     return true
 end
+local pubDirty
+local function inCombat() return InCombatLockdown and InCombatLockdown() and true or false end
 local function joinChannel(name)
-    if not name then return false end
+    if not name or inCombat() then return false end
     if chanIndex(name) then return true end
     if not LY.ChanReady() then return false end
     local room, n = LY.ChanRoom()
@@ -658,12 +660,15 @@ local leftAt = {}   -- GI-287：插件自己退的频道 → 时间（YOU_LEFT �
 --   any = 列表里看到的插件频道不管有没有编号都退；同一个名字 10 分钟最多退一次（退不掉也不刷）
 local function leave(name, any)
     if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return end
+    if inCombat() then pubDirty = true; return false end
     if name and LeaveChannelByName and (chanIndex(name) or any and now() - (leftAt[name] or -999) > 600) then leftAt[name] = now(); pcall(LeaveChannelByName, name); return true end
 end
 -- 让「我在的公共频道」= 这张图的频道。返回 true = 现在已经在这张图的频道里
 -- ⛔ GI-287「自动加入频道 关闭后 也无法删除」：原来只退内存里记的 pubJoined，/reload 后它是空的 → 关掉不退、换图旧图频道也留着；
 --   现在按名字找全插件自己的频道（GIFM<图> / GIForeverLY / 不在用的 GIFL 口令频道）都退，玩家自己的频道不碰；位面识别关了也不加
 function LY.SyncPub()
+    if inCombat() then pubDirty = true; return false end
+    pubDirty = nil
     local d = LY.DB()
     local want = (d.on and d.pub and not pubPaused and not inInstance()) and LY.PubChannel() or nil
     local g, stuck = LY.GatherChannel(), 0
@@ -1307,6 +1312,7 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, a3, a4, a5, a6, a7, a8)
     elseif e == "PARTY_INVITE_REQUEST" then pcall(LY.OnInvite, a1)
     elseif e == "PLAYER_REGEN_ENABLED" then
         LY.scanAt = now() + 1
+        if pubDirty then pubDirty = nil; pcall(LY.SyncPub) end
         if ns.RareCall then pcall(ns.RareCall.Regen) end
         -- 11-13：战斗中碰到的「问一次」脱战后再问（等 2 秒，别一脱战就糊脸）
         if #LY.askQ > 0 then

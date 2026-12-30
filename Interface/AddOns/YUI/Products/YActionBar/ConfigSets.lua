@@ -76,6 +76,8 @@ local CONFIG_FIELDS = {
         "showQuestItems",
         "showCampTools",
         "itemBarDisabled",
+        "itemReminderRaidOnly",
+        "hideClassEnhancements",
         "teamVisibility", "classToolsEnabled", "classToolsIndependent", "classToolsInitialized", "classToolsDetached", "mageScroll", "mageIntellect", "mageArmor", "classToolDisabled",
         "hideSkyriding",
     },
@@ -90,6 +92,7 @@ local CONFIG_FIELDS = {
         "travelTextOffsetX", "travelTextOffsetY",
         "teamClassIconOffsetX", "teamClassIconOffsetY",
         "flyoutDirection",
+        "itemFlyoutSize", "itemFlyoutLabelSize",
         "redLimit", "blueLimit", "rankOrder", "preferredItems",
         "mageArmorLeft", "mageArmorMiddle", "mageArmorRight", "mageManaGemCount",
     },
@@ -135,6 +138,7 @@ local CONFIG_FIELDS = {
         "professionQualitySize",
         "professionQualityOffsetX",
         "professionQualityOffsetY",
+        "itemReminderFontSize",
         "specialText",
     },
 }
@@ -201,11 +205,16 @@ end
 
 local ITEM_BAR_ID_SET = MakeSet(ITEM_BAR_IDS)
 local ITEM_BAR_LAYOUT_IDS = MakeSet({ "yactionbar.equipmentTools", "yactionbar.consumables" })
-local CONSUMABLE_SETTING_FIELDS = MakeSet({ "redLimit", "blueLimit", "rankOrder", "preferredItems", "showExperienceFoodBadge" })
+local ITEM_BAR_SETTING_FIELDS = MakeSet({
+    "itemBarDisabled", "itemFlyoutSize", "itemFlyoutLabelSize", "itemReminderFontSize", "itemReminderRaidOnly",
+    "redLimit", "blueLimit", "rankOrder", "preferredItems", "showExperienceFoodBadge", "hideClassEnhancements",
+})
 local CONSUMABLE_RANK_CATEGORIES = MakeSet({ "food", "potion", "elixir", "flask" })
 if Client.id == "forever" then
     CONSUMABLE_RANK_CATEGORIES.drink = true
     CONSUMABLE_RANK_CATEGORIES.bandage = true
+    CONSUMABLE_RANK_CATEGORIES.mainHand = true
+    CONSUMABLE_RANK_CATEGORIES.offHand = true
 end
 
 local ALL_CONFIG_CAPABILITIES = {}
@@ -309,7 +318,8 @@ local VALID_ANCHOR_POINT = MakeSet({
 
 local BOOLEAN_FIELDS = MakeSet({
     "enabled", "hideEmptySlots", "hideSkyriding", "cooldownFade", "shadow", "showUnlearned", "showPetUtilities", "showQuestItems", "showCampTools",
-    "showHotkeys", "showCounts", "showMacroNames", "showProfessionQuality", "showExperienceFoodBadge",
+    "showHotkeys", "showCounts", "showMacroNames", "showProfessionQuality", "showExperienceFoodBadge", "hideClassEnhancements",
+    "itemReminderRaidOnly",
     "classToolsEnabled", "classToolsIndependent", "classToolsInitialized", "classToolsDetached", "mageScroll", "mageIntellect", "mageArmor",
 })
 
@@ -466,7 +476,7 @@ local function IsFieldSupported(kind, id, field)
         local rule = Client.itemBars == true and YAB.SpecialBars:GetRule(id)
         return rule and rule.capabilities[TEXT_COLOR_CAPABILITY[field] or field] == true or false
     end
-    if field == "itemBarDisabled" or CONSUMABLE_SETTING_FIELDS[field] then return false end
+    if ITEM_BAR_SETTING_FIELDS[field] then return false end
     if field == "teamVisibility" then return Client.classBars == true and kind == "specialBars" and id == "paladinBlessings" end
     if field == "classToolsEnabled" then
         return Client.classBars == true and kind == "specialBars" and id ~= "paladinBlessings"
@@ -500,7 +510,7 @@ local function IsFieldSupported(kind, id, field)
 end
 
 local function IsPortableFieldSupported(kind, id, field)
-    if field == "specialText" or field == "itemBarDisabled" or CONSUMABLE_SETTING_FIELDS[field]
+    if field == "specialText" or ITEM_BAR_SETTING_FIELDS[field]
         or (kind == "specialBars" and ITEM_BAR_ID_SET[id]) then
         return IsFieldSupported(kind, id, field)
     end
@@ -675,6 +685,22 @@ function ConfigSets:NormalizeItemBarProfile(db, repair)
         if config ~= nil and type(config) ~= "table" and not repair then
             return nil, "specialBars." .. id .. ": expected table"
         end
+        if type(config) == "table" then
+            local raidOnly = YAB.SpecialBars:NormalizeItemReminderRaidOnly(id, config.itemReminderRaidOnly)
+            if not repair and config.itemReminderRaidOnly ~= nil and config.itemReminderRaidOnly ~= raidOnly then
+                return nil, "specialBars." .. id .. ".itemReminderRaidOnly: expected boolean on equipmentTools"
+            end
+            config.itemReminderRaidOnly = raidOnly
+            for field in pairs(YAB.SpecialBars.itemFlyoutLimits) do
+                local value = config[field]
+                local normalized = IsFieldSupported("specialBars", id, field)
+                    and YAB.SpecialBars:NormalizeItemFlyoutSize(field, value) or nil
+                if not repair and value ~= nil and value ~= normalized then
+                    return nil, "specialBars." .. id .. "." .. field .. ": invalid flyout size"
+                end
+                if value ~= normalized then config[field] = normalized end
+            end
+        end
         if type(config) == "table" and config.specialText ~= nil then
             local text, err = NormalizeSpecialText(config.specialText, id, repair)
             if err and not repair then return nil, "specialBars." .. id .. ".specialText: " .. err end
@@ -695,6 +721,12 @@ function ConfigSets:NormalizeItemBarProfile(db, repair)
         and type(consumables.showExperienceFoodBadge) ~= "boolean" then
         return nil, "specialBars.consumables.showExperienceFoodBadge: expected boolean"
     end
+    if Client.id == "forever" and type(consumables) == "table" and type(consumables.hideClassEnhancements) ~= "boolean" then
+        if not repair and consumables.hideClassEnhancements ~= nil then
+            return nil, "specialBars.consumables.hideClassEnhancements: expected boolean"
+        end
+        consumables.hideClassEnhancements = true
+    end
     if type(consumables) == "table" and consumables.rankOrder ~= nil then
         local order, err = NormalizeConsumableRankOrder(consumables.rankOrder, repair)
         if err and not repair then return nil, "specialBars.consumables.rankOrder: " .. err end
@@ -705,6 +737,10 @@ function ConfigSets:NormalizeItemBarProfile(db, repair)
 end
 
 local function NormalizeFieldValue(field, value, id)
+    if YAB.SpecialBars.itemFlyoutLimits[field] then
+        if value ~= YAB.SpecialBars:NormalizeItemFlyoutSize(field, value) then return nil, "invalid flyout size" end
+        return value
+    end
     if field == "specialText" then return NormalizeSpecialText(value, id) end
     if field == "itemBarDisabled" then
         if type(value) ~= "table" then return nil, "invalid item bar switches" end
@@ -756,10 +792,15 @@ local function NormalizeFieldValue(field, value, id)
         local result, allowed, seen = {}, {}, {}
         for _, key in ipairs(valid) do allowed[key] = true end
         if id == "paladinTools" then allowed.teamBlessing = true end
+        -- Older layouts offered both hands to every class. Validate the old
+        -- item against the same supply list, but never apply it to the main hand.
+        local retired = allowed.mainhandStone and not allowed.offhandStone and "offhandStone"
+        if retired then allowed[retired] = true end
         if field == "classToolOrder" then
             for _, key in ipairs(value) do
                 if not allowed[key] or seen[key] then return nil, "invalid class toolbar order" end
-                result[#result + 1], seen[key] = key, true
+                seen[key] = true
+                if key ~= retired then result[#result + 1] = key end
             end
         else
             for key, selection in pairs(value) do
@@ -767,10 +808,11 @@ local function NormalizeFieldValue(field, value, id)
                 if field == "classToolDisabled" then
                     if type(selection) ~= "boolean" then return nil, "invalid class toolbar switch" end
                 elseif type(selection) ~= "number" or selection <= 0 or selection % 1 ~= 0 then return nil, "invalid class toolbar selection" end
-                if field == "classToolSelected" and YAB.ClassToolData and not YAB.ClassToolData:SupportsSelection(id, key, selection) then
+                if field == "classToolSelected" and YAB.ClassToolData
+                    and not YAB.ClassToolData:SupportsSelection(id, key == retired and "mainhandStone" or key, selection) then
                     return nil, "selection does not belong to the class toolbar button"
                 end
-                result[key] = selection
+                if key ~= retired then result[key] = selection end
             end
         end
         return result
@@ -2109,7 +2151,8 @@ local function RecordBarChange(result, kind, id, scopeId, field)
             or id == "aspects" and (field == "showUnlearned" or field == "showPetUtilities")
             or id == "mageTools" and field == "mageManaGemCount")
     local itemBarStructure = kind == "specialBars" and ITEM_BAR_ID_SET[id] and
-        (field == "itemBarDisabled" or field == "redLimit" or field == "blueLimit" or field == "preferredItems")
+        (field == "itemBarDisabled" or field == "hideClassEnhancements" or field == "redLimit"
+            or field == "blueLimit" or field == "preferredItems")
     if itemBarStructure or classDisplayStructure or field == "enabled" or field == "classToolsIndependent" or field == "mageScroll"
         or field == "mageIntellect" or field == "mageArmor" or field:match("^mageArmor") then
         result.structuralBars[id] = true
@@ -2410,6 +2453,9 @@ local function QueueTouchedBarRefreshes(manager, result)
                         manager:RefreshConfigSnapshot(id, YAB:GetDB())
                     end
                     local fields = scopes.fields or {}
+                    if fields.itemReminderRaidOnly and YAB.ItemBarContext and YAB.ItemBarContext.RefreshReminderPolicy then
+                        YAB.ItemBarContext:RefreshReminderPolicy()
+                    end
                     if fields.ammoThreshold and manager.QueueSpecialRefresh then
                         manager:QueueSpecialRefresh(id, "config-set", "ammo")
                     end
@@ -2877,6 +2923,7 @@ local function AppendActiveSettingChanges(changes, barId, field, value)
         .. tostring(field)
     local baseline = GetSparseBaselineValue(scopeId, sparsePath)
     local change = { path = { scopeId, sparsePath } }
+    if value == nil and YAB.SpecialBars.itemFlyoutLimits[field] then value = 0 end
     if value == nil then
         if not OPTIONAL_FIELDS[field] then return nil, "invalid-value" end
         if baseline == nil then change.remove = true

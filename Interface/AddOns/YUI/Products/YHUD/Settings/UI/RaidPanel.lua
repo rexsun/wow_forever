@@ -84,9 +84,7 @@ end
 function Panel:HandleEscape()
     if not (self.frame and self.frame:IsShown()) then return false end
     if not CloseMenu() then
-        local beta = self.frame.raidBetaDialog
-        if beta and beta:IsShown() then beta:Hide()
-        elseif self.confirm and self.confirm:IsShown() then self.confirm:Hide() else self:Close() end
+        if self.confirm and self.confirm:IsShown() then self.confirm:Hide() else self:Close() end
     end
     return true
 end
@@ -582,6 +580,11 @@ function Panel:CreateDetail()
     d.roleNote = Label(parent, "", "font.size.sm", "color.text.secondary")
     d.voice = Label(parent, T("soundTitle"), nil, "color.text.heading")
     d.audioRoles = AudienceButtons(parent, "audio")
+    d.prepareTitle = Label(parent, "", "font.size.sm", "color.text.secondary")
+    d.prepare = Switch(parent, function(on)
+        if self.locked or not self.item then return end
+        self:Finish(HUD.RaidSettings:PatchPrepare(self.item.uid, on))
+    end)
     d.audio = Switch(parent, function(on) self:SetSound(self.item, {enabled=on}) end)
     d.clip = Drop(parent, function() return self.clips or {} end, function(value)
         self:SetSound(self.item, {clip=value})
@@ -730,7 +733,7 @@ local function FinishDetail(panel, contentHeight, item, vis, cfg, editable, aler
         local title = T(sample and "visualSample" or "visualPreview", T("view."..vis.view))
         -- 读条、光环和时间轴保留各自小样，附带的点名示例放在标题旁。
         local target = vis.view ~= "alert" and item.castTarget and alert and alert.show
-            and view.PreviewTarget and view:PreviewTarget(item, vis)
+            and view.PreviewTarget and view:PreviewTarget(item, vis, true)
         card.title:SetText(target and title.."    "..target or title)
         local header = math.max(15, card.title:GetStringHeight()) + 14
         local h = math.max(80, math.min(106, math.floor(room/5), room-contentHeight-header-8))
@@ -837,6 +840,17 @@ function Panel:PaintDetail()
         d.play:Show()
         d.play:SetDisabled(not (available and rules.Preview))
         y = y+38
+        local spec = settings and settings.prepare and settings.prepare[item.uid]
+        if spec and draft then
+            local options = settings:Read(true).prepare or {}
+            local enabled = options.enabled and options[spec.kind] ~= false
+            local title = HUD:T((spec.cue and "designer.raid.prepareLabel." or "designer.raid.prepare.") .. spec.kind)
+            if not enabled then title = title .. " · " .. HUD:T("designer.raid.prepareOff") end
+            At(d.prepare, 0, y)
+            d.prepare:SetValue(options[item.uid] ~= false, true)
+            d.prepare:SetDisabled(not (enabled and editable and audio and audio.enabled))
+            y = math.max(y + 32, Paragraph(d.prepareTitle, title, d.prepare:GetWidth()+8, y+4, w-d.prepare:GetWidth()-8))
+        end
         if audio and audio.trigger then
             PlaceDropdown(d.soundTriggerText, d.soundTrigger, w, y)
             -- 选回单触发后仍可恢复双触发。换坦等单选规则不提供第三项。
@@ -1083,26 +1097,19 @@ function Panel:Build()
     self.moduleLabel = Label(f, T("module"), nil, "color.text.heading")
     self.moduleLabel:SetPoint("LEFT", self.title, "RIGHT", 22, 0)
     local function SetModule(enabled)
+        if not f:IsVisible() then return end
         local rules = Rules()
         if not (rules and rules.SetEnabled) then return self:Finish(false, "noSound") end
         if not enabled then Stop() end
         self.writing = true
-        local ok = rules:SetEnabled(enabled)
+        local ok = HUD.RaidSettings:SetEnabled(enabled)
         self.writing = nil
         self:Finish(ok)
     end
-    local function EnableBeta() SetModule(true) end
     local function Enabled() return HUD.RaidSettings:IsEnabled() end
-    local function Sync() self.module:SetValue(Enabled(), {silent=true, force=true, animate=false}) end
-    local function Request()
-        Sync()
-        HUD.RaidSettings:ConfirmEnable(f, EnableBeta, Sync)
-    end
-    self.gate = HUD.RaidSettings:CreateEnableGate(f, false, Request)
+    self.gate = HUD.RaidSettings:CreateEnableGate(f, false, SetModule)
     self.module = Form:CreateSwitch(f, {width=50, height=22, tooltip=T("moduleTip"),
-        get=Enabled, motion=false, set=function(enabled)
-        if enabled then Request() else SetModule(false) end
-    end})
+        get=Enabled, motion=false, set=SetModule})
     self.module:SetPoint("LEFT", self.moduleLabel, "RIGHT", 8, 0)
     local function CallerSwitch(rank, nextControl)
         local toggle = Switch(f, function(enabled)
@@ -1295,7 +1302,6 @@ function Panel:Release()
     if YUI.Event then YUI.Event:OffOwner(self) end
     if self.db then self.db.UnregisterAllCallbacks(self); self.db = nil end
     if self.confirm then self.confirm:Hide() end
-    if self.frame.raidBetaDialog then self.frame.raidBetaDialog:Hide() end
     self.resetBoss, self.resetMode, self.resetDraft = nil, nil, nil
     self.search:ClearFocus()
     CloseMenu()

@@ -9,10 +9,13 @@ function Geometry.Flow(bar, instances, measurements)
         local m = measurements[id]
         if m and m.renderable ~= false then
             order[#order+1] = id
-            if ((instances[id] or {}).anchorGap or 0)<0 then allowOverflow=true end
-            widths[id] = vertical and m.height or m.width
-            if vertical or (instances[id] or {}).expandBarHeight~=false then
-                cross = math.max(cross, (vertical and m.width or m.height) or 0)
+            local instance=instances[id] or {}
+            if (instance.anchorGap or 0)<0 then allowOverflow=true end
+            -- Reserve space independently of the measured frame and its action buttons.
+            local width=not m.detached and (instance.slotWidth or 0)>0 and instance.slotWidth or m.width
+            widths[id] = vertical and m.height or width
+            if vertical or instance.expandBarHeight~=false then
+                cross = math.max(cross, (vertical and width or m.height) or 0)
             end
         elseif not m then
             order[#order+1]=id; widths[id]=0; missing[id]=true
@@ -98,7 +101,7 @@ function Geometry.Flow(bar, instances, measurements)
         for id,x in pairs(positions) do positions[id]=x+slopes[id]*(required-length) end
         length=required
     end
-    return {positions=positions,length=length,requiredLength=required,overflow=required>length,allowOverflow=allowOverflow,
+    return {positions=positions,axisSizes=widths,length=length,requiredLength=required,overflow=required>length,allowOverflow=allowOverflow,
         crossSize=math.max(bar.minCrossSize or 0,cross+(pad.crossBefore or 0)+(pad.crossAfter or 0))}
 end
 -- Keep actual module dimensions; only its contribution to bar height is optional.
@@ -126,7 +129,7 @@ function Geometry.Visible(result,bar,measurements,limit)
         local m=measurements[id]
         local start=result.positions[id]
         if not m or m.renderable==false or start==nil then return end
-        local finish=start+(vertical and m.height or m.width)
+        local finish=start+(result.axisSizes and result.axisSizes[id] or (vertical and m.height or m.width))
         local fits=result.allowOverflow or start>=0 and finish<=(limit or result.length)
         if fits and not result.allowOverflow and not bar.allowOverlap then
             for _,interval in ipairs(intervals) do

@@ -131,14 +131,18 @@ end
 
 -- ---------- 读减益（兼容 12.0 战斗中保密光环）----------
 -- 返回 名字、图标、层数、类型、时长、到期时间、auraInstanceID
+local SECRET_ERR = {}
 local function debuff(u, i)
     local f = G("UnitDebuff")
-    if f then local n, ic, ct, dt, du, ex = f(u, i); return n, ic, ct, dt, du, ex end
+    if f then local ok, n, ic, ct, dt, du, ex = pcall(f, u, i); if not ok then return SECRET_ERR end; return n, ic, ct, dt, du, ex end
     f = G("UnitAura")
-    if f then local n, ic, ct, dt, du, ex = f(u, i, "HARMFUL"); return n, ic, ct, dt, du, ex end
+    if f then local ok, n, ic, ct, dt, du, ex = pcall(f, u, i, "HARMFUL"); if not ok then return SECRET_ERR end; return n, ic, ct, dt, du, ex end
     local ca = G("C_UnitAuras")
-    local a = type(ca) == "table" and ca.GetAuraDataByIndex and ca.GetAuraDataByIndex(u, i, "HARMFUL")
-    if type(a) == "table" then return a.name, a.icon, a.applications, a.dispelName, a.duration, a.expirationTime, a.auraInstanceID end
+    if type(ca) == "table" and ca.GetAuraDataByIndex then
+        local ok, a = pcall(ca.GetAuraDataByIndex, u, i, "HARMFUL")
+        if not ok then return SECRET_ERR end
+        if type(a) == "table" then return a.name, a.icon, a.applications, a.dispelName, a.duration, a.expirationTime, a.auraInstanceID end
+    end
 end
 local function gone(u)
     local ue, ud, uc = G("UnitExists"), G("UnitIsDeadOrGhost"), G("UnitIsConnected")
@@ -156,6 +160,10 @@ function D.Scan(u)
     local hitSecret
     for i = 1, 40 do
         local n, ic, ct, dt, _, ex, aid = debuff(u, i)
+        if n == SECRET_ERR then
+            hitSecret = true
+            break
+        end
         if not secret(n) and not n then break end
         if secret(n) or secret(dt) then
             hitSecret = true
@@ -170,8 +178,8 @@ function D.Scan(u)
         local ca = G("C_UnitAuras")
         local get = type(ca) == "table" and ca.GetAuraDataByIndex
         if get then
-            local a = get(u, 1, "HARMFUL|RAID_PLAYER_DISPELLABLE")
-            if type(a) == "table" then
+            local ok, a = pcall(get, u, 1, "HARMFUL|RAID_PLAYER_DISPELLABLE")
+            if ok and type(a) == "table" then
                 local dt = a.dispelName
                 if not secret(dt) and dt and D.COLOR[dt] and can[dt] then
                     return dt, other, a.icon, a.applications, a.expirationTime, a.auraInstanceID

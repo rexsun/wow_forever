@@ -1192,7 +1192,7 @@ function V:Layout(w,force,transferLayout,refreshPrepared,reopening,inventoryOnly
     B.Appearance:Surface(w)
     w.content:SetSize(gridWidth,math.max(height,visible));w.scroll:SetSize(gridWidth,visible)
     w.scroll:ClearAllPoints();w.scroll:SetPoint("TOPLEFT",m.left,-top)
-    if w.id=="player" and YUI.IsForever and w.effectiveLayout=="category" then w.scrollLeft,w.scrollTop=m.left,top end
+    if w.id=="player" and YUI.IsForever then w.scrollLeft,w.scrollTop=m.left,top end
     w.scroll:SetVerticalScroll(math.min(w.scroll:GetVerticalScroll(),math.max(0,height-visible)))
     if guildBank then LayoutGuildScrollBar(w,height,visible) end
     local capacity=self:CapacityText(w)
@@ -1264,7 +1264,7 @@ local function RefreshWindowItemInputs(view,w,cursor,merchantCursor)
     end
     local loot=w.combatLoot
     if loot and loot.frame:IsShown() then
-        for _,button in ipairs(loot.prepared) do
+        for _,button in ipairs(loot.active) do
             if button:IsShown() then view:UpdateItemInput(button,cursor,merchantCursor) end
         end
     end
@@ -1393,7 +1393,7 @@ local function RefreshCooldownPool(view,pool)
 end
 local function RefreshWindowCooldowns(view,w)
     RefreshCooldownPool(view,w.pool)
-    if w.combatLoot and w.combatLoot.frame:IsShown() then RefreshCooldownPool(view,w.combatLoot.prepared) end
+    if w.combatLoot and w.combatLoot.frame:IsShown() then RefreshCooldownPool(view,w.combatLoot.active) end
     w.cooldownsPending=nil
 end
 function V:RefreshCooldowns()
@@ -1472,13 +1472,41 @@ local function AppendDragQuantity(view,data)
 end
 -- Keep the native calls separate from our own lines. Both can run other
 -- tooltip providers, including a nested update during the first enter.
+local function DrawEquipment(button,draw,item,previous,...)
+    if previous and select("#",...)==0 and A.RefreshBagComparison then
+        local stats=B.Stats
+        stats.equipmentTooltipUpdates=(stats.equipmentTooltipUpdates or 0)+1
+        if A.RefreshBagComparison(button,draw,item,previous~=V.equipmentRevision) then
+            stats.singleComparisonUpdates=(stats.singleComparisonUpdates or 0)+1
+            return
+        end
+    end
+    return draw(button,...)
+end
+local function DrawBagTooltip(view,button,draw,entering,...)
+    local data=view.buttonData[button]
+    local item=data and data.item
+    if not (YUI.IsForever and item and not item.empty and data.window and data.window.id=="player"
+        and (item.classID==2 or item.classID==4)) then return draw(button,...) end
+    local revision=view.equipmentRevision
+    local previous=not entering and data.tooltipGUID==item.guid and data.tooltipRevision
+    data.tooltipRevision,data.tooltipGUID=nil,nil
+    local guid=item.guid
+    local skin=YUI._MouseEnhancementTooltipSkin
+    if skin and skin.RunBagTooltip then
+        skin.RunBagTooltip(DrawEquipment,button,draw,item,previous,...)
+    else
+        DrawEquipment(button,draw,item,previous,...)
+    end
+    data.tooltipRevision,data.tooltipGUID=revision,guid
+end
 function V:EnterItemTooltip(button,enter,item)
-    if enter then return enter(button) end
+    if enter then return DrawBagTooltip(self,button,enter,true) end
     GameTooltip:SetOwner(button,"ANCHOR_RIGHT")
     GameTooltip:SetBagItem(item.bag,item.slot)
 end
 function V:UpdateItemTooltip(button,update,...)
-    return update(button,...)
+    return DrawBagTooltip(self,button,update,false,...)
 end
 function V:ShowItemTooltip()
     GameTooltip:Show()
@@ -1520,6 +1548,26 @@ function V:CreateItem(w,live,parent)
         button:HookScript("OnDragStart",function(owner) self:RememberCursor(owner) end)
         local enter,leave=button:GetScript("OnEnter"),button:GetScript("OnLeave")
         local entering
+        -- The XML enter script calls this button method once. Keep its outer
+        -- script and all click/drag handlers, including the original fallbacks.
+        if w.id=="player" and A.CanUseBagEnter and A.CanUseBagEnter(button) then
+            local nativeDraw=button.OnUpdate
+            button.OnUpdate=function(owner,...)
+                local data=entering and self.buttonData[owner]
+                local item=data and data.item
+                if item and (item.classID==2 or item.classID==4) and select("#",...)==0 then
+                    local stats=B.Stats
+                    stats.equipmentTooltipEnters=(stats.equipmentTooltipEnters or 0)+1
+                    local handled,single,reason=A.EnterBagComparison(owner,item,stats)
+                    if reason then stats[reason]=(stats[reason] or 0)+1 end
+                    if handled then
+                        if single then stats.singleComparisonEnters=(stats.singleComparisonEnters or 0)+1 end
+                        return
+                    end
+                end
+                return nativeDraw(owner,...)
+            end
+        end
         button:SetScript("OnEnter",function(owner)
             if B.guildOpen and IsCarriedWindow(w) then self:RefreshGuildBagRoute() end
             self:UpdateItemInput(owner)
@@ -1563,12 +1611,14 @@ function V:CreateItem(w,live,parent)
         if w.liveBank=="guild" then B.BankView:SetupGuildCell(button) end
     end
     if w.id=="player" then button.ybagsArtworkAnchor="LEFT" end
-    button.deleteMark=G:CreateFrame(button,{mouse=false,hidden=true});button.deleteMark:SetAllPoints()
-    local mark=Texture(button.deleteMark,icons.delete,15,15);mark:SetPoint("TOPRIGHT",-1,-1)
-    for _,edge in ipairs({"TOP","BOTTOM","LEFT","RIGHT"}) do
-        local border=G:CreateTexture(button.deleteMark,nil,"OVERLAY");border:SetColorTexture(1,.15,.1,1)
-        if edge=="TOP" or edge=="BOTTOM" then border:SetHeight(2);border:SetPoint(edge.."LEFT");border:SetPoint(edge.."RIGHT")
-        else border:SetWidth(2);border:SetPoint("TOP"..edge);border:SetPoint("BOTTOM"..edge) end
+    if not YUI.IsForever or w.positionKey~="cache" then
+        button.deleteMark=G:CreateFrame(button,{mouse=false,hidden=true});button.deleteMark:SetAllPoints()
+        local mark=Texture(button.deleteMark,icons.delete,15,15);mark:SetPoint("TOPRIGHT",-1,-1)
+        for _,edge in ipairs({"TOP","BOTTOM","LEFT","RIGHT"}) do
+            local border=G:CreateTexture(button.deleteMark,nil,"OVERLAY");border:SetColorTexture(1,.15,.1,1)
+            if edge=="TOP" or edge=="BOTTOM" then border:SetHeight(2);border:SetPoint(edge.."LEFT");border:SetPoint(edge.."RIGHT")
+            else border:SetWidth(2);border:SetPoint("TOP"..edge);border:SetPoint("BOTTOM"..edge) end
+        end
     end
     button.badge=Label(button,"",13);button.badge.gui2ColorKey=nil;button.badge:SetPoint("TOPLEFT",1,-1)
     button.badge:SetWordWrap(false)
@@ -2156,16 +2206,18 @@ local function CreateCombatLoot(view,w)
     scroll:SetPoint("TOPLEFT",0,-16)
     local content=G:CreateFrame(scroll,{width=1,height=1})
     scroll:SetScrollChild(content)
-    local loot={frame=frame,title=title,titleText=titleText,scroll=scroll,content=content,bySlot={},prepared={},represented=setmetatable({}, {__mode="k"}),node={content=content}}
+    local loot={frame=frame,title=title,titleText=titleText,scroll=scroll,content=content,bySlot={},prepared={},active={},
+        represented=setmetatable({}, {__mode="k"}),node={content=content}}
     local titleWidth=B.Appearance:HeadingWidth("recent",0,false)
     local hintWidth=B.Appearance:TextWidth(B:T("action.clear_recent_hint"),"heading")
     local clear=G:CreateButtonFrame(frame,{height=16,width=math.max(titleWidth,hintWidth)})
+    loot.clear,loot.combatTitle=clear,B:T("section.combat_loot")
     clear:SetPoint("TOPLEFT")
     clear:RegisterForClicks("LeftButtonUp")
     PrepareRecentClearHint(clear,title)
     clear:SetScript("OnClick",function()
         GameTooltip:Hide()
-        for _,button in ipairs(loot.prepared) do
+        for _,button in ipairs(loot.active) do
             local data=view.buttonData[button]
             local bag=B.Model.bags[data.bag]
             data.combatLootOriginal=bag and bag.slots[data.slot]
@@ -2185,7 +2237,11 @@ function V:HideCombatLoot(w)
     local loot=w.combatLoot
     if not loot.frame:IsShown() then return end
     loot.frame:Hide()
-    for _,button in ipairs(loot.prepared) do if button:IsShown() then button:Hide() end end
+    loot.revision=nil
+    for index=#loot.active,1,-1 do
+        loot.active[index]:Hide()
+        loot.active[index]=nil
+    end
     if loot.replacedHeading then loot.replacedHeading:Show();loot.replacedHeading=nil end
     w.scroll:ClearAllPoints();w.scroll:SetPoint("TOPLEFT",w.scrollLeft,-w.scrollTop)
     w.scroll:SetHeight(loot.viewHeight)
@@ -2193,24 +2249,29 @@ function V:HideCombatLoot(w)
 end
 
 local function PrepareCombatLoot(view,w,slotSize)
-    if w.combatLootItems==w.items and w.combatLootNodes==w.nodes then return end
-    w.combatLootItems,w.combatLootNodes=w.items,w.nodes
+    local top=w.scroll:GetVerticalScroll()
+    local samePage=w.combatLootItems==w.items and w.combatLootNodes==w.nodes
+    if samePage and w.combatLootTop==top then return end
+    w.combatLootItems,w.combatLootNodes,w.combatLootTop=w.items,w.nodes,top
     local loot=w.combatLoot
     local viewHeight,windowHeight=w.scroll:GetHeight(),w.root:GetHeight()
     local extraHeight=slotSize+22
     local shrink=math.min(viewHeight-1,math.max(0,windowHeight+extraHeight-UIParent:GetHeight()))
     local covered={}
-    -- A slot already represented by the normal layout keeps its place, even
-    -- when the scroll viewport has clipped it or Paint has not bound it yet.
+    -- Only a visible, fixed physical cell can promise to show a replacement.
+    -- A group's representative can move, and the counted grid can reflow.
+    local bottom=top+viewHeight-shrink
     for _,node in ipairs(w.nodes) do
-        if node.kind=="item" and not node.item.held then
-            covered[node.item.bag..":"..node.item.slot]=true
+        if node.kind=="item" and not node.item.held and not w.combinedConfig
+            and node.y>=top and node.y+slotSize<=bottom
+            and not (node.item.members and #node.item.members>1) then
+            covered[node.item.key or node.item.bag..":"..node.item.slot]=true
         end
     end
     local count=0
     for _,items in ipairs({w.items,w.empties}) do
         for _,item in ipairs(items) do
-            local key=item.bag..":"..item.slot
+            local key=item.key or item.bag..":"..item.slot
             if not covered[key] then
                 loot=loot or CreateCombatLoot(view,w)
                 local button=loot.bySlot[key]
@@ -2228,10 +2289,12 @@ local function PrepareCombatLoot(view,w,slotSize)
     end
     if not loot then return end
     for index=count+1,#loot.prepared do loot.prepared[index]=nil end
+    -- Scrolling changes coverage, not the inventory baseline or row geometry.
+    if samePage and loot.existingGUIDs then return end
     local existingGUIDs={}
     for _,item in ipairs(w.items) do if item.guid then existingGUIDs[item.guid]=true end end
     loot.existingGUIDs=existingGUIDs
-    loot.revision,loot.visibleCount=nil,nil
+    loot.revision,loot.visibleCount,loot.recent=nil,nil,nil
     loot.pitch,loot.columns=slotSize+3,w.cols
     loot.windowHeight,loot.viewHeight=windowHeight,viewHeight
     loot.extraHeight,loot.shrink=extraHeight,shrink
@@ -2246,24 +2309,24 @@ end
 local function PatchCombatLoot(view,w)
     local loot=w.combatLoot
     if not loot then return end
-    if not w.combatLootItems or B:GetConfig().showRecentItems==false then view:HideCombatLoot(w);return end
-    local revision=B.Model.revision
-    local scrolled=w.scroll:GetVerticalScroll()>0
-    if loot.revision==revision and loot.query==w.query and loot.scrolled==scrolled then return end
-    local queryChanged=loot.query~=w.query
-    loot.revision,loot.query,loot.scrolled=revision,w.query,scrolled
     local arrivals=B.Model.combatArrivals
+    if not w.combatLootItems or not arrivals then view:HideCombatLoot(w);return end
+    local revision=B.Model.revision
+    local top=w.scroll:GetVerticalScroll()
+    local recent=top==0 and w.effectiveLayout=="category" and B:GetConfig().showRecentItems~=false
+    if loot.revision==revision and loot.query==w.query and loot.recent==recent then return end
+    local queryChanged=loot.query~=w.query
+    loot.revision,loot.query=revision,w.query
     local represented=loot.represented
     for item in pairs(represented) do represented[item]=nil end
-    if arrivals then
-        for _,button in ipairs(w.pool) do
-            local data=view.buttonData[button]
-            if data and button:IsShown() and not data.item.empty then
-                local item=data.item
-                if item.members then
-                    for _,member in ipairs(item.members) do if arrivals[member] then represented[member]=true end end
-                elseif arrivals[item] then represented[item]=true end
-            end
+    local bottom=top+loot.viewHeight-loot.shrink
+    for _,button in ipairs(w.pool) do
+        local data=view.buttonData[button]
+        if data and button:IsShown() and not data.item.empty and data.y>=top and data.y+data.size<=bottom then
+            local item=data.item
+            if item.members then
+                for _,member in ipairs(item.members) do if arrivals[member] then represented[member]=true end end
+            elseif arrivals[item] then represented[item]=true end
         end
     end
     local count=0
@@ -2271,24 +2334,28 @@ local function PatchCombatLoot(view,w)
         local data=view.buttonData[button]
         local bag=B.Model.bags[data.bag]
         local item=bag and bag.slots[data.slot]
-        if item and arrivals and arrivals[item] and not represented[item] and item~=data.combatLootOriginal
+        if item and arrivals[item] and not represented[item] and item~=data.combatLootOriginal
             and not (item.guid and loot.existingGUIDs[item.guid]) then
             local x,y=(count%loot.columns)*loot.pitch,math.floor(count/loot.columns)*loot.pitch
-            if data.item~=item or data.revision~=item.revision or data.x~=x or data.y~=y or queryChanged or button:IsShown()==scrolled then
+            if data.item~=item or data.revision~=item.revision or data.x~=x or data.y~=y or queryChanged or not button:IsShown() then
                 loot.node.x,loot.node.y=x,y
-                view:Bind(button,w,loot.node,item,scrolled)
+                view:Bind(button,w,loot.node,item)
             end
             count=count+1
+            loot.active[count]=button
         elseif button:IsShown() then button:Hide() end
     end
-    if count==0 or scrolled then view:HideCombatLoot(w);return end
+    for index=count+1,#loot.active do loot.active[index]=nil end
+    if count==0 then view:HideCombatLoot(w);return end
     local height=math.ceil(count/loot.columns)*loot.pitch
     if loot.content:GetHeight()~=height then loot.content:SetHeight(height) end
     local maxScroll=height-loot.pitch
     if loot.scroll:GetVerticalScroll()>maxScroll then loot.scroll:SetVerticalScroll(maxScroll) end
-    if loot.visibleCount~=count then
-        loot.visibleCount=count
-        loot.title:SetText(count>loot.columns and loot.titleText.." · "..count or loot.titleText)
+    if loot.visibleCount~=count or loot.recent~=recent then
+        loot.visibleCount,loot.recent=count,recent
+        local title=recent and loot.titleText or loot.combatTitle
+        loot.title:SetText(count>loot.columns and title.." · "..count or title)
+        loot.clear:SetShown(recent)
     end
     if not loot.frame:IsShown() then
         B.Appearance:SetRecentSweep(w)
@@ -2866,7 +2933,7 @@ function V:Paint(w,transferLayout,refreshPrepared,reopening,inventoryOnly)
             if nativeSlotLocks[button] then nativeSlotLocks[button]=nil end
         end
     end
-    if YUI.IsForever and w.id=="player" and w.effectiveLayout=="category" and B:GetConfig().showRecentItems~=false then
+    if YUI.IsForever and w.id=="player" and (w.effectiveLayout=="category" or w.totalHeight>w.scroll:GetHeight()) then
         PrepareCombatLoot(self,w,slotSize)
     elseif w.combatLootItems then
         w.combatLootItems,w.combatLootNodes=nil,nil
@@ -3053,7 +3120,10 @@ function V:Patch(w,structural)
     local inCombat=A.InCombat()
     if inCombat and YUI.IsForever then w.combatPaintPending=true end
     if RefreshTradeSlots(self,w) then return end
-    if inCombat and structural and RefreshCombinedSlots(self,w) then return end
+    if inCombat and structural and RefreshCombinedSlots(self,w) then
+        if w.combatLootItems then PatchCombatLoot(self,w) end
+        return
+    end
     for index,button in ipairs(w.pool) do
         local data=self.buttonData[button]
         if data and button:IsShown() then
@@ -3068,7 +3138,9 @@ function V:Patch(w,structural)
                     if spare then button,data,current=spare,binding,group
                     elseif not inCombat then current=group end
                 end
-            elseif not group then
+            elseif not group or inCombat and YUI.IsForever and w.id=="player" and #group.members==1 then
+                -- No alternate can take over a single-member group. Reuse its
+                -- own binding, including when the last ingredient is replaced.
                 local bag=B.Model.bags[data.bag]
                 current=bag and bag.slots[data.slot]
             end
@@ -3078,7 +3150,7 @@ function V:Patch(w,structural)
             end
         end
     end
-    if inCombat and w.id=="player" and w.effectiveLayout=="category" then PatchCombatLoot(self,w) end
+    if inCombat and w.combatLootItems then PatchCombatLoot(self,w) end
     if w.questCleanup and not inCombat then self:RefreshQuestCleanup() end
 end
 function V:Refresh(structural,splitDisplay,inventoryOnly)

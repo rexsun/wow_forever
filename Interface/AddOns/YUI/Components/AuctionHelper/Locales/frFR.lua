@@ -261,6 +261,7 @@ YUI.Locale:Register("AuctionHelper", "frFR", {
     ["tracker.sources"] = "Recettes suivies :",
     ["tracker.none_selected"] = "Aucune recette sélectionnée",
     ["settings.tag_font"] = "Police des étiquettes",
+    ["settings.tag_font_size"] = "Taille de l’étiquette",
     ["settings.quantity_font"] = "Police des quantités",
     ["settings.quantity_font_size"] = "Taille des quantités",
 })

@@ -14,12 +14,16 @@ local menuUsers = 0
 local dragSource, dragChoice
 local dragReleaseListener
 local suppressSettingsRelease
+local gearEpoch = 0
 local hoverPanel, hoverTimer, hoverDeadline
 local HOVER_DELAY = 0.45
 local HOVER_INTERVAL = 0.05
 local COMBAT_CHOICES = 3
 local POTION_SLOT = 6
 local DRINK_SLOT = 9
+local ELIXIR_SLOT = 7
+local HAND_SLOTS = { [11] = 16, [12] = 17 }
+local FOREVER = YAB.Client.id == "forever"
 local STATE = "yab-item-combat"
 local STATE_ATTRIBUTE = "state-" .. STATE
 local CONDITIONS = "[combat] combat; peace"
@@ -60,6 +64,26 @@ local PRIMARY_CLICK = [[
     panel:AddToAutoHide(panel:GetFrameRef("hoverBridge"))
 ]]
 
+-- A blocked scroll and an ordinary elixir both have no macro. Compare the
+-- binding revision, including transitions through an inert action.
+local DIRECTED_CLICK = [[
+    if button ~= "Keybind" and button ~= "LeftButton" then return false end
+    local held = button == "Keybind" and heldKeys or heldMouse
+    local revision = self:GetAttribute("item-bar-use-revision") or 0
+    local macro = self:GetAttribute("macrotext1")
+    local blocked = macro and (SecureCmdOptionParse("[combat] combat; peace") ~= "peace"
+        or dragPanel or self:GetAttribute("item-bar-suspend-menu") or (button == "LeftButton" and IsAltKeyDown()))
+    if down then
+        held[self] = blocked and true or revision
+    else
+        local before = held[self]
+        held[self] = nil
+        if before ~= revision then return false end
+    end
+    -- Native target-slot runs even after a no-op macro or modifier action.
+    if macro and (blocked or not self:GetAttribute("item-bar-ready")) then return false end
+]]
+
 local PANEL_HIDE = [[
     if self:GetAttribute("item-menu-mode") == "combat" then self:UnregisterAutoHide() end
     if openPanel == self then openPanel = nil end
@@ -86,7 +110,10 @@ local CHOICE_CLICK = [[
     local matches = pressedChoice == self and pressedRevision == self:GetAttribute("item-bar-choice-revision")
     pressedChoice, pressedRevision = nil, nil
     if not matches then return false end
-    if self:GetAttribute("item1") then return nil, true end
+    if self:GetAttribute("item1") or (self:GetAttribute("macrotext1") and self:GetAttribute("item-bar-ready")) then
+        return nil, true
+    end
+    return false
 ]]
 
 local CHOICE_USED = [[
@@ -178,6 +205,7 @@ local function Enter(button)
     local data = controls[button]
     if not data.hovered and data.owner.active then
         data.hovered = true
+        if data.choice then data.owner.hoverChoice = button end
         Call(button, "onEnter")
     end
 end
@@ -187,6 +215,7 @@ local function Leave(button)
     data.pressedMouse = nil
     if data.hovered then
         data.hovered = nil
+        if data.owner.hoverChoice == button then data.owner.hoverChoice = nil end
         Call(button, "onLeave")
     end
 end
@@ -268,6 +297,9 @@ end
 
 local function Hidden(button)
     Leave(button)
+    local data = controls[button]
+    data.pressedKey = nil
+    if data.owner.hand then data.mouseWeapon, data.keyWeapon = nil, nil end
     if dragSource == button then FinishDrag() end
 end
 
@@ -285,16 +317,26 @@ local function SettingsClick(button, mouseButton, down)
     return true
 end
 
+-- A single equipment set can have no menu and therefore no state driver.
+function Secure:CancelGearPress()
+    gearEpoch = gearEpoch + 1
+end
+
 local function PrimaryClicked(button, mouseButton, down)
-    if SettingsClick(button, mouseButton, down) then return end
     local data = controls[button]
-    if not data.gear or dragSource or InCombat() or not button:IsVisible() then return end
+    local settings = SettingsClick(button, mouseButton, down)
+    if not data.gear then return end
+    local allowed = not settings and not dragSource and not InCombat() and button:IsVisible()
     if mouseButton == "LeftButton" then
-        if not down and not _G.IsAltKeyDown() then Call(button, "onEquip") end
+        local pressed = data.pressedMouse
+        data.pressedMouse = down and allowed and not _G.IsAltKeyDown() and gearEpoch or nil
+        if not down and allowed and pressed == gearEpoch then Call(button, "onEquip") end
     elseif mouseButton == "Keybind" then
         local shouldUseOnKeyDown = _G.SecureActionButton_ShouldUseOnKeyDown
         local useOnKeyDown = shouldUseOnKeyDown and shouldUseOnKeyDown(button) == true
-        if (down == true) == (useOnKeyDown == true) then Call(button, "onEquip") end
+        local pressed = data.pressedKey
+        data.pressedKey = down and allowed and not useOnKeyDown and gearEpoch or nil
+        if allowed and (down and useOnKeyDown or not down and pressed == gearEpoch) then Call(button, "onEquip") end
     end
 end
 
@@ -331,19 +373,23 @@ local function InstallRegularScripts(button, allowDrag)
     end
 end
 
-local function EnsureController()
+local function EnsureController(clickOnly)
     if not controller then
         local root = Factory:CreateRoot()
         if not root then return nil end
         local ok, frame = pcall(CreateFrame, "Frame", nil, root, "SecureHandlerStateTemplate")
         if not ok or not frame or not (frame.WrapScript and frame.Execute and frame.SetFrameRef) then return nil end
+        if FOREVER then frame:Execute("heldKeys, heldMouse = table.new(), table.new()") end
         frame:SetAttribute("_onstate-" .. STATE, CLOSE_ON_TRANSITION)
         frame:HookScript("OnAttributeChanged", function(_, name, value)
-            if name == STATE_ATTRIBUTE and value == "combat" then FinishDrag() end
+            if name == STATE_ATTRIBUTE and value == "combat" then
+                Secure:CancelGearPress()
+                FinishDrag()
+            end
         end)
         controller = frame
     end
-    if not driverRegistered then
+    if not clickOnly and not driverRegistered then
         if type(_G.RegisterStateDriver) ~= "function" then return nil end
         local ok = pcall(_G.RegisterStateDriver, controller, STATE, CONDITIONS)
         if not ok then return nil end
@@ -354,7 +400,8 @@ end
 
 local function WrapPrimaryClick(owner)
     if not owner.clickWrapped then
-        controller:WrapScript(owner.button, "OnClick", PRIMARY_CLICK)
+        local click = (owner.hand or owner.elixir) and DIRECTED_CLICK or PRIMARY_CLICK
+        controller:WrapScript(owner.button, "OnClick", click)
         owner.clickWrapped = true
     end
 end
@@ -453,6 +500,10 @@ function Secure:CreatePrimary(record, slotID, callbacks)
             "SecureActionButtonTemplate")
         if not ok or not button then return nil, "action template unavailable" end
         owner = { button = button, slotID = slotID, buttons = {}, combatButtons = {} }
+        if FOREVER and barId == "consumables" then
+            owner.hand = HAND_SLOTS[slotID]
+            owner.elixir = slotID == ELIXIR_SLOT
+        end
         primaries[name] = owner
         controls[button] = { owner = owner }
         button:RegisterForClicks("AnyUp", "AnyDown")
@@ -512,18 +563,133 @@ function Secure:CreateMenu(record, button, capacity, allowCombat)
     return owner.panel, owner.buttons, owner.combatPanel, owner.combatButtons
 end
 
-local function ItemAction(id)
-    if IsInteger(id, 1) then return "item:" .. string.format("%d", id) end
+local function ItemAction(id, directed)
+    if not IsInteger(id, 1) then return end
+    local catalog = FOREVER and YAB.ItemBarConsumables
+    local spec = catalog and catalog.items[id]
+    -- Even a malformed unmarked candidate cannot bypass the guarded path.
+    if spec and not directed then return end
+    return "item:" .. string.format("%d", id), spec
+end
+
+-- The inventory may have changed since the last coalesced refresh. Never let
+-- the native target-slot consume an unrelated pending item-targeting spell.
+local function CanStartUse(id)
+    local api = YUI.API and YUI.API.Item
+    local count = api and api.GetCount and api.GetCount(id, false, false, false, false)
+    if not IsInteger(count, 1) then return false end
+    local cursor = GetCursorInfo()
+    if IsSecret(cursor) or cursor ~= nil then return false end
+    local targeting, targetingID = SpellCanTargetItem(), SpellCanTargetItemID()
+    return not IsSecret(targeting) and not IsSecret(targetingID) and not targeting and not targetingID
+end
+Secure.CanStartUse = CanStartUse
+
+-- Only inspect the clicked hand, outside combat. The slot can be empty before
+-- the bag refresh, and two different weapons can have the same item ID.
+local handLocations = { [16] = { equipmentSlotIndex = 16 }, [17] = { equipmentSlotIndex = 17 } }
+local function ReadHandGUID(hand)
+    local id = YUI.API.Item.GetInventoryItemID("player", hand)
+    if not IsInteger(id, 1) then return end
+    local guid = C_Item.GetItemGUID(handLocations[hand])
+    if not IsSecret(guid) and type(guid) == "string" and guid ~= "" then return guid end
+end
+
+local function PrepareUse(button, mouse, down)
+    local data = controls[button]
+    local key = mouse == "Keybind"
+    if not data.castID or InCombat() or (not key and (mouse ~= "LeftButton" or IsAltKeyDown())) then return end
+    local useOnDown = key and SecureActionButton_ShouldUseOnKeyDown(button) == true
+    if useOnDown and not down then return end
+    local hand = data.owner.hand
+    if hand then
+        local field = key and "keyWeapon" or "mouseWeapon"
+        local previous = data[field]
+        local ok, guid = pcall(ReadHandGUID, hand)
+        data[field] = down and not useOnDown and ok and guid or nil
+        if not ok or not guid or (not down and previous ~= guid) then
+            SetAttribute(button, "item-bar-ready", nil)
+            return
+        end
+    end
+    if down and (data.index or key and not useOnDown) then return end
+    local ok, ready = pcall(CanStartUse, data.castID)
+    SetAttribute(button, "item-bar-ready", ok and ready or nil)
+end
+
+local function IsDirected(owner, action)
+    return owner.hand or action.hand ~= nil or action.scroll ~= nil
+end
+
+-- A blocked choice still owns its place in the menu and its default gesture.
+-- Invalid sources must never fall through to an unrestricted item action.
+local function DirectedAction(owner, action)
+    local hand, scroll, blocked = action.hand, action.scroll, action.blocked
+    local item, spec = ItemAction(action.id, true)
+    if not spec or action.kind ~= "item" or action.action == "equip"
+        or IsSecret(hand) or IsSecret(scroll) or IsSecret(blocked)
+        or (blocked ~= nil and type(blocked) ~= "boolean") then return false end
+    if owner.hand then
+        if hand ~= owner.hand or scroll ~= nil or not spec.enchantID then return false end
+    elseif not owner.elixir or hand ~= nil or not spec.scroll or scroll ~= spec.scroll then
+        return false
+    end
+    local count = action.count
+    if count == nil and action.entry then count = action.entry.count end
+    if blocked or (count ~= nil and not IsInteger(count, 1)) then return true end
+    local command = hand and "/use [nocombat] " or "/use [@player,nocombat] "
+    return true, command .. item, hand
+end
+
+local function BindUse(button, data, item, macro, hand, id)
+    local primary = not data.index
+    local castID = macro and id or nil
+    if primary and (data.owner.hand or data.owner.elixir) and (data.castID ~= castID or data.item ~= item) then
+        data.item = item
+        data.revision = (data.revision or 0) + 1
+        SetAttribute(button, "item-bar-use-revision", data.revision)
+    end
+    if macro or data.castID then
+        if not data.useHooked then
+            button:HookScript("PreClick", PrepareUse)
+            data.useHooked = true
+        end
+        if data.castID ~= castID then
+            data.mouseWeapon, data.keyWeapon = nil, nil
+            SetAttribute(button, "item-bar-ready", nil)
+        end
+        data.castID = castID
+        SetAttribute(button, "macrotext1", macro)
+        SetAttribute(button, "target-slot1", hand)
+        if primary then
+            SetAttribute(button, "*macrotext-Keybind", macro)
+            SetAttribute(button, "*target-slot-Keybind", hand)
+        end
+    end
+    local actionType = macro and "macro" or item and "item" or nil
+    SetAttribute(button, "item1", item)
+    SetAttribute(button, "type1", actionType)
+    if primary then
+        SetAttribute(button, "*item-Keybind", item)
+        SetAttribute(button, "*type-Keybind", actionType)
+    end
 end
 
 function Secure:BindPrimary(button, action)
     if InCombat() then return false, "combat" end
     local data = controls[button]
     if not data or not data.owner.active or data.owner.button ~= button then return false, "invalid primary" end
-    local item, gear, meal
+    local item, gear, meal, directed, macro, hand
     local drinkSlot = data.owner.slotID == DRINK_SLOT
     if action then
-        if action.kind == "item" or action.kind == "drink" and drinkSlot then
+        -- A single carried item can have no flyout or state driver.
+        if (data.owner.hand or data.owner.elixir) and not data.owner.clickWrapped and EnsureController(true) then
+            WrapPrimaryClick(data.owner)
+        end
+        if IsDirected(data.owner, action) then
+            directed, macro, hand = DirectedAction(data.owner, action)
+            if macro and not data.owner.clickWrapped then directed, macro, hand = false, nil, nil end
+        elseif action.kind == "item" or action.kind == "drink" and drinkSlot then
             item = ItemAction(action.id or action.itemID)
             if item and action.kind == "drink" then
                 local food = ItemAction(action.foodID)
@@ -534,28 +700,28 @@ function Secure:BindPrimary(button, action)
             local slot = action.id or action.inventorySlot
             if not IsSecret(slot) and (slot == 13 or slot == 14) then item = tostring(slot) end
         elseif action.kind == "gear" then
-            gear = IsInteger(action.id or action.setID, 0)
+            local id = action.id or action.setID
+            if IsInteger(id, 0) then gear = id end
         end
     end
-    data.gear = gear
-    local actionType = item and "item" or nil
-    SetAttribute(button, "item1", item)
-    SetAttribute(button, "*item-Keybind", item)
-    SetAttribute(button, "type1", actionType)
-    SetAttribute(button, "*type-Keybind", actionType)
+    if data.gear ~= gear then
+        data.gear, data.pressedMouse, data.pressedKey = gear, nil, nil
+    end
+    BindUse(button, data, item, macro, hand, action and action.id)
     if drinkSlot then
         SetAttribute(button, "macrotext2", meal)
         SetAttribute(button, "type2", meal and "macro" or nil)
     end
-    return action == nil or actionType ~= nil or gear == true
+    return action == nil or item ~= nil or gear ~= nil or directed == true
 end
 
-local function BindChoice(button, choice, item, equip)
+local function BindChoice(button, choice, item, equip, macro, hand)
     local data = controls[button]
     local before = data.choice
-    if before ~= choice then
+    local changedUse = (macro and choice.id or nil) ~= data.castID
+    if before ~= choice or changedUse then
         local oldEntry, newEntry = before and before.entry, choice and choice.entry
-        if not (before and choice and (before.id or before.itemID) == (choice.id or choice.itemID)
+        if changedUse or not (before and choice and (before.id or before.itemID) == (choice.id or choice.itemID)
             and before.kind == choice.kind and data.equip == equip)
             or (oldEntry and oldEntry.guid) ~= (newEntry and newEntry.guid)
             or (oldEntry and oldEntry.slot) ~= (newEntry and newEntry.slot)
@@ -567,8 +733,7 @@ local function BindChoice(button, choice, item, equip)
     end
     data.choice = choice
     data.equip = equip
-    SetAttribute(button, "item1", item)
-    SetAttribute(button, "type1", item and "item" or nil)
+    BindUse(button, data, item, macro, hand, choice and choice.id)
     SetShown(button, choice ~= nil)
 end
 
@@ -584,16 +749,21 @@ function Secure:BindChoices(button, choices, combatLimit, prepared)
     local count, combatCount = 0, 0
     for index, child in ipairs(owner.buttons) do
         local choice = choices[index]
-        local equip = choice and (choice.kind == "trinket" or choice.kind == "gear" or choice.action == "equip")
-        local item = choice and not equip and ItemAction(choice.id or choice.itemID) or nil
-        if item or equip then count = count + 1 else choice = nil end
+        local item, equip, directed, macro, hand
+        if choice and IsDirected(owner, choice) then
+            directed, macro, hand = DirectedAction(owner, choice)
+        elseif choice then
+            equip = choice.kind == "trinket" or choice.kind == "gear" or choice.action == "equip"
+            if not equip then item = ItemAction(choice.id or choice.itemID) end
+        end
+        if item or equip or directed then count = count + 1 else choice = nil end
         if dragSource and controls[dragSource].owner == owner then
             local previous = controls[child].choice
             if previous ~= choice and (not previous or not choice or previous.id ~= choice.id or previous.kind ~= choice.kind) then
                 FinishDrag()
             end
         end
-        BindChoice(child, choice, item, equip)
+        BindChoice(child, choice, item, equip, macro, hand)
         if not prepared and item and index <= combatLimit then
             combatCount = combatCount + 1
             BindChoice(owner.combatButtons[combatCount], choice, item)
@@ -602,7 +772,8 @@ function Secure:BindChoices(button, choices, combatLimit, prepared)
     if owner.combatAllowed and prepared then
         for index = 1, math.min(#prepared, COMBAT_CHOICES) do
             local choice = prepared[index]
-            local item = ItemAction(choice.id or choice.itemID)
+            local item = choice.kind == "item" and not IsDirected(owner, choice)
+                and choice.action ~= "equip" and ItemAction(choice.id or choice.itemID)
             if item then
                 combatCount = combatCount + 1
                 BindChoice(owner.combatButtons[combatCount], choice, item)
@@ -624,6 +795,14 @@ end
 function Secure:GetChoice(button)
     local data = controls[button]
     return data and data.choice
+end
+
+-- Layout and page changes can reuse a hovered choice without another OnEnter.
+function Secure:RefreshChoiceHover(button)
+    local child = controls[button].owner.hoverChoice
+    if child and controls[child].choice and child:IsVisible() and IsMouseOver(child) then
+        Call(child, "onEnter")
+    end
 end
 
 function Secure:CloseMenu(button)

@@ -1102,8 +1102,21 @@ function Designer:RefreshCanvas()
                         item.selectedFill=self:Paint(item,"color.control.active","BACKGROUND");item.selectedFill:SetAllPoints(item)
                         item.selectedFill:SetAlpha(0.2)
                     end
-                    item.selectedFill:SetShown(self.scope=="instance" and self.selected==id)
-                    if self.scope=="instance" and self.selected==id then gui:SetBorderColor(item,"color.text.accent") else gui:SetBorderColor(item,0,0,0,0) end
+                    -- The selection tint shows the slot. The border and drag target follow the full content.
+                    local selected=self.scope=="instance" and self.selected==id
+                    local width=selected and target==view.displayFrame and db.instances[id].slotWidth or nil
+                    if item.slotWidth~=width then
+                        local fill=item.selectedFill
+                        fill:ClearAllPoints()
+                        if width and width>0 then
+                            fill:SetPoint("TOP",item,"TOP")
+                            fill:SetPoint("BOTTOM",item,"BOTTOM")
+                            fill:SetWidth(width)
+                        else fill:SetAllPoints(item) end
+                        item.slotWidth=width
+                    end
+                    item.selectedFill:SetShown(selected)
+                    if selected then gui:SetBorderColor(item,"color.text.accent") else gui:SetBorderColor(item,0,0,0,0) end
                     item:Show()
                 elseif self.itemOverlays[id] then self.itemOverlays[id]:Hide() end
             end

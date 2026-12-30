@@ -66,6 +66,8 @@ function ns.GroupSync()
     local MW = ns.MageWater
     if MW and MW.SyncEvents then pcall(MW.SyncEvents) end
     if DC.SyncCore then pcall(DC.SyncCore) end
+    local ai = ns.db.autoInv
+    if ai and (ai.on or ai.bar or (ai.radar and ai.radar.on)) then pcall((C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn, "GearInsight_Forever_AutoInv") end
 end
 
 -- 斜杠命令占位：命令在按需加载的那两个子插件里注册，没加载时先加载再转过去

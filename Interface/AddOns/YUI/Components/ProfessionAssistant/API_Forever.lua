@@ -34,6 +34,104 @@ function API.InCombat()
     return YUI.API.Security.InCombatLockdown()
 end
 
+local function PublicTable(value)
+    if not Security.IsSecretValue(value) and type(value) == "table" then return value end
+end
+
+local function Read(func, ...)
+    if type(func) ~= "function" then return end
+    local ok, value = pcall(func, ...)
+    if ok and not Security.IsSecretValue(value) then return value end
+end
+
+function API.GetResearchConfigID()
+    local constants = Constants and Constants.LegacyConsts
+    local treeID = constants and constants.LEGACY_TREE_PROFESSIONS_ID
+    return treeID and C_Traits and Security.SafeNumber(Read(C_Traits.GetConfigIDByTreeID, treeID))
+end
+
+function API.IsResearchLearned()
+    local config = API.GetResearchConfigID()
+    if not config then return nil end
+    -- Forever 1.60.1.71619: Profession tree 1187, node 110284, spell 1225469.
+    local node = PublicTable(Read(C_Traits.GetNodeInfo, config, 110284))
+    local rank = node and Security.SafeNumber(node.activeRank)
+    if rank ~= nil then return rank > 0 end
+end
+
+function API.GetPlayerRecipeContext()
+    local trade = C_TradeSkillUI
+    if not (trade and Read(trade.IsTradeSkillReady) == true)
+        or Read(trade.IsTradeSkillLinked) == true or Read(trade.IsTradeSkillGuild) == true
+        or Read(trade.IsTradeSkillGuildMember) == true or Read(trade.IsNPCCrafting) == true then return end
+    local info = PublicTable(Read(trade.GetBaseProfessionInfo))
+    return info and Security.SafeNumber(info.professionID)
+end
+
+function API.IsResting()
+    local value = Read(IsResting)
+    return value == true or Security.SafeNumber(value) == 1
+end
+
+function API.IsCooldownRecipeLearned(id, inContext)
+    if inContext then
+        local recipe = PublicTable(Read(C_TradeSkillUI.GetRecipeInfo, id))
+        local learned = recipe and Security.SafeBoolean(recipe.learned)
+        if learned ~= nil then return learned end
+    end
+    local spell = YUI.API.Spell
+    if spell and spell.IsKnownOrInSpellBook and spell.IsKnownOrInSpellBook(id) then return true end
+end
+
+-- A nil recipe cooldown means no cooldown in the verified player recipe view.
+-- Outside that view, require a readable spell cooldown, including its enabled flag.
+function API.ReadProfessionCooldown(id, inContext, now)
+    local spell = YUI.API.Spell
+    local cooldown = spell and spell.GetCooldown(id)
+    local spellRemaining
+    if cooldown and cooldown.isEnabled and cooldown.modRate > 0 then
+        -- The tracked spells do not have a real cooldown this short.
+        if cooldown.duration >= 0 and cooldown.duration <= 2 then
+            spellRemaining = 0
+        elseif cooldown.duration > 2 and cooldown.startTime > 0 then
+            spellRemaining = math.max(0, cooldown.startTime + cooldown.duration / cooldown.modRate - now)
+        end
+    end
+    local trade = C_TradeSkillUI
+    if inContext and trade and type(trade.GetRecipeCooldown) == "function" then
+        local ok, raw = pcall(trade.GetRecipeCooldown, id)
+        if ok and not Security.IsSecretValue(raw) then
+            local recipeRemaining = raw == nil and 0 or Security.SafeNumber(raw)
+            if recipeRemaining and recipeRemaining >= 0 then
+                local recipeOnly = recipeRemaining > 0 and (spellRemaining or 0) == 0
+                return math.max(recipeRemaining, spellRemaining or 0), recipeOnly, true
+            end
+        end
+    end
+    return spellRemaining, false
+end
+
+function API.ReadSaltShakerCooldown(itemID, now)
+    local ok, cooldown = pcall(Item.GetCooldown, itemID)
+    cooldown = ok and PublicTable(cooldown)
+    if not cooldown or Security.SafeBoolean(cooldown.isEnabled) ~= true then return nil end
+    local start = Security.SafeNumber(cooldown.startTime)
+    local duration = Security.SafeNumber(cooldown.duration)
+    if not start or not duration or duration < 0 then return nil end
+    if duration <= 2 then return 0 end
+    if start ~= 0 then return math.max(0, start + duration - now) end
+end
+
+function API.GetCooldownRecipeAction(id, skillLine)
+    local trade = C_TradeSkillUI
+    if trade and trade.OpenRecipe then
+        return {kind = "macro", macrotext = "/run C_TradeSkillUI.OpenRecipe(" .. id .. ")"}
+    end
+    if trade and trade.OpenTradeSkill then
+        return {kind = "macro", macrotext = "/run C_TradeSkillUI.OpenTradeSkill(" .. skillLine .. ")"}
+    end
+end
+
 function API.GetTooltipBagSlot(item)
     local expected = Security.SafeString(item.guid)
     local bag, slot = Security.SafeNumber(item.bag), Security.SafeNumber(item.slot)

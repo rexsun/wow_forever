@@ -66,6 +66,10 @@ local SETTINGS = {
   RaidCmd = { values = { raidCmd = { alert = false, panel = false, tip = false, recap = false, bosstip = false } } },
   DeathLog = { values = { raidDeath = { on = false } } },
   RaidAutoInv = { values = { raidScan = { ai = false, aiOpen = false, aiReply = false, grpAuto = false }, raidBuild = { listDetect = false } } },
+  -- 1.15.16: read at each whisper; NotifyUI redraws its panel and status bar when they are open. The radar
+  -- (autoInv.radar) only shows group-search messages until the player clicks one, so it is not held.
+  WhisperInv = { values = { autoInv = { on = false, reply = false } },
+    apply = function(gi) Call(gi.AutoInv, "NotifyUI") end },
   -- LockoutHook loads the tracker when the Group module loads while lockout.on is not false.
   Lockout = { values = { lockout = { on = false } }, apply = function(gi) Call(gi.Lockout, "Disable") end },
   -- v = 2 marks WheelHook's one-time migration as done, which would otherwise switch the wheel on.
@@ -309,7 +313,7 @@ function adapter.Watch(onChange)
     { gi.PallyBless, "SetFloat" }, { gi, "SetFeature" }, { gi.TradeReceipt, "SetOn" }, { gi.AuraRemind, "SetOn" },
     { gi.AmmoRemind, "SetOn" }, { gi.DungeonNav, "SetEnabled" }, { gi.SellCfg, "SetOpt" }, { gi.BagButtons, "SetOpt" },
     { gi.TrinketWin, "SetOn" }, { gi.Supply, "SetOpt" }, { gi.TrackRemind, "SetOn" },
-    { gi.LoneWolfRemind, "SetOn" }, { gi.AmmoSwap, "SetOn" } }) do
+    { gi.LoneWolfRemind, "SetOn" }, { gi.AmmoSwap, "SetOn" }, { gi.AutoInv, "Toggle" } }) do
     local target, name = spec[1], spec[2]
     if type(target) == "table" and type(target[name]) == "function" then
       hooksecurefunc(target, name, onChange)

@@ -65,29 +65,51 @@ function API.PlayerRank()
 end
 
 local roles = { TANK = "T", HEALER = "H", DAMAGER = "D" }
--- 调用处已确认双方都是坦克。仅同人判断未知时比较本次公开身份，不沿用上一次名单。
-local function DistinctTank(unit)
+-- 名单核验时，明确的本人身份可以否决过时的“不同人”。普通光环增量仍走快速路径。
+local function DistinctTank(unit, verify)
     local same = Read(_G.UnitIsUnit, unit, "player")
-    if same ~= nil then return same == false end
+    if same == true then return false end
+    if same == false and not verify then return true end
     local peer = API.PeerIdentity(unit)
-    if not peer then return false end
-    local player = API.PeerIdentity("player")
-    return player ~= nil and peer ~= player
+    local player = peer and API.PeerIdentity("player")
+    if player then return peer ~= player, peer end
+    if same == false then return true, peer end
+    return nil
 end
 
-function API.Roster()
+-- 仅本次公开身份相同才排重。旧名单只用于择优，先保留未注销的位置，再保留原人的位置。
+-- current[团队位置] 为资格，current[公开玩家 GUID] 为本次选中的位置。
+local function CheckTank(unit, current, previous)
+    local eligible, peer = DistinctTank(unit, true)
+    if not eligible or not peer or not current then return eligible end
+    local first = current[peer]
+    if first then
+        local prefer = previous and previous[unit] and (not previous[first] or previous[peer] == unit)
+        if not prefer then return false end
+        current[first] = false
+    end
+    current[peer] = unit
+    return true
+end
+
+function API.Roster(previous)
     local me = roles[Read(_G.UnitGroupRolesAssigned, "player")] or "UNKNOWN"
-    local tanks = {}
+    local tanks, owners = {}
     if me == "T" and Read(_G.IsInRaid) == true then
         local size = Read(_G.GetNumGroupMembers)
+        owners = {}
         for index = 1, math.min(40, type(size) == "number" and size or 0) do
             local unit = "raid" .. index
-            if Read(_G.UnitGroupRolesAssigned, unit) == "TANK" and DistinctTank(unit) then
-                tanks[#tanks + 1] = unit
+            if Read(_G.UnitGroupRolesAssigned, unit) == "TANK" then
+                owners[unit] = CheckTank(unit, owners, previous)
+                if owners[unit] then tanks[#tanks + 1] = unit end
             end
         end
+        for i = #tanks, 1, -1 do
+            if not owners[tanks[i]] then table.remove(tanks, i) end
+        end
     end
-    return me, tanks, API.PlayerRank()
+    return me, tanks, API.PlayerRank(), owners
 end
 
 function API.HasSpellTarget(unit)
@@ -242,7 +264,17 @@ end
 -- token by itself while a role change or roster reorder is pending.
 function API.IsOtherTank(unit)
     return Read(_G.UnitGroupRolesAssigned, unit) == "TANK"
-        and Read(_G.UnitGroupRolesAssigned, "player") == "TANK" and DistinctTank(unit)
+        and Read(_G.UnitGroupRolesAssigned, "player") == "TANK" and DistinctTank(unit) == true
+end
+
+-- 首值决定是否立刻注销原生获得音，第二值表示能否继续显示。身份或职责未知时只撤图。
+function API.TankDisqualified(unit, current, previous)
+    local role = roles[Read(_G.UnitGroupRolesAssigned, unit)]
+    local me = roles[Read(_G.UnitGroupRolesAssigned, "player")]
+    if role and role ~= "T" or me and me ~= "T" then return true end
+    if not role or not me then return DistinctTank(unit, true) == false end
+    local eligible = CheckTank(unit, current, previous)
+    return eligible == false, eligible
 end
 
 function API.Name(unit)
@@ -331,7 +363,8 @@ function API.Cast(unit, channel, observe, row)
     return Number(info.spellID), ends and ends / 1000, API.Bar(info.castBarID),
         type(name) == "string" and name or nil,
         starts and ends and ends > starts and (ends - starts) / 1000 or nil,
-        true, info.nameRaw -- 最后一项仅供本次原生绘制，不参与身份匹配。
+        true, info.nameRaw, -- 原始名称仅供本次原生绘制，不参与身份匹配。
+        Public(info.notInterruptibleKnown) == true and Public(info.notInterruptible) == false
 end
 
 -- 原生按钮在自身安全上下文中按驱散类型着色，插件不查询纹理或光环身份。

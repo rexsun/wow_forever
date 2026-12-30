@@ -19,7 +19,7 @@ local PUBLIC = { [2] = true, [42] = true, [46] = true, [22] = true, [27] = true 
 local LOOKING_FOR_GROUP = 26
 function Ads:IncludesChannel(id, name)
     if type(id) ~= "number" then return false end
-    if id == LOOKING_FOR_GROUP then return self.enabled end
+    if id == LOOKING_FOR_GROUP then return self.enabled or self.mergeRepeats end
     if id > 0 then return id == self.generalID or PUBLIC[id] == true end
     return id == 0 and (name == "大脚世界频道" or name == "大腳世界頻道")
 end
@@ -64,6 +64,7 @@ local CARRY_REQUEST = { "谁带", "有带", "能带", "带我", "带带", "朋�
     "组下", "组个", "来人", "来个", "来输出", "来DPS", "来dps", "缺", "还差", "=", "互助", "免费" }
 local MATERIAL_PRICE = "自带材料%s*%d+%s*[gG]%s*/%s*位"
 local ENCHANT_PITCH = "有人要[fF][mM]?吗%s*(" .. MATERIAL_PRICE .. ")"
+local ENCHANT_CHAT = { "广告", "好贵", "谁有", "有现货的", "没现货", "没有现货" }
 
 -- 按首字建立保护词索引。三个 UTF-8 字节合成整数，不在聊天回调截取字符串。
 local byte = string.byte
@@ -179,6 +180,12 @@ local function HasEnchantPayment(text)
     return false
 end
 
+-- 只在识别附魔清单时排除买家贴出的需求、缺货说明和价格评价。
+local function IsEnchantOfferContext(text)
+    if find(text, "^%s*买") or (find(text, "^%s*找") and not find(text, "^%s*找我")) then return false end
+    return TermCount(text, ENCHANT_CHAT, 1) == 0 and TermCount(text, CARRY_REQUEST, 1) == 0
+end
+
 local function CataloguePoints(text, numbers, gold, craft)
     local names = TermCount(text, SPELLS, 3)
     local points = 0
@@ -198,6 +205,13 @@ local function CataloguePoints(text, numbers, gold, craft)
         end
         if Has(text, "欢迎私聊") and (Has(text, "都会") or Has(text, "全会")) then points = points + 5 end
         if Has(text, "有限") or Has(text, "专业") then points = points + 3 end
+        -- 要求三项属性各自带数值，等级等无关数字不算。
+        if gold == 0 and numbers >= 3 and Has(text, "头腿") and Has(text, "现货")
+            and find(text, "%d%%%s*急速") and find(text, "%d%%%s*躲闪")
+            and (find(text, "%d%%?%s*法伤") or find(text, "%d%%?%s*法强") or find(text, "%d%%?%s*治疗"))
+            and IsEnchantOfferContext(text) then
+            points = points + 1
+        end
         if numbers > 0 and (Has(text, "头部") or Has(text, "头腿"))
             and (Has(text, "法强") or Has(text, "法伤"))
             and TermCount(text, CONTACT, 1) > 0 and not Has(text, "需要的材料") then
@@ -215,7 +229,10 @@ local function CataloguePoints(text, numbers, gold, craft)
     if Has(text, "秘药") then
         local kits = Occurrences(text, "秘药", 3)
         points = points + kits * 2
-        if kits == 3 then
+        -- 双份秘药只给独立的招揽短句加分。单件、混售装备、仅展示链接都不补分。
+        if kits == 2 and find(text, "^%s*%[[^%[%]]+秘药%]%s*%[[^%[%]]+秘药%]%s*要的%s*[mM][mM]+%s*$") then
+            points = points + 2
+        elseif kits == 3 then
             if numbers >= 3 then points = points + 3 end
             if Occurrences(text, "[", 6) == 6 then points = points + 1 end
         end
@@ -265,6 +282,16 @@ local function IsCarryOffer(text)
     return TermCount(text, CARRY_REQUEST, 1) == 0
 end
 
+-- 只给短促的在线叫卖补分，不能把讨论中多次提到“卖水”当成三次招揽。
+local function IsWaterPitch(text)
+    if #text > 96 then return false end
+    local _, last = find(text, "^%s*厨子%s*在线烹饪")
+    if not last then _, last = find(text, "^%s*法师%s*在线") end
+    if not last then return false end
+    local tail = sub(text, last + 1):gsub("、", ""):gsub("，", ""):gsub("～", ""):gsub("[%s,~!]", "")
+    return tail == "卖水卖水卖水"
+end
+
 local function OfferPoints(text)
     local n, gold = CountPrices(text)
     local points = gold + max(0, gold - 1)
@@ -278,10 +305,16 @@ local function OfferPoints(text)
         if Has(text, "大水") then
             points = points + 2
             if Has(text, "萨特弓") and IsCarryOffer(text) then points = points + 5 end
+            -- 省略金币单位时要求两项都标价，且以赠送智力收尾。
+            if n == 2 and gold == 0 and find(text, "^%s*大水%s*[1-9]%d*%s*开门%s*[1-9]%d*%s*送智力%s*$") then
+                points = points + 3
+            end
             if gold > 0 then
                 if Has(text, "组") then points = points + 2 end
                 if Has(text, "卖") or Has(text, "出售") then points = points + 2 end
             end
+        elseif Has(text, "在线") and Has(text, "卖水") and IsWaterPitch(text) then
+            points = points + 5
         end
     end
     if Has(text, "开门") then points = points + 2 end
@@ -362,6 +395,22 @@ local function CalculateScore(text, linked)
     if Has(text, "有人要") and Has(text, "自带材料") then
         text = text:gsub(ENCHANT_PITCH, "%1")
     end
+    -- 只消去揽客承诺本身的“想要”或“求”。仍检查同句的询价、转述和组队语境。
+    if Has(text, "附魔") and (Has(text, "你想要的我都有") or Has(text, "有需求的")) then
+        local title = find(text, "^%s*【%S-附魔") or find(text, "^%s*%[?附魔")
+        -- 省略私聊邀请时，承诺须在清单末尾，且至少列出两种不同附魔。
+        if (title or find(text, "^%s*真人在线附魔") or find(text, "^%s*毕业附魔"))
+            and (find(text, "你想要的我都有%s*私我")
+                or (find(text, "你想要的我都有%s*$") and TermCount(text, SPELLS, 2) == 2))
+            and Occurrences(text, "/", 3) == 3 and IsEnchantOfferContext(text) then
+            text = text:gsub("你想要的我都有", "我都有")
+        end
+        if title and Has(text, "有需求的") and find(text, "要的密%s*$")
+            and find(text, "开门%s*%d+%s*[gG]") and find(text, "大水%s*%d+%s*[gG]")
+            and TermCount(text, CARRY_REQUEST, 1) == 0 then
+            text = text:gsub("有需求的", "有需要的")
+        end
+    end
     -- 常见问句和招募即使拿满 15 分也达不到 9 分线，提前返回得分上界。
     if Has(text, "选哪") or Has(text, "哪个") or Has(text, "求")
         or Has(text, "吗") or Has(text, "么") or Has(text, "?") or Has(text, "？")
@@ -384,6 +433,10 @@ local function CalculateScore(text, linked)
         and (Has(text, "代工") or Has(text, "服务费")) then return points - 10 end
     if find(text, "^%s*收") then points = points - 3 end
     if points < AD_THRESHOLD then return points end
+    -- 招募也会附带装备和附魔清单。等号本身可能是报价，须同时有小队人数和职责。
+    if Has(text, "=") and find(text, "%f[%d][1-4]%s*=%s*[1-4]%f[%D]")
+        and (find(text, "来个%s*[TtNn]%f[%A]") or find(text, "来个%s*奶")
+            or find(text, "来个%s*[Dd][Pp][Ss]%f[%A]")) then return points - 8 end
     -- “合适不”“还有没”“这个呢”等口语问句常省略问号，只认句尾语气。
     local tail = find(text, "%s", -1) and 1 or -3
     if find(text, "不%s*$", tail) or find(text, "没%s*$", tail) or find(text, "呢%s*$", tail) then return points - 10 end
@@ -472,6 +525,19 @@ local function IsNamedBuffRequest(text)
     return false
 end
 
+local BUFF_CLASSES = { QS = true, XD = true, MS = true }
+local function IsClassBuffRequest(text)
+    -- 职业和 BUF 之间可以隔着“给”。只认完整的三职业请求，额外的组队条件一律保留。
+    local compact = text:gsub("%s+", ""):gsub("，", ","):gsub("、", ","):upper()
+    local _, pos = find(compact, "^大佬们,")
+    if not pos then _, pos = find(compact, "^大佬门,") end
+    local _, last, a, b, c = find(compact, "^来个(%u%u),(%u%u),(%u%u)", (pos or 0) + 1)
+    if not last or not BUFF_CLASSES[a] or not BUFF_CLASSES[b] or not BUFF_CLASSES[c]
+        or a == b or b == c or a == c then return false end
+    return find(compact, "^BUFF?$", last + 1) or find(compact, "^给BUFF?送水$", last + 1)
+        or find(compact, "^BUFF?,给BUFF?送水$", last + 1)
+end
+
 local function IsBuffRequest(text)
     if not find(text, "b", 1, true) and not find(text, "B", 1, true) then
         return #text >= 19 and #text <= 96 and find(text, "爪子", 1, true) and IsNamedBuffRequest(text)
@@ -491,8 +557,12 @@ local function IsBuffRequest(text)
             break
         end
     end
-    -- “给拍点”本身也能表示主动帮忙，须有在前的求助语。
     if not request then
+        if #text <= 96 and Has(text, "来个") and IsClassBuffRequest(text) then return true end
+        if at <= 25 and find(before, "^%s*求点%s*$") then
+            return find(text, "^[%s%p]*$", last + 1)
+        end
+        -- “给拍点”本身也能表示主动帮忙，须有在前的求助语。
         local verb = stop - #"给拍点"
         if verb < 1 or find(before, "给拍点", verb, true) ~= verb or not find(text, "^%s*求") then return false end
     end
@@ -506,6 +576,10 @@ local function IsBuffRequest(text)
         _, tail = find(text, "^[%s%p]*", mark + 1)
     end
     if tail == #text then return true end
+    local _, detail = find(text, "^尤其需要王者和熊爪子%s+", tail + 1)
+    if detail and not ContextPenalty(text) and TermCount(text, CARRY_REQUEST, 1) == 0 then
+        return find(text, "^好人一生平安", detail + 1) or find(text, "^谢谢%s*$", detail + 1)
+    end
     if find(text, "^义父们%s*$", tail + 1) or find(text, "^义父门%s*$", tail + 1) then return true end
     for i = 1, #BUFF_TAIL do
         if find(text, BUFF_TAIL[i], tail + 1, true) == tail + 1 then return true end
@@ -642,8 +716,30 @@ local function CompactText(text)
     return sub(text, 1, pos + 3 * width)
 end
 
--- 只裁掉完整副本，不拆分或重建链接。比较时包含颜色、全部参数和可见名称。
-local function CompactRepeatedLinks(text, firstH)
+-- 只裁掉完整副本，不拆分或重建链接。混排任务或物品时保留整条招募。
+local function CompactQuest(text, start, last, lfg)
+    local token, pos, count = sub(text, start, last), last, 1
+    while true do
+        local nextPos = find(text, "%S", pos + 1)
+        if not nextPos or find(text, token, nextPos, true) ~= nextPos then break end
+        pos, count = nextPos + #token - 1, count + 1
+    end
+    if count < 3 or find(text, "|", pos + 1, true) then return end
+    if lfg and (find(text, "[", 1, true) < start or find(text, "[", pos + 1, true)) then return end
+    return sub(text, 1, last) .. sub(text, pos + 1)
+end
+
+-- 有些任务招募只有纯文字的等级、名称和任务 ID，不带原生链接。
+local function CompactQuestText(text)
+    local start = find(text, "[", 1, true)
+    if not start or not find(text, "^%[%[", start) or Has(text, "|") or Has(text, "{") then return end
+    local _, last = find(text, "^%[%[%d%d?%+?%]%s+[^%s%[%]][^%[%]]* %(%d+%)%]", start)
+    if last and #text - start + 1 >= 3 * (last - start + 1) then
+        return CompactQuest(text, start, last, true)
+    end
+end
+
+local function CompactRepeatedLinks(text, firstH, lfg)
     local second = find(text, "|H", firstH + 2, true)
     if not second or not find(text, "|H", second + 2, true) or find(text, "{", 1, true) then return end
     local start = find(text, "|", 1, true)
@@ -654,18 +750,8 @@ local function CompactRepeatedLinks(text, firstH)
             or not find(text, "^|r", last + 1) then return end
         last = last + 2
     end
-    if kind == "quest" then
-        local token, pos, count = sub(text, start, last), last, 1
-        while true do
-            local nextPos = find(text, "%S", pos + 1)
-            if not nextPos or find(text, token, nextPos, true) ~= nextPos then break end
-            pos, count = nextPos + #token - 1, count + 1
-        end
-        if count >= 3 and not find(text, "|", pos + 1, true) then
-            return sub(text, 1, last) .. sub(text, pos + 1)
-        end
-        return
-    end
+    if kind == "quest" then return CompactQuest(text, start, last, lfg) end
+    if lfg then return end
     -- 带报价的求购须整句完全重复，变价、混贴和截断的尾句都保留。
     if not (find(text, "^%s*%d+%s*[gG]%s*收") or find(text, "^%s*%d+%s*金%s*收")) then return end
     local left = find(text, "%S")
@@ -724,16 +810,16 @@ local function WithinWindow(now, first)
 end
 
 -- 每条消息只分类一次。历史共用一次判定，各聊天窗单独保留第一条可见消息。
-local function Classify(line, text, sender, guid, adsOnly)
+local function Classify(line, text, sender, guid, lfg)
     line.blocked, line.entry, line.skipHistory = false, nil, false
     line.compact, line.original, line.author = nil, nil, nil
-    -- 寻求组队只查广告，不读取或写入其他频道的重复记录，也不缩短招募正文。
-    local merge = not adsOnly and Ads.mergeRepeats
+    -- 寻求组队仅精简单条内的相同任务，不读写跨消息合并记录。
+    local merge = not lfg and Ads.mergeRepeats
     -- 同文已进入精简索引时可复用正文处理。暂停期间首次看到的正文，恢复后必须补做评分。
     local prior = merge and byText[text]
     local scoring = Ads.enabled and (not pausedUntil or Ads:MinutesLeft() == 0)
     -- 跨区保留各窗口的首条时间。野外未做求增益判定，回城后须先补查。
-    local checkBuff = not adsOnly and Ads.inCity and Ads.filterBuffRequests
+    local checkBuff = not lfg and Ads.inCity and Ads.filterBuffRequests
     local compact
     if prior and (not scoring or prior.scored) and (not checkBuff or prior.buffChecked) then
         compact = prior.compact
@@ -755,11 +841,13 @@ local function Classify(line, text, sender, guid, adsOnly)
                 return
             end
         end
-        if not merge then return end
-        if linked then compact = CompactRepeatedLinks(text, linked) else compact = CompactText(text) end
+        if not Ads.mergeRepeats then return end
+        if linked then compact = CompactRepeatedLinks(text, linked, lfg)
+        elseif lfg then compact = CompactQuestText(text)
+        else compact = CompactText(text) end
     end
     if compact then line.compact, line.original, line.author = compact, text, guid end
-    if #text < MIN_REPEAT_BYTES then return end
+    if not merge or #text < MIN_REPEAT_BYTES then return end
     local now = System.GetServerTime()
     if not now then return end
     local entry = RepeatEntry(text, guid)

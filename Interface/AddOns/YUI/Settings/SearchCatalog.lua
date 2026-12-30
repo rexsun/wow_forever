@@ -105,6 +105,7 @@ settings.beautify_skin_background
 settings.character_detail_font_size
 settings.damage_meter.mythic_reset
 settings.damage_meter.raid_prompt
+settings.damage_meter.theme_corners
 settings.merchant_item_name_font_size
 settings.section.blizzard_plus
 settings.section.damage_meter
@@ -216,6 +217,9 @@ settings.player_text_color
 settings.section.cursor_appearance
 settings.section.player_tooltip
 settings.section.tooltip_id
+settings.section.tooltip_skin
+settings.tooltip_skin
+settings.tooltip_stats
 settings.trail_mode
 settings.trail_quality
 ]])

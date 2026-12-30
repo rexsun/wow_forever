@@ -369,6 +369,9 @@ end
 P.IsAnchorTargetDeclared = IsAnchorTargetDeclared
 
 local function IsStrictAnchorTargetAllowed(entry, name)
+    -- 预览名只在所属编辑会话内有意义，不能从其他框体拾取或写入持久布局。
+    local scope = P.GetEditAnchorScope and P.GetEditAnchorScope(name)
+    if scope and entry.spec.editAnchorScope ~= scope then return false end
     if ResolveSpecValue(entry, "strictAnchorTargets", false) ~= true then
         return true
     end
@@ -499,6 +502,12 @@ end
 P.BuildAnchorTargetOptions = BuildAnchorTargetOptions
 
 local NameIndex = {}
+
+function P.GetEditAnchorScope(name)
+    local entries = NameIndex.buckets[name]
+    local target = entries and entries[1]
+    return target and target.spec.editAnchorScope
+end
 
 local function ResolveEntryFrame(entry)
     if not entry then return nil end
@@ -1248,6 +1257,7 @@ local function SetPlacementReady(entry, frame)
     entry.pendingAnchorWasShown = nil
     entry.simulatedAnchorWasShown = nil
     entry.fallbackPlacement = nil
+    entry.silentFallback = nil
     ClearCombatDeferred(entry)
     if Layout.pendingAnchors then Layout.pendingAnchors[entry.id] = nil end
     if RefreshBuiltinAnchorPlaceholderVisibility then RefreshBuiltinAnchorPlaceholderVisibility() end
@@ -1259,6 +1269,10 @@ local function SetPlacementPending(entry, frame, placement, anchorName, deferOve
         or not BasicPlacementsEqual(entry.pendingPlacement, placement)
     local wasSimulated = entry.placementState == PLACEMENT_SIMULATED
     local simulatedWasShown = entry.simulatedAnchorWasShown
+    -- 备用位置已可用时，等待同一目标加载不必把框体藏起来。
+    if entry.silentFallback and not BasicPlacementsEqual(entry.pendingPlacement, placement) then
+        entry.silentFallback = nil
+    end
     entry.placementState = PLACEMENT_PENDING
     entry.pendingAnchor = anchorName
     entry.pendingPlacement = CopyPlacement(placement)
@@ -1270,7 +1284,7 @@ local function SetPlacementPending(entry, frame, placement, anchorName, deferOve
         entry.pendingAnchorWasShown = frame:IsShown()
     end
     entry.simulatedAnchorWasShown = nil
-    if frame and frame.Hide then frame:Hide() end
+    if not entry.silentFallback and frame and frame.Hide then frame:Hide() end
     if Layout.pendingAnchors then Layout.pendingAnchors[entry.id] = true end
     if P.QueuePendingAnchorRetry then P.QueuePendingAnchorRetry(entry.id, isNewPending) end
     if not deferOverlay then Layout:UpdateOverlay(entry) end
@@ -1278,7 +1292,7 @@ local function SetPlacementPending(entry, frame, placement, anchorName, deferOve
     return false
 end
 
-local function SetPlacementFallback(entry, frame, fallbackPlacement, pendingPlacement, anchorName)
+local function SetPlacementFallback(entry, frame, fallbackPlacement, pendingPlacement, anchorName, silent)
     local perf = LayoutPerformance()
     if perf then perf.fallbackApplied = perf.fallbackApplied + 1 end
     entry.placementState = PLACEMENT_FALLBACK
@@ -1286,10 +1300,11 @@ local function SetPlacementFallback(entry, frame, fallbackPlacement, pendingPlac
     entry.pendingPlacement = CopyPlacement(pendingPlacement)
     entry.simulatedAnchorWasShown = nil
     entry.fallbackPlacement = CopyPlacement(fallbackPlacement)
+    entry.silentFallback = silent
     ClearCombatDeferred(entry)
     if Layout.pendingAnchors then Layout.pendingAnchors[entry.id] = true end
     RestorePendingVisibility(entry, frame)
-    if P.NotifyMissingAnchor then P.NotifyMissingAnchor(entry, anchorName, frame) end
+    if not silent and P.NotifyMissingAnchor then P.NotifyMissingAnchor(entry, anchorName, frame) end
     if RefreshBuiltinAnchorPlaceholderVisibility then RefreshBuiltinAnchorPlaceholderVisibility() end
 end
 
@@ -1300,6 +1315,7 @@ local function SetPlacementSimulated(entry, frame, placement, anchorName)
         wasShown = frame:IsShown()
     end
     entry.placementState = PLACEMENT_SIMULATED
+    entry.silentFallback = nil
     entry.pendingAnchor = anchorName
     entry.pendingPlacement = CopyPlacement(placement)
     entry.pendingAnchorWasShown = nil
@@ -1435,6 +1451,7 @@ local function ApplyPlacement(entry, placement, skipCallback, options)
         entry.pendingAnchorWasShown = nil
         entry.simulatedAnchorWasShown = nil
         entry.fallbackPlacement = nil
+        entry.silentFallback = nil
         entry.resolvedPlacementAnchorFrame = nil
         entry.placementFrame = frame
         if Layout.pendingAnchors then Layout.pendingAnchors[entry.id] = nil end
@@ -1449,7 +1466,15 @@ local function ApplyPlacement(entry, placement, skipCallback, options)
         relativeFrame, status, resolvedName = ResolveAnchorFrame(entry, anchor.relative, frame, true)
     end
     if status == PLACEMENT_PENDING or status == PLACEMENT_UNAVAILABLE then
+        -- 仅业务明确表示当前场景不需要该目标时，静默使用备用位置，不启动重试。
+        local silent
+        if status == PLACEMENT_PENDING and entry.spec and entry.spec.isAnchorExpected then
+            local ok, expected = SafeCall("Layout:isAnchorExpected", entry.spec.isAnchorExpected, resolvedName)
+            silent = ok and expected == false
+        end
+        -- 从静默回退转为需要该目标时，重新走有限重试，避免在框架加载前提示。
         if sameFrame and entry.placementState == PLACEMENT_FALLBACK
+            and not (entry.silentFallback and not silent)
             and BasicPlacementsEqual(entry.pendingPlacement, placement) then
             -- Cache updates do not invalidate the fallback already applied to this frame.
             local fallback = entry.fallbackPlacement
@@ -1458,11 +1483,12 @@ local function ApplyPlacement(entry, placement, skipCallback, options)
             if fallback and fallbackStatus == PLACEMENT_READY then return false end
         end
         entry.resolvedPlacementAnchorFrame = nil
-        if status == PLACEMENT_UNAVAILABLE
+        if silent or status == PLACEMENT_UNAVAILABLE
             or (options and options.allowFallback) then
             local fallbackPlacement = ResolveFallbackPlacement(entry, frame, placement)
             local ok = ApplyPlacement(entry, fallbackPlacement, true, {
                 fallback = true,
+                silent = silent,
                 pendingAnchor = resolvedName,
                 pendingPlacement = placement,
                 deferOverlay = options and options.deferOverlay,
@@ -1516,7 +1542,7 @@ local function ApplyPlacement(entry, placement, skipCallback, options)
     )
 
     if options and options.fallback then
-        SetPlacementFallback(entry, frame, placement, options.pendingPlacement, options.pendingAnchor)
+        SetPlacementFallback(entry, frame, placement, options.pendingPlacement, options.pendingAnchor, options.silent)
     elseif status == PLACEMENT_SIMULATED then
         SetPlacementSimulated(entry, frame, placement, resolvedName)
     else

@@ -471,11 +471,11 @@ for b = 16, 36, 5 do M.TEX[b], M.TEX[b + 1], M.TEX[b + 2], M.TEX[b + 3], M.TEX[b
 function M.TexState(tx, atlas)
     if type(atlas) == "string" and not secret(atlas) and atlas ~= "" then
         local a = atlas:lower()
-        local f = a:find("alliance") and "A" or (a:find("horde") and "H") or nil
+        local f = (a:find("alliance") or a:find("blue")) and "A" or ((a:find("horde") or a:find("red")) and "H") or nil
         if a:find("destroy") or a:find("ruin") or a:find("burn") or a:find("broken") or a:find("rubble") then return "dead" end
         if f and (a:find("contest") or a:find("assault") or a:find("capt") or a:find("attack")) then return f .. "cap" end
         if f then return f end
-        if a:find("neutral") then return "N" end
+        if a:find("neutral") or a:find("gray") or a:find("grey") then return "N" end
     end
     if num(tx) then return M.TEX[tx] end
     return nil
@@ -508,6 +508,11 @@ function M.BaseSet(place, st, force)
     if not st or not M.Get("timerAll") then return end
     local b, k = baseFor(place)
     if not b and k then M.SeedBases(); b = M.bases[k] end
+    if not b and M.map ~= "AV" and M.map ~= "WSG" and type(place) == "string" and place ~= "" then
+        local ord = 50; for _ in pairs(M.bases) do ord = ord + 1 end
+        b = { key = place, grp = "base", ord = ord, name = place, st = st, src = "msg" }
+        M.bases[place] = b
+    end
     if not b then return end
     if not force and st ~= "dead" and b.src == "poi" and b.poiAt and now() - b.poiAt <= 3 then return end
     if b.src == "guess" and type(place) == "string" and place ~= "" then b.name = place end
@@ -515,10 +520,10 @@ function M.BaseSet(place, st, force)
     if st == "dead" then b.deadAt = now() end
     M.timerDirty = true
 end
--- 认不出的图标：按名字归组（墓地 / 塔 / 矿），塔按现在归属分到联盟塔 / 部落塔
+-- 认不出的图标：奥山按名字归组（墓地 / 塔 / 矿）；其余非战歌战场（含深风峡谷、风暴之眼、无限服新资源战场）统一归进据点组
 local function guessGroup(name, st)
+    if M.map ~= "AV" then return (M.map ~= "WSG") and "base" or nil end
     local low = T.Low(name)
-    if M.map ~= "AV" then return nil end   -- 阿拉希 5 个据点表里都有；别的战场不认生图标
     if T.Has(low, { "墓地", "graveyard", "救济", "救濟", "急救", "aid station", "relief" }) then return "gy" end
     if T.Has(low, { "矿", "礦", "mine" }) then return "mine" end
     if T.IsTower(name) then return (st == "H" or st == "Hcap") and "htower" or "atower" end
@@ -637,7 +642,7 @@ function M.ScanPOI(dump)
 end
 -- 列表用：按组排好的据点（只显示争夺中 = 只留 Acap / Hcap）
 function M.BaseGroups()
-    local groups = M.GROUPS[M.map or "?"]
+    local groups = M.GROUPS[M.map or "?"] or (next(M.bases) and { "base" } or nil)
     if not groups or not M.Get("timerAll") then return nil end
     local hot = M.Get("timerHot")
     local out = {}
@@ -858,7 +863,7 @@ local function tick(el)
     end
 end
 M.TickFn = tick
-local ticker = CreateFrame("Frame")
+local ticker = ev
 M.ticker = ticker
 
 -- 可重入：战场里 ZONE_CHANGED_NEW_AREA / 设置变了都会再调，名单 / 旗子 / 计时 / 奥山状态都不清

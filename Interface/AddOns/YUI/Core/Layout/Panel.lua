@@ -49,7 +49,6 @@ local HideDragCoordinateInfo = P.HideDragCoordinateInfo
 local SetArrowDirection = P.SetArrowDirection
 local MOVER_PANEL_STRATA = P.MOVER_PANEL_STRATA
 local MOVER_PANEL_LEVELS = P.MOVER_PANEL_LEVELS
-local CONTROL_TITLE_OFFSET = 20
 local MOVER_REFRESH_INTERVAL = P.MOVER_REFRESH_INTERVAL
 local OFFSET_MIN = P.OFFSET_MIN
 local OFFSET_MAX = P.OFFSET_MAX
@@ -60,10 +59,9 @@ local SELECTED_BORDER = P.SELECTED_BORDER
 local ARROW_TEXTURE = P.ARROW_TEXTURE
 local DEFAULT_GRID_DENSITY = P.DEFAULT_GRID_DENSITY or "medium"
 local GameTooltip = _G.GameTooltip
-local COLORED_YUI = "|cFFFF00FFY|r|cFFFF6666U|r|cFFFF9900I|r"
-
 local function LayoutPanelTitleText()
-    return string_gsub(L("layout.panel.title"), "^YUI", COLORED_YUI)
+    local title = string_gsub(L("layout.panel.title"), "%s*YUI%s*", "")
+    return title
 end
 
 local function GetGridDensity()
@@ -81,13 +79,22 @@ local function SetGridDensity(value)
 end
 
 local function GetGridDensityOptions()
-    return {
-        { text = L("layout.option.grid_density.very_low"), value = "veryLow" },
-        { text = L("layout.option.grid_density.low"), value = "low" },
-        { text = L("layout.option.grid_density.medium"), value = "medium" },
-        { text = L("layout.option.grid_density.high"), value = "high" },
-        { text = L("layout.option.grid_density.very_high"), value = "veryHigh" },
+    local selected = GetGridDensity()
+    local rows = {
+        { text = L("layout.option.grid_density.axes"), selectionText = L("layout.option.grid_density.axes_short"), value = "axes" },
     }
+    local function Add(id, key)
+        local spacing = tostring(P.GRID_DENSITY_SPACING[id])
+        rows[#rows+1] = { text = spacing .. "  ·  " .. L(key), selectionText = spacing, value = id }
+    end
+    Add("veryLow", "layout.option.grid_density.very_low")
+    if selected == "low" then Add("low", "layout.option.grid_density.legacy") end
+    Add("medium", "layout.option.grid_density.medium")
+    if selected == "high" then Add("high", "layout.option.grid_density.legacy") end
+    Add("veryHigh", "layout.option.grid_density.very_high")
+    Add("fine", "layout.option.grid_density.fine")
+    Add("micro", "layout.option.grid_density.micro")
+    return rows
 end
 
 function Layout:OpenFrameOptions(id)
@@ -113,165 +120,364 @@ function Layout:OpenPluginSettings(id)
 end
 
 local function SizeControlPanel(panel)
-    local measure = panel.layoutMeasure
     local function Width(text, padding, minimum)
-        measure:SetText(text)
-        return math_max(minimum or 0, math.ceil(measure:GetStringWidth()) + padding)
+        panel.layoutMeasure:SetText(text)
+        return math_max(minimum or 0, math.ceil(panel.layoutMeasure:GetStringWidth()) + padding)
     end
-    local maxWidth = math_max(360, math_min(900, UIParent:GetWidth() - 40))
-    local available = maxWidth - 32
-    local densityWidth = 110
+    local densityWidth = 76
     for _, option in ipairs(GetGridDensityOptions()) do
-        densityWidth = math_max(densityWidth, Width(option.text, 42))
+        densityWidth = math_max(densityWidth, Width(option.selectionText, 42))
     end
-    local controls = {
-        { panel.snapButton, Width(L("layout.option.snap"), 38, 80) },
-        { panel.gridButton, Width(L("layout.option.grid"), 38, 80) },
-        { panel.gridDensity, densityWidth },
-        { panel.filterButton, Width(L("layout.filter.action"), 28, 90) },
-        { panel.doneButton, Width(L("layout.action.done"), 28, 80) },
+    -- 两翼等宽，语言和网格密度都不会把中间的编辑标志挤偏。
+    local left = {
+        { panel.coreButton, Width(L("layout.toolbar.core"), 22, 80) },
+        { panel.allButton, Width(L("layout.toolbar.all"), 22, 80) },
+        { panel.findButton, Width(L("layout.find.action"), 46, 100), panel.firstDivider },
+        { panel.filterButton, Width(L("layout.toolbar.filter"), 46, 76) },
+        { panel.helpButton, 32 },
     }
-    local x, row, widest = 0, 0, 0
-    for _, item in ipairs(controls) do
-        local control, width = item[1], item[2]
-        if x > 0 and x + width > available then row = row + 1; x = 0 end
-        control:ClearAllPoints()
-        control:SetPoint("TOPLEFT", panel.controlsRow, "TOPLEFT", x, -row * 38)
-        control:SetSize(width, 28)
-        if control == panel.snapButton or control == panel.gridButton then
-            control.text:SetWidth(width - 26)
+    local right = {
+        { panel.dockButton, math_max(Width(L("layout.toolbar.clear_top"), 46, 102),
+            Width(L("layout.toolbar.return_top"), 46)) },
+        { panel.snapButton, Width(L("layout.option.snap"), 36, 68) },
+        { panel.gridButton, Width(L("layout.option.grid"), 36, 68) },
+        { panel.gridDensity, densityWidth },
+        { panel.doneButton, Width(L("layout.action.done"), 48, 96), panel.secondDivider },
+    }
+    local function GroupWidth(items)
+        local w = -8
+        for _, item in ipairs(items) do w = w + item[2] + (item[3] and 18 or 8) end
+        return w
+    end
+    local lw, rw = GroupWidth(left), GroupWidth(right)
+    local limit = math_max(320, UIParent:GetWidth() - 24) - 28
+    local wing = math_max(lw, rw)
+    local badge = math_min(limit, Width(LayoutPanelTitleText(), 44, 116))
+    local wide = wing*2 + badge + 32 <= limit
+    local side = not wide and wing + badge + 16 <= limit
+    local width = wide and (wing*2 + badge + 32) or (side and wing + badge + 16 or math_min(math_max(wing, badge), limit))
+    local function Place(items, x, y)
+        local start = x
+        for i, item in ipairs(items) do
+            local button, w, divider = item[1], item[2], item[3]
+            local gap = divider and 18 or 8
+            local needed = w
+            if button == panel.gridButton then needed = w + 8 + densityWidth end
+            if i > 1 and x + gap + needed > width then x, y = start, y+38 end
+            if divider then
+                divider:ClearAllPoints()
+                if x == start then
+                    divider:Hide()
+                else
+                    divider:SetPoint("TOPLEFT", panel.controlsRow, "TOPLEFT", x+8, -y-5)
+                    divider:Show()
+                end
+            end
+            if x > start then x = x + gap end
+            button:ClearAllPoints()
+            button:SetPoint("TOPLEFT", panel.controlsRow, "TOPLEFT", x, -y)
+            button:SetSize(w, 32)
+            if button == panel.snapButton or button == panel.gridButton then button.text:SetWidth(w-26) end
+            x = x+w
         end
-        x = x + width + 10
-        widest = math_max(widest, x - 10)
+        return y+32
     end
-    local width = math_min(maxWidth, math_max(480, widest + 32, Width(LayoutPanelTitleText(), 48)))
-    panel:SetWidth(width)
-    panel.titlePlate:SetWidth(Width(LayoutPanelTitleText(), 32, 150))
-    local hintsHeight = 0
-    for _, hint in ipairs({ panel.hintLeft, panel.hintRight, panel.hintHide }) do
-        hint:SetWidth(width - 32)
-        hint:SetWordWrap(true)
-        hintsHeight = hintsHeight + hint:GetStringHeight() + 3
+    local start = side and badge+16 or 0
+    local leftEnd = Place(left, start, (wide or side) and 0 or 64)
+    local rowHeight = Place(right, wide and (width-rw) or start, wide and 0 or leftEnd+6)
+    local badgeX = side and 0 or (width-badge)/2
+    panel.brand:ClearAllPoints()
+    panel.brand:SetPoint("TOPLEFT", panel.controlsRow, "TOPLEFT", badgeX, side and -3 or 8)
+    panel.brand:SetSize(badge, 64)
+    panel.controlsRow:SetSize(width, rowHeight)
+    panel.hints:SetWidth(width)
+    local height = math_max(64, rowHeight+16)
+    panel.hints:ClearAllPoints()
+    panel.hints:SetPoint("TOP", panel, "TOP", 0, -height-4)
+    if panel.helpOpen then height = height + panel.hints:GetStringHeight() + 16 end
+    local bodyHeight = wide and not panel.helpOpen and 48 or height
+    panel.body:SetSize(width+28, bodyHeight)
+    panel.leftLine:SetWidth(width/2+10)
+    panel.rightLine:SetWidth(width/2+10)
+    panel:SetSize(width+28, height)
+    return wide
+end
+
+local PositionControlPanel
+
+local function GetLayoutAccount()
+    return YUI.DB and YUI.DB.GetGlobal and YUI.DB:GetGlobal(P.PRODUCT_ID)
+end
+
+local function HideAllHint(panel)
+    local hint = panel.allHint
+    if not hint or not hint:IsShown() then return end
+    YUI.Animation:StopOwner(hint)
+    hint:Hide()
+end
+
+local function CreateAllHint(panel)
+    -- 只让外框呼吸，按钮文字、选中状态和点击区域保持不动。
+    local button = panel.allButton
+    local hint = GUI2:CreateFrame(button, { allPoints = true, mouse = false })
+    local ring = GUI2:CreateFrame(hint, { mouse = false })
+    ring:SetPoint("TOPLEFT", button, "TOPLEFT", -2, 2)
+    ring:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 2, -2)
+    GUI2:CreateBorder(ring, "color.state.warning")
+    local tint = GUI2:CreateTexture(ring, "color.state.warning")
+    tint:SetAllPoints(ring)
+    tint:SetAlpha(0.14)
+
+    local tip = GUI2:CreatePanel(hint, {
+        surface = "color.surface.popup", border = "color.state.warning", shadow = true,
+    })
+    tip:EnableMouse(false)
+    tip:SetClampedToScreen(true)
+    local label = GUI2:CreateText(tip, L("layout.toolbar.all_hint"), "font.size.md", "color.text.primary", "CENTER")
+    label:SetPoint("CENTER")
+    local arrow = GUI2:CreateGlyph(hint, { icon = ARROW_TEXTURE, size = 16, colorKey = "color.state.warning" })
+    arrow:SetPoint("TOP", button, "BOTTOM", 0, -8)
+    hint.ring, hint.tip, hint.label, hint.arrow = ring, tip, label, arrow
+
+    local pulses = {}
+    for i = 1, 3 do
+        pulses[#pulses+1] = { type = "alpha", order = i*2-1, from = 1, to = 0.15 }
+        pulses[#pulses+1] = { type = "alpha", order = i*2, from = 0.15, to = 1 }
     end
-    local controlsHeight = row * 38 + 28
-    panel.controlsRow:SetSize(widest, controlsHeight)
-    panel:SetHeight(math_max(160, 38 + hintsHeight + 24 + controlsHeight + 14))
+    hint.pulseSpec = { owner = hint, easing = "inOut", duration = 0.55, effects = pulses }
+    hint.fadeSpec = {
+        owner = hint, effects = { { type = "alpha", from = 1, to = 0, delay = 5.65, duration = 0.35 } },
+        onFinished = function(_, _, finished) if finished then HideAllHint(panel) end end,
+    }
+    panel.allHint = hint
+    return hint
+end
+
+local function ShowAllHint(panel, singleRow)
+    if not Layout.globalEdit or panel.activeScope ~= "core" or Layout.selectedId then return end
+    if panel.allHint and panel.allHint.played then return end
+    local account = GetLayoutAccount()
+    if not account or account.layoutShowAllClicked then return end
+
+    -- 同一轮编辑只播一次。超时或提前收起都不代表玩家点过按钮。
+    local hint = panel.allHint or CreateAllHint(panel)
+    hint.played = true
+    local tip, label = hint.tip, hint.label
+    local textWidth = math_min(math.ceil(label:GetStringWidth()) + 2, UIParent:GetWidth() - 48)
+    label:SetWidth(textWidth)
+    tip:SetSize(textWidth + 24, label:GetStringHeight() + 16)
+    tip:ClearAllPoints()
+    if singleRow then
+        hint.arrow:Show()
+        tip:SetPoint("TOP", hint.arrow, "BOTTOM", 0, -2)
+    else
+        -- 窄屏下第二行也有按钮，提示放到整条工具栏下方。
+        hint.arrow:Hide()
+        tip:SetPoint("TOP", panel.body, "BOTTOM", 0, -6)
+    end
+    hint:SetAlpha(1)
+    hint.ring:SetAlpha(1)
+    hint:Show()
+    YUI.Animation:Play(hint.ring, hint.pulseSpec)
+    YUI.Animation:Play(hint, hint.fadeSpec)
+end
+
+local function RefreshToolbarState(panel)
+    local grid = GetOptions().showGrid == true
+    panel.snapButton:SetValue(GetOptions().snap == true, true)
+    panel.gridButton:SetValue(grid, true)
+    panel.gridDensity:SetValue(GetGridDensity(), true)
+    panel.gridDensity:SetDisabled(not grid)
+    local narrowed = Layout.quickMoverMatches ~= nil or Layout.moverFilterChanged or Layout.hiddenMoverOverlayIds ~= nil
+        or Layout.soloMoverId ~= nil or Layout.revealedMover ~= nil
+    local active = not narrowed and Layout.moverScope or false
+    if panel.activeScope ~= active then
+        panel.activeScope = active
+        panel.coreButton:SetSelected(active == "core")
+        panel.allButton:SetSelected(active == "all")
+    end
+    local filtering = narrowed or (Layout.moverFilterPanel and Layout.moverFilterPanel:IsShown())
+    if panel.allHint and (active ~= "core" or filtering or Layout.selectedId) then HideAllHint(panel) end
+    if panel.filterActive ~= (filtering == true) then
+        panel.filterActive = filtering == true
+        panel.filterButton:SetSelected(panel.filterActive)
+    end
+end
+
+local function UpdateDockButton(panel)
+    local away = panel.manualPosition or panel.clearTop or panel.avoidingTarget or false
+    if panel.dockAway == away then return end
+    panel.dockAway = away
+    panel.dockButton:SetText(L(away and "layout.toolbar.return_top" or "layout.toolbar.clear_top"))
+    if panel.dockButton.icon then panel.dockButton.icon:SetRotation(away and math.pi or 0) end
+end
+
+local function CloseControlMenus(panel)
+    HideAllHint(panel)
+    Layout:HideMoverFilterPanel()
+    Layout:CloseMoverFinder()
+    if GUI2.DropdownFrame and GUI2.DropdownFrame.anchor == panel.gridDensity then GUI2:CloseDropdown(false) end
+end
+
+-- 横线沿用 GUI2 分隔线的渐变能力，不能绘制渐变的客户端使用实色。
+local function ToolbarLine(body, side, r, g, b, from, to)
+    local line = GUI2:CreateTexture(body, { layer = "OVERLAY" })
+    line:SetPoint("BOTTOM"..side, body, "BOTTOM"..side, side == "LEFT" and 4 or -4, 0)
+    line:SetHeight(2)
+    if line.SetGradient and CreateColor then
+        line:SetColorTexture(1, 1, 1, 1)
+        line:SetGradient("HORIZONTAL", CreateColor(r, g, b, from), CreateColor(r, g, b, to))
+    else
+        line:SetColorTexture(r, g, b, 0.8)
+    end
+    return line
 end
 
 function Layout:ShowControlPanel()
     local panel = self.controlPanel
     if not panel then
-        if GUI2 and GUI2.CreateFrame then
-            panel = GUI2:CreateFrame(UIParent, {
-                name = "YUI_LayoutControlPanel",
-                template = "BackdropTemplate",
-                width = 380,
-                height = 148,
-                frameStrata = MOVER_PANEL_STRATA,
-                clamped = true,
-                movable = true,
-            })
-        else
-            panel = CreateFrame("Frame", "YUI_LayoutControlPanel", UIParent, "BackdropTemplate")
-            panel:SetSize(380, 148)
-            panel:SetFrameStrata(MOVER_PANEL_STRATA)
-        end
-        if panel.SetFrameLevel then panel:SetFrameLevel(MOVER_PANEL_LEVELS.control) end
-        if panel.SetToplevel then panel:SetToplevel(false) end
+        -- 外层只负责定位和限制屏幕边界，两翼下方的留白允许点击框体。
+        panel = GUI2:CreateFrame(UIParent, {
+            name = "YUI_LayoutControlPanel", width = 860, height = 64, mouse = false,
+        })
+        panel:SetFrameStrata(MOVER_PANEL_STRATA)
+        panel:SetFrameLevel(MOVER_PANEL_LEVELS.control)
+        panel:SetToplevel(false)
+        panel:SetClampedToScreen(true)
+        panel:SetScript("OnHide", HideAllHint)
         panel.yuiLayoutInternal = true
-        panel:SetPoint("TOP", UIParent, "TOP", 0, -90)
         panel:SetMovable(true)
-        panel:EnableMouse(true)
-        panel:RegisterForDrag("LeftButton")
-        panel:SetScript("OnDragStart", function(self)
-            self.yuiLayoutControlDragging = true
-            self:StartMoving()
-        end)
-        panel:SetScript("OnDragStop", function(self)
-            self:StopMovingOrSizing()
-            self.yuiLayoutControlDragging = false
-            self.yuiLayoutControlSuppressClick = true
+        panel.body = GUI2:CreatePanel(panel, {
+            surface = "color.surface.popup", border = "color.border.default", shadow = true,
+        })
+        panel.body:SetPoint("TOP", panel, "TOP", 0, 0)
+        panel.leftLine = ToolbarLine(panel.body, "LEFT", 0.48, 0.54, 1, 0.24, 1)
+        panel.rightLine = ToolbarLine(panel.body, "RIGHT", 1, 0.54, 0.22, 1, 0.24)
+        local row = GUI2:CreateFrame(panel.body, { mouse = false })
+        row:SetPoint("TOPLEFT", panel.body, "TOPLEFT", 14, -8)
+        panel.controlsRow = row
+        local brand = GUI2:CreatePanel(row, {
+            width = 116, height = 64, surface = "color.surface.header",
+            border = "color.border.default", shadow = true,
+        })
+        panel.brand = brand
+        panel.brandText = GUI2:CreateText(brand, YUI.F and YUI.F.BrandText or "YUI",
+            "font.size.title", "color.text.primary")
+        panel.brandText:SetPoint("CENTER", brand, "CENTER", 0, 11)
+        panel.title = GUI2:CreateText(brand, LayoutPanelTitleText(), "font.size.md", "color.text.primary")
+        panel.title:SetPoint("CENTER", brand, "CENTER", 0, -13)
+        for _, side in ipairs({ "LEFT", "RIGHT" }) do
+            local grip = GUI2:CreateIcon(brand, { icon = GUI2:GetUIIcon("grip-vertical"), size = 14, crop = false })
+            grip:SetPoint(side, brand, side, side == "LEFT" and 5 or -5, 0)
+            grip:SetAlpha(0.52)
+        end
+        panel.firstDivider = GUI2:CreateTexture(row, "color.border.default", 1, 22)
+        panel.secondDivider = GUI2:CreateTexture(row, "color.border.default", 1, 22)
+
+        local function DragStart()
+            panel.yuiLayoutControlDragging = true
+            CloseControlMenus(panel)
+            panel:StartMoving()
+        end
+        local function DragStop()
+            panel:StopMovingOrSizing()
+            panel.yuiLayoutControlDragging = false
+            panel.manualPosition, panel.clearTop, panel.avoidingTarget = true, nil, nil
+            panel.yuiLayoutControlSuppressClick = true
+            UpdateDockButton(panel)
             if Layout.moverPanel and Layout.moverPanel:IsShown() then
                 Layout:PositionMoverPanel(Layout.frames[Layout.moverPanelEntryId])
             end
-        end)
-        panel:SetScript("OnMouseUp", function(self, button)
-            if self.yuiLayoutControlSuppressClick then
-                self.yuiLayoutControlSuppressClick = false
+        end
+        local function MouseUp(_, button)
+            if panel.yuiLayoutControlSuppressClick then
+                panel.yuiLayoutControlSuppressClick = false
                 return
             end
-            if self.yuiLayoutControlDragging then return end
+            if panel.yuiLayoutControlDragging then return end
             if button == "RightButton" and IsShiftKeyDown and IsShiftKeyDown() then
                 Layout:HideControlPanel()
                 return
             end
-            local id = Layout.selectedId
-            local entry = id and Layout.frames[id]
+            local entry = Layout.frames[Layout.selectedId]
             if not entry then return end
             if button == "RightButton" then
-                Layout:OpenPluginSettings(id)
+                Layout:OpenPluginSettings(entry.id)
             elseif button == "LeftButton" then
                 Layout:ShowMoverPanel(entry)
             end
-        end)
-        if panel.SetBackdrop then
-            panel:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-            panel:SetBackdropColor(0.04, 0.05, 0.07, 1)
         end
-        if GUI2 and GUI2.CreateBorder then GUI2:CreateBorder(panel, "color.border.accent") end
-        if GUI2 and GUI2.InitStaticCorners then GUI2:InitStaticCorners(panel, {}, "panel") end
-
-        local titlePlate = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-        titlePlate:SetSize(128, 34)
-        titlePlate:SetPoint("TOP", panel, "TOP", 0, CONTROL_TITLE_OFFSET)
-        if titlePlate.SetFrameLevel and panel.GetFrameLevel then
-            titlePlate:SetFrameLevel(panel:GetFrameLevel() + 2)
+        for _, handle in ipairs({panel.body, brand}) do
+            handle.yuiLayoutInternal = true
+            handle:SetToplevel(false)
+            handle:EnableMouse(true)
+            handle:RegisterForDrag("LeftButton")
+            handle:SetScript("OnDragStart", DragStart)
+            handle:SetScript("OnDragStop", DragStop)
+            handle:SetScript("OnMouseUp", MouseUp)
         end
-        if titlePlate.SetBackdrop then
-            titlePlate:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-            titlePlate:SetBackdropColor(0.04, 0.05, 0.07, 0.96)
-        end
-        if GUI2 and GUI2.CreateBorder then GUI2:CreateBorder(titlePlate, "color.border.default") end
-        if GUI2 and GUI2.InitStaticCorners then GUI2:InitStaticCorners(titlePlate, {}, "panel") end
-        panel.titlePlate = titlePlate
-
-        local title = GUI2:CreateText(titlePlate, LayoutPanelTitleText(), "font.size.md", "color.text.primary", "CENTER")
-        title:SetPoint("CENTER")
-        panel.title = title
         panel.layoutMeasure = GUI2:CreateText(panel, "", "font.size.md", "color.text.primary")
         panel.layoutMeasure:Hide()
+        panel.hints = GUI2:CreateText(panel.body, L("layout.find.mouse") .. "\n" .. L("layout.find.shortcuts")
+            .. "\n" .. L("layout.toolbar.drag"), "font.size.md", "color.text.secondary", "CENTER")
+        panel.hints:SetWordWrap(true)
+        panel.hints:Hide()
 
-        local hintLeft = GUI2:CreateText(panel, L("layout.panel.hint.left_click"), "font.size.md", "color.text.secondary", "CENTER")
-        hintLeft:SetPoint("TOP", panel, "TOP", 0, -38)
-        hintLeft:SetWidth(260)
-        panel.hintLeft = hintLeft
-
-        local hintRight = GUI2:CreateText(panel, L("layout.panel.hint.right_click"), "font.size.md", "color.text.secondary", "CENTER")
-        hintRight:SetPoint("TOP", hintLeft, "BOTTOM", 0, -3)
-        hintRight:SetWidth(260)
-        panel.hintRight = hintRight
-
-        local hintHide = GUI2:CreateText(panel, L("layout.panel.hint.shift_right_click"), "font.size.md", "color.text.secondary", "CENTER")
-        hintHide:SetPoint("TOP", hintRight, "BOTTOM", 0, -3)
-        hintHide:SetWidth(260)
-        panel.hintHide = hintHide
-
-        local controlsRow = CreateFrame("Frame", nil, panel)
-        controlsRow:SetSize(352, 24)
-        controlsRow:SetPoint("BOTTOM", panel, "BOTTOM", 0, 14)
-        panel.controlsRow = controlsRow
-
-        local snap = GUI2.Form:CreateCheckbox(panel, {
+        local function ScopeButton(scope)
+            local key = "layout.toolbar." .. scope
+            return GUI2.Form:CreateButton(row, {
+                text = L(key), tone = "default", tooltip = L(key .. "_tip"),
+                onClick = function()
+                    CloseControlMenus(panel)
+                    Layout:SetMoverScope(scope)
+                    -- 筛选里的「全选」也能切到全部范围，只认工具栏上的实际点击。
+                    if scope == "all" and panel.activeScope == "all" then
+                        local account = GetLayoutAccount()
+                        if account then
+                            account.layoutShowAllClicked = true
+                            account.layoutShowAllHintSeen = nil
+                        end
+                    end
+                end,
+            })
+        end
+        panel.coreButton, panel.allButton = ScopeButton("core"), ScopeButton("all")
+        panel.findButton = GUI2.Form:CreateButton(row, {
+            text = L("layout.find.action"), tone = "default", icon = GUI2:GetSettingsIcon("search"),
+            iconSize = 17, iconCrop = false, contentAlign = "center", tooltip = L("layout.toolbar.find_tip"),
+            onClick = function()
+                HideAllHint(panel)
+                Layout:ShowMoverFinder(panel.findButton)
+            end,
+        })
+        panel.filterButton = GUI2.Form:CreateButton(row, {
+            text = L("layout.toolbar.filter"), tone = "default", icon = GUI2:GetUIIcon("funnel"),
+            iconSize = 17, iconCrop = false, contentAlign = "center", tooltip = L("layout.toolbar.filter_tip"),
+            onClick = function() Layout:ToggleMoverFilterPanel() end,
+        })
+        panel.dockButton = GUI2.Form:CreateButton(row, {
+            text = L("layout.toolbar.clear_top"), tone = "default", border = false,
+            icon = GUI2:GetUIIcon("arrow-down-to-line"), iconSize = 16, iconCrop = false, contentAlign = "center",
+            onClick = function()
+                CloseControlMenus(panel)
+                panel.clearTop = not panel.dockAway
+                panel.manualPosition, panel.avoidingTarget = nil, nil
+                PositionControlPanel(panel)
+                local entry = Layout.frames[Layout.moverPanelEntryId]
+                if entry then Layout:PositionMoverPanel(entry) end
+            end,
+        })
+        local snap = GUI2.Form:CreateCheckbox(row, {
             label = L("layout.option.snap"),
             width = 58,
             height = 24,
             get = function() return GetOptions().snap end,
             set = function(value) GetOptions().snap = value and true or false end,
         })
-        snap:SetPoint("LEFT", controlsRow, "LEFT", 0, 0)
+
         panel.snapButton = snap
 
-        local grid = GUI2.Form:CreateCheckbox(panel, {
+        local grid = GUI2.Form:CreateCheckbox(row, {
             label = L("layout.option.grid"),
             width = 54,
             height = 24,
@@ -279,80 +485,76 @@ function Layout:ShowControlPanel()
             set = function(value)
                 GetOptions().showGrid = value and true or false
                 Layout:UpdateGrid()
+                panel.gridDensity:SetDisabled(not value)
             end,
         })
-        grid:SetPoint("LEFT", snap, "RIGHT", 2, 0)
+
         panel.gridButton = grid
 
-        local gridDensity = GUI2.Form:CreateDropdown(panel, {
-            width = 64,
+        local gridDensity = GUI2.Form:CreateDropdown(row, {
+            width = 76, menuWidth = 164,
+            tooltip = L("layout.option.grid_density.tip"),
             height = 24,
             options = GetGridDensityOptions,
             get = GetGridDensity,
             set = SetGridDensity,
         })
-        gridDensity:SetPoint("LEFT", grid, "RIGHT", 2, 0)
-        panel.gridDensity = gridDensity
 
-        local filter = GUI2.Form:CreateButton(panel, {
-            text = L("layout.filter.action"),
-            width = 80,
-            height = 24,
+        panel.gridDensity = gridDensity
+        panel.helpButton = GUI2.Form:CreateButton(row, {
+            icon = GUI2:GetSettingsIcon("info"), iconSize = 17, iconCrop = false, contentAlign = "center",
+            tone = "default", border = false, tooltip = L("layout.toolbar.help"),
             onClick = function()
-                if Layout.ToggleMoverFilterPanel then
-                    Layout:ToggleMoverFilterPanel()
-                end
+                CloseControlMenus(panel)
+                panel.helpOpen = not panel.helpOpen
+                panel.helpButton:SetSelected(panel.helpOpen)
+                if panel.helpOpen then panel.hints:Show() else panel.hints:Hide() end
+                SizeControlPanel(panel)
+                local entry = Layout.frames[Layout.moverPanelEntryId]
+                PositionControlPanel(panel, entry)
+                if entry then Layout:PositionMoverPanel(entry) end
             end,
         })
-        filter:SetPoint("LEFT", gridDensity, "RIGHT", 2, 0)
-        panel.filterButton = filter
-
-        local done = GUI2.Form:CreateButton(panel, {
-            text = L("layout.action.done"),
-            width = 78,
-            height = 24,
+        panel.doneButton = GUI2.Form:CreateButton(row, {
+            text = L("layout.action.done"), tone = "accent", state = "selected",
+            icon = GUI2:GetSettingsIcon("check"), iconSize = 17, iconCrop = false, contentAlign = "center",
+            selectedSurface = "color.interaction.fill", selectedBorder = "color.interaction.border",
+            selectedTextColorKey = "color.accent.text",
             onClick = function() Layout:CloseEditMode("panel") end,
         })
-        done:SetPoint("RIGHT", controlsRow, "RIGHT", 0, 0)
-        panel.doneButton = done
-
         self.controlPanel = panel
     end
+    local singleRow = SizeControlPanel(panel)
     panel:Show()
     self:RefreshControlPanel()
+    PositionControlPanel(panel, self.frames[self.moverPanelEntryId])
+    ShowAllHint(panel, singleRow)
 end
 
 function Layout:HideControlPanel()
-    if self.controlPanel then self.controlPanel:Hide() end
+    if self.CloseMoverFinder then self:CloseMoverFinder() end
+    if not self.editing then
+        self.quickMoverFilter, self.quickMoverMatches, self.moverFilterChanged = nil, nil, nil
+        self.moverOnlyGroup, self.moverGroupChoices = nil, nil
+    end
+    local panel = self.controlPanel
+    if panel then
+        if GUI2.DropdownFrame and GUI2.DropdownFrame.anchor == panel.gridDensity then GUI2:CloseDropdown(false) end
+        panel:Hide()
+        if not self.editing then
+            if panel.allHint then panel.allHint.played = nil end
+            panel.manualPosition, panel.helpOpen = nil, nil
+            panel.clearTop, panel.avoidingTarget = nil, nil
+            panel.yuiLayoutControlDragging, panel.yuiLayoutControlSuppressClick = nil, nil
+            panel.hints:Hide()
+            panel.helpButton:SetSelected(false)
+        end
+    end
+    if self.HideMoverFilterPanel then self:HideMoverFilterPanel() end
 end
 
 function Layout:RefreshControlPanel()
-    local panel = self.controlPanel
-    if not panel then return end
-    if panel.title then
-        panel.title:SetText(LayoutPanelTitleText())
-    end
-    if panel.hintLeft then
-        panel.hintLeft:SetText(L("layout.panel.hint.left_click"))
-    end
-    if panel.hintRight then
-        panel.hintRight:SetText(L("layout.panel.hint.right_click"))
-    end
-    if panel.hintHide then
-        panel.hintHide:SetText(L("layout.panel.hint.shift_right_click"))
-    end
-    if panel.doneButton and panel.doneButton.SetText then
-        panel.doneButton:SetText(L("layout.action.done"))
-    end
-    if panel.filterButton and panel.filterButton.SetText then
-        panel.filterButton:SetText(L("layout.filter.action"))
-    end
-    if panel.gridDensity and panel.gridDensity.SetValue then
-        panel.gridDensity:SetValue(GetGridDensity(), true)
-    end
-    panel.snapButton.text:SetText(L("layout.option.snap"))
-    panel.gridButton.text:SetText(L("layout.option.grid"))
-    SizeControlPanel(panel)
+    if self.controlPanel then RefreshToolbarState(self.controlPanel) end
 end
 
 local function GetMoverPanelEntry()
@@ -401,6 +603,13 @@ local function IsLayoutInternalFrame(frame)
         current = current.GetParent and current:GetParent() or nil
     end
     return false
+end
+
+-- Offer only the same persistent identities that manual picking can save.
+function P.CanListAnchorFrame(frame, name)
+    return frame and frame ~= UIParent and (frame.GetObjectType or frame.IsObjectType or frame.GetLeft)
+        and not (frame.IsForbidden and frame:IsForbidden())
+        and GetPersistentFrameName(frame) == name and not IsLayoutInternalFrame(frame)
 end
 
 local function GetLayoutOverlayEntry(frame)
@@ -600,6 +809,7 @@ end
 local function GetFrameRect(frame)
     if not frame or not frame.GetLeft then return nil end
     local left = frame:GetLeft()
+    if not left then return nil end
     local right = frame:GetRight()
     local top = frame:GetTop()
     local bottom = frame:GetBottom()
@@ -610,6 +820,31 @@ end
 local function PlacePanelAt(panel, x, top)
     panel:ClearAllPoints()
     panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", Round(x), Round(top))
+end
+
+-- 入场固定贴顶居中。只有正在编辑的目标享有临时让位，关闭微调时回到原停靠位置。
+PositionControlPanel = function(panel, target)
+    if not panel or not panel:IsShown() or panel.manualPosition or panel.yuiLayoutControlDragging then return end
+    local width, height = panel:GetWidth(), panel:GetHeight()
+    local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+    local x = (sw-width)/2
+    local inset = panel.clearTop and math_min(80, math_max(0, sh-height)) or 0
+    local left, right, top, bottom = GetFrameRect(target and target.overlay)
+    local covered = left and left < x+width and right > x and top > sh-inset-height and bottom < sh-inset
+    local offset = 0
+    if covered then
+        if bottom >= height + PANEL_GAP then
+            inset = sh-bottom+PANEL_GAP
+        elseif left >= width + PANEL_GAP then
+            offset = left-width-PANEL_GAP-x
+        elseif right+width+PANEL_GAP <= sw then
+            offset = right+PANEL_GAP-x
+        end
+    end
+    panel.avoidingTarget = covered and (offset ~= 0 or inset > 0) or nil
+    panel:ClearAllPoints()
+    panel:SetPoint("TOP", UIParent, "TOP", Round(offset), -Round(inset))
+    UpdateDockButton(panel)
 end
 
 -- 沿候选边平移，保留与被编辑框的间距。两端都有空间时选较近的一端。
@@ -639,7 +874,6 @@ local function PositionPanelNearFrame(panel, anchor)
     local controlLeft, controlRight, controlTop, controlBottom
     if control and control:IsShown() then
         controlLeft, controlRight, controlTop, controlBottom = GetFrameRect(control)
-        if controlTop then controlTop = controlTop + CONTROL_TITLE_OFFSET end
     end
     local fallbackX, fallbackY
     for _, side in ipairs(PANEL_POSITION_ORDER) do
@@ -750,7 +984,10 @@ local function CreateMoverBlankClickLayer()
     frame:EnableMouse(true)
     frame:RegisterForClicks("LeftButtonUp")
     frame:SetScript("OnClick", function(_, button)
-        if button == "LeftButton" and Layout.moverPanel and Layout.moverPanel:IsShown() then
+        if button ~= "LeftButton" then return end
+        if Layout.moverFilterPanel and Layout.moverFilterPanel:IsShown() then
+            Layout:HideMoverFilterPanel()
+        elseif Layout.moverPanel and Layout.moverPanel:IsShown() then
             Layout:HideMoverPanel()
         end
     end)
@@ -761,7 +998,8 @@ end
 
 function Layout:RefreshMoverBlankClickLayer()
     local frame = self.moverBlankClickFrame
-    local shouldShow = self.editing and self.moverPanel and self.moverPanel:IsShown() and not self.anchorPickerEntryId
+    local shouldShow = self.editing and not self.anchorPickerEntryId and (
+        (self.moverPanel and self.moverPanel:IsShown()) or (self.moverFilterPanel and self.moverFilterPanel:IsShown()))
     if shouldShow then
         frame = frame or CreateMoverBlankClickLayer()
         frame:Show()
@@ -895,6 +1133,14 @@ end
 function Layout:StartAnchorTargetPicker(id)
     local entry = self.frames[id]
     if not entry or not ResolveEntryFrame(entry) or (P.InCombat and P.InCombat()) then return false end
+    if self.soloMoverId then self:SetMoverSolo(nil) end
+    if self.quickMoverMatches then
+        -- 从「只看」进入时，原范围可能没有当前框体。拾取期间保留来源，关闭微调后再收起。
+        if self.focusMovers and not self:IsEditMoverVisible(entry) then self.revealedMover = entry end
+        self:SetQuickMoverFilter(nil)
+    end
+    if self.HideMoverFilterPanel then self:HideMoverFilterPanel() end
+    if self.CloseMoverFinder then self:CloseMoverFinder() end
 
     local picker = self.anchorPickerFrame
     if not picker then
@@ -1327,9 +1573,18 @@ function Layout:CreateMoverPanel()
     CreatePanelLabel(panel, L("layout.position.anchor_target"), padding, anchorY, labelWidth)
     local anchorTarget = GUI2.Form:CreateDropdown(panel, {
         width = targetWidth,
+        menuWidth = 280,
         height = 26,
+        searchable = function()
+            return P.ResolveSpecValue(GetMoverPanelEntry(), "strictAnchorTargets", false) ~= true
+        end,
+        searchPlaceholder = L("layout.anchor_target.search"),
+        searchEmptyText = L("layout.anchor_target.empty"),
         options = function()
             return BuildAnchorTargetOptions(GetMoverPanelEntry())
+        end,
+        getMenuOptions = function(options)
+            return P.BuildAnchorTargetMenu(GetMoverPanelEntry(), options)
         end,
         get = function()
             local placement = GetMoverPanelPlacement(GetMoverPanelEntry())
@@ -1337,7 +1592,10 @@ function Layout:CreateMoverPanel()
         end,
         set = function(value)
             local entry = GetMoverPanelEntry()
-            if entry then Layout:BeginAnchorPointConfirm(entry.id, value) end
+            if entry and not Layout:BeginAnchorPointConfirm(entry.id, value) then
+                local placement = GetMoverPanelPlacement(entry)
+                widgets.anchorTarget:SetValue(placement and placement.anchor.relative or "UIParent", true)
+            end
         end,
     })
     anchorTarget:SetPoint("TOPLEFT", panel, "TOPLEFT", controlX, anchorY)
@@ -1397,6 +1655,17 @@ function Layout:CreateMoverPanel()
     hint:SetJustifyH("LEFT")
     hint:SetWordWrap(false)
     widgets.wheelHint = hint
+
+    local solo = GUI2.Form:CreateButton(panel, {
+        text = L("layout.find.solo"), width = 128, height = 24, tone = "default",
+        onClick = function()
+            local entry = GetMoverPanelEntry()
+            if not entry or not Layout.editing or P.InCombat() then return end
+            if Layout.soloMoverId then Layout:SetMoverSolo(nil) else Layout:SetMoverSolo(entry.id) end
+        end,
+    })
+    solo:SetPoint("BOTTOM", panel, "BOTTOM", 0, 14)
+    widgets.solo = solo
 
     local reset = GUI2.Form:CreateButton(panel, {
         text = L("layout.action.reset_short"),
@@ -1605,17 +1874,29 @@ function Layout:HideAnchorPanel()
     self:RefreshMoverBlankClickLayer()
 end
 
+local function CloseAnchorMenu()
+    local widgets = Layout.moverPanelWidgets
+    local dropdown = GUI2 and GUI2.DropdownFrame
+    if dropdown and widgets and widgets.anchorTarget and dropdown.anchor == widgets.anchorTarget then
+        GUI2:CloseDropdown(false)
+    end
+end
+
 function Layout:ShowMoverPanel(entryOrId)
     if not self.editing then return false end
     local entry = type(entryOrId) == "string" and self.frames[entryOrId] or entryOrId
     if not entry or not entry.overlay or not entry.overlay:IsShown() then return false end
+    if self.revealedMover and self.revealedMover ~= entry then self:HideMoverPanel() end
 
     local panel = self:CreateMoverPanel()
     if not panel then return false end
+    if self.HideMoverFilterPanel then self:HideMoverFilterPanel() end
+    PositionControlPanel(self.controlPanel, entry)
     local keepAnchorPanelOpen = self.anchorPanelOpen == true and self.anchorPanel and self.anchorPanel:IsShown()
     if self.anchorPickerEntryId and self.anchorPickerEntryId ~= entry.id then
         self:StopAnchorTargetPicker()
     end
+    if self.moverPanelEntryId ~= entry.id then CloseAnchorMenu() end
     self.moverPanelEntryId = entry.id
     panel.entryId = entry.id
     panel:Show()
@@ -1657,6 +1938,7 @@ end
 
 function Layout:HideMoverPanel(id)
     if id and self.moverPanelEntryId ~= id then return end
+    CloseAnchorMenu()
     local closedEntryId = self.moverPanelEntryId
     local deselectClosedEntry = closedEntryId and self.selectedId == closedEntryId
     if not self.editing then
@@ -1676,12 +1958,15 @@ function Layout:HideMoverPanel(id)
     self.pendingAnchorPoint = nil
     self.pendingAnchorRelativePoint = nil
     self.moverPanelEntryId = nil
+    if self.controlPanel and self.controlPanel.avoidingTarget then PositionControlPanel(self.controlPanel) end
     self.moverPanelLiveId = nil
     self.moverPanelLivePlacement = nil
     if self.moverPanel then
         self.moverPanel.entryId = nil
         self.moverPanel:Hide()
     end
+    if self.revealedMover then self:EndMoverReveal() end
+    if self.soloMoverId then self:SetMoverSolo(nil) end
     if deselectClosedEntry then
         self.selectedId = nil
         self:RefreshOverlayVisuals()
@@ -1770,7 +2055,7 @@ local function RenderSettings(parent)
     grid:SetPoint("LEFT", snap, "RIGHT", 12, 0)
 
     local density = GUI2.Form:CreateDropdown(root, {
-        width = 140,
+        width = 140, menuWidth = 164, tooltip = L("layout.option.grid_density.tip"),
         options = GetGridDensityOptions,
         get = GetGridDensity,
         set = SetGridDensity,
@@ -1919,7 +2204,9 @@ function Layout:RefreshMovementWidgets()
     if self.anchorPanel then P.SetBorderRGB(self.anchorPanel, P.MOVER_COLOR_SELECTED) end
     RefreshAnchorPickerButton()
     if widgets.title then
-        widgets.title:SetText(entry and (entry.spec.title or entry.id) or L("settings.layout.position"))
+        local title = entry and (entry.spec.title or entry.id) or L("settings.layout.position")
+        if entry and self.revealedMover == entry then title = title .. "  ·  " .. L("layout.find.revealed") end
+        widgets.title:SetText(title)
     end
     if widgets.anchorPanelTitle then
         widgets.anchorPanelTitle:SetText(L("layout.action.anchor_settings"))

@@ -6,6 +6,7 @@
     <Script file="CatalogData_Forever.lua"/>
     <Script file="SpellIdentities_Forever.lua"/>
     <Script file="Forever.lua"/>
+    <Script file="RaidVoices.lua"/>
     <Script file="Sounds_Common.lua"/>
     <Script file="EventAPI.lua"/>
     <Script file="EventRuntime.lua"/>

@@ -261,6 +261,7 @@ YUI.Locale:Register("AuctionHelper", "koKR", {
     ["tracker.sources"] = "추적 중인 제작법:",
     ["tracker.none_selected"] = "선택한 제작법 없음",
     ["settings.tag_font"] = "태그 글꼴",
+    ["settings.tag_font_size"] = "태그 크기",
     ["settings.quantity_font"] = "수량 글꼴",
     ["settings.quantity_font_size"] = "수량 크기",
 })

@@ -50,5 +50,6 @@ YUI.Locale:Register("TradeHistory", "enUS", {
     ["party.copy"] = "Copy Name",
     ["party.whisper"] = "Whisper",
     ["party.filter"] = "Show Only This Player",
+    ["party.mail"] = "View Mail with Player",
     ["item.unknown"] = "Unknown item",
 })

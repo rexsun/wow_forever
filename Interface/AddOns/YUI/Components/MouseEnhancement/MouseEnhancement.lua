@@ -175,6 +175,8 @@ local DEFAULTS = {
     tooltipItemIDEnabled = true,
     tooltipSpellIDEnabled = true,
     tooltipItemLevelEnabled = YUI.IsForever == true,
+    tooltipSkinEnabled = false,
+    tooltipStatsEnabled = false,
     itemSpellIDEnabled = true,
     tooltipInstantHide = true,
     tooltipCombatHide = "cursor",
@@ -296,6 +298,8 @@ local function NormalizeDB(db)
     db.tooltipItemIDEnabled = db.tooltipItemIDEnabled ~= false
     db.tooltipSpellIDEnabled = db.tooltipSpellIDEnabled ~= false
     db.tooltipItemLevelEnabled = db.tooltipItemLevelEnabled ~= false
+    db.tooltipSkinEnabled = db.tooltipSkinEnabled == true
+    db.tooltipStatsEnabled = db.tooltipStatsEnabled == true
     db.itemSpellIDEnabled = db.itemSpellIDEnabled ~= false
     db.cursorEffectsEnabled = db.cursorEffectsEnabled == true
     if db.displayMode ~= MODE_ALWAYS and db.displayMode ~= MODE_MODIFIER then
@@ -1934,7 +1938,9 @@ local function AddVisibleIDLine(tt, id, kind, rightText, isItemUseSpell, data)
         return
     end
 
-    if not isItemUseSpell and not providerSpellBlocked then
+    local skin = YUI._MouseEnhancementTooltipSkin
+    local compactNPC = kind == "npc" and skin and skin.HasCompactFooter and skin.HasCompactFooter(tt)
+    if not isItemUseSpell and not providerSpellBlocked and not compactNPC then
         tt:AddLine(" ")
     end
     if type(tt.AddDoubleLine) == "function" then
@@ -2827,6 +2833,8 @@ function State.ConfigureTooltips(db, enabled)
     State.ConfigureCombatTooltip(db, enabled)
     local itemTooltip = YUI._MouseEnhancementItemTooltip
     if itemTooltip then itemTooltip.Configure(db, enabled) end
+    local tooltipSkin = YUI._MouseEnhancementTooltipSkin
+    if tooltipSkin then tooltipSkin.Configure(db, enabled) end
     local unitTooltip = YUI._MouseEnhancementUnitTooltip
     if unitTooltip then unitTooltip.Configure(db, enabled) end
 end
@@ -2876,6 +2884,37 @@ local function GetOptions(feature)
     local db = GetDB()
     local tooltipCursor = YUI._MouseEnhancementTooltipCursor
     if tooltipCursor then tooltipCursor.NormalizeConfig(db) end
+    local skin = YUI._MouseEnhancementTooltipSkin
+    local skinFields
+    if skin then
+        skinFields = {
+            {
+                type = "checkbox",
+                label = T("settings.tooltip_skin"),
+                searchKey = "settings.tooltip_skin",
+                tooltip = T("settings.tooltip_skin_help"),
+                labelPosition = "left",
+                get = function() return db.tooltipSkinEnabled == true end,
+                set = function(value)
+                    db.tooltipSkinEnabled = value == true
+                    skin.Configure(db, State.featureEnabled)
+                end,
+            },
+            {
+                type = "checkbox",
+                label = T("settings.tooltip_stats"),
+                searchKey = "settings.tooltip_stats",
+                tooltip = T("settings.tooltip_stats_help"),
+                labelPosition = "left",
+                hidden = function() return not skin.CompactStats end,
+                get = function() return db.tooltipStatsEnabled == true end,
+                set = function(value)
+                    db.tooltipStatsEnabled = value == true
+                    skin.Configure(db, State.featureEnabled)
+                end,
+            },
+        }
+    end
     local options = {
         {
             type = "divider",
@@ -3098,6 +3137,34 @@ local function GetOptions(feature)
                     },
                 })
 
+                return gridWidth, gridHeight
+            end,
+        },
+        {
+            type = "divider",
+            label = T("settings.section.tooltip_skin"),
+            alignLeft = true,
+            width = SECTION_WIDTH,
+            collapsible = true,
+            collapseKey = "mouseenhancement.tooltip_skin",
+            hidden = function() return not YUI._MouseEnhancementTooltipSkin end,
+            expandTooltip = T("settings.tooltip_section_expand", "Expand"),
+            collapseTooltip = T("settings.tooltip_section_collapse", "Collapse"),
+            collapsed = false,
+        },
+        {
+            type = "custom",
+            hidden = function() return not YUI._MouseEnhancementTooltipSkin end,
+            children = skinFields,
+            render = function(parent, x, y, width)
+                local Settings = YUI.Settings
+                if not (Settings and Settings.RenderAlignedFields and skinFields) then return SECTION_WIDTH, 1 end
+                local _, gridWidth, gridHeight = Settings:RenderAlignedFields(parent, {
+                    x = x, y = y, width = math.min(width or SECTION_WIDTH, SECTION_WIDTH),
+                    labelPosition = "top", columns = 2, columnGap = 56, minColumnWidth = 200,
+                    rowHeight = 32, rowGap = 10,
+                    fields = skinFields,
+                })
                 return gridWidth, gridHeight
             end,
         },
@@ -3607,6 +3674,7 @@ Components:RegisterFeature(FEATURE_KEY, {
             tooltipFade = tooltipFade and tooltipFade.GetDiagnostics() or nil,
             tooltipCombat = State.CombatTooltipStats(),
             itemTooltip = YUI._MouseEnhancementItemTooltip and YUI._MouseEnhancementItemTooltip.GetDiagnostics() or nil,
+            tooltipSkin = YUI._MouseEnhancementTooltipSkin and YUI._MouseEnhancementTooltipSkin.GetDiagnostics() or nil,
             unitTooltip = YUI._MouseEnhancementUnitTooltip and YUI._MouseEnhancementUnitTooltip.GetDiagnostics() or nil,
         }
     end,

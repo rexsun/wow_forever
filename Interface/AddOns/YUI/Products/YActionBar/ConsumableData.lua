@@ -35,7 +35,7 @@ local classified = {}
 -- Only the last carried inventory. Never cache usability, stack counts or
 -- missing data: a public non-consumable class is the only safe exclusion.
 local nonConsumables
-local showManaPotions
+local showManaPotions, playerClass
 
 local function AddIDs(target, value, ...)
     for i = 1, select("#", ...) do
@@ -392,7 +392,7 @@ local function ReadCategories(id, subclass, experienceFood, checkDrink, known)
     return category, stone, provisional or not cached.drinkChecked, spellID, cached.drinkOnly, cached.manaRestored
 end
 
-local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienceFood, enableDrink, ignored, reuse)
+local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienceFood, enableDrink, ignored, reuse, extra)
     -- Only reuse complete public metadata for the very same carried link.
     -- Never reuse level eligibility, usable state, quantity or provisional classification.
     local known = reuse and classified[id]
@@ -411,15 +411,18 @@ local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienc
         local trinket = locationKnown and equipLoc == "INVTYPE_TRINKET"
         local uncertain = not class or not locationKnown or class == 4 and equipLoc == ""
         if ignored and (uncertain or trinket) then ignored.possibleTrinket = true end
-        if class and class ~= 0 then
+        -- The audited Forever list includes trade goods (20747 and 211845).
+        -- Never put them in the carried non-consumable exclusion cache.
+        if not extra and class and class ~= 0 then
             if ignored and class > 0 then ignored[id] = trinket and "trinket" or uncertain and "possible" or true end
             return
         end
-        if subclass and not (directCategories[subclass] or subclass == POTION or subclass == FOOD_DRINK
+        if not extra and subclass and not (directCategories[subclass] or subclass == POTION or subclass == FOOD_DRINK
             or subclass == 0 or subclass == 8 or healthstones[id]) then return end
 
-        if not (info and stack.link == info.link and class == 0 and subclass == known.subclass
-            and Icon(instantIcon) == info.texture) then
+        local acceptedClass = class == 0 or extra and class == 7
+        if not (info and stack.link == info.link and acceptedClass and class == info.classID
+            and subclass == known.subclass and Icon(instantIcon) == info.texture) then
             known = nil
             if classified[id] then classified[id].metadata = nil end
             local read
@@ -429,14 +432,14 @@ local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienc
                 return nil, nil, true
             end
             if IsSecret(info.classID) or IsSecret(info.subclassID) then return nil, nil, true end
-            confirmedConsumable = isForever and class == 0 and subclass ~= nil and locationKnown and not trinket
+            confirmedConsumable = isForever and acceptedClass and subclass ~= nil and locationKnown and not trinket
                 and Number(info.subclassID) == subclass
         end
         class = Number(info.classID) or class
         subclass = Number(info.subclassID) or subclass
-        if class and class ~= 0 then return end
+        if not extra and class and class ~= 0 then return end
     end
-    local experienceFood = checkExperienceFood and (not subclass or subclass == FOOD_DRINK or subclass == 0 or subclass == 8)
+    local experienceFood = not extra and checkExperienceFood and (not subclass or subclass == FOOD_DRINK or subclass == 0 or subclass == 8)
         and checkExperienceFood(id) == true
     if not class or not subclass then
         if not (experienceFood or healthstones[id] or classicItems[id]) then
@@ -458,14 +461,21 @@ local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienc
             or IsSecret(info.quality) or IsSecret(info.minLevel)) then Item.RequestDataWithRetry(id, requested) end
         return nil, nil, true
     end
+    if extra then required = math.max(required, extra.minLevel) end
     if required > 0 and not playerLevel then return nil, nil, true end
     if required > (playerLevel or 0) then return end
 
-    local category, stone, provisional, spellID, drinkOnly, manaRestored =
-        ReadCategories(id, subclass, experienceFood, enableDrink and subclass == FOOD_DRINK, known)
+    local category, stone, provisional, spellID, drinkOnly, manaRestored
+    if extra then
+        category, spellID = extra.scroll and "elixir" or "weapon", extra.spellID
+        if not known then classified[id] = { subclass = subclass, spellID = spellID } end
+    else
+        category, stone, provisional, spellID, drinkOnly, manaRestored =
+            ReadCategories(id, subclass, experienceFood, enableDrink and subclass == FOOD_DRINK, known)
+    end
     local cached = classified[id]
     if isForever and not known and spellID and cached and not provisional and stack.link
-        and Icon(info.texture) == texture and class == 0 then
+        and Icon(info.texture) == texture and (class == 0 or extra) then
         cached.metadata = { name = name, texture = texture, level = level, quality = quality,
             minLevel = required, classID = class, subclassID = subclass, link = stack.link,
             confirmedConsumable = confirmedConsumable and Icon(instantIcon) == texture }
@@ -478,12 +488,18 @@ local function ReadEntry(id, stack, playerLevel, showManaPotions, checkExperienc
     end
 
     local link = stack.link or Text(info.link)
+    -- Equipping a different weapon can change usability even with unchanged bags.
+    -- Keep the stock here and check it once per candidate in RefreshHands.
+    if category == "weapon" then
+        return category, { id = id, name = name, icon = texture, count = stack.count, level = level,
+            quality = quality, link = link, spellID = spellID, enchantID = extra.enchantID }
+    end
     local usableRead, usable, noResource = pcall(Item.IsUsable, link or id)
     if not usableRead or IsSecret(usable) or IsSecret(noResource) or type(usable) ~= "boolean"
         or not usable and type(noResource) ~= "boolean" then
         return nil, nil, true
     end
-    if not usable and noResource ~= true then return nil, nil, provisional end
+    if not usable and (extra or noResource ~= true) then return nil, nil, provisional end
 
     return category, { id = id, name = name, icon = texture, count = stack.count, level = level,
         quality = quality, link = link, stone = stone, experienceFood = experienceFood or nil,
@@ -580,11 +596,16 @@ end
 -- The sixth counts known trinket slots, including duplicate IDs. A new or
 -- uncertain trinket requires the native candidate pass before reuse.
 -- Drink is opt-in on Forever. Dual-use entries can also appear in their legacy category.
-function Data.Collect(enableDrink, reuse)
+-- Forever weapon and scroll selectors are independently disabled with false.
+function Data.Collect(enableDrink, reuse, enableWeapons, enableScrolls)
     Data.lastMetadataReuses = 0
     reuse = isForever and reuse == true
     enableDrink = isForever and not IsSecret(enableDrink) and enableDrink == true
     local categories = { red = {}, blue = {}, food = {}, potion = {}, elixir = {}, flask = {}, drink = {}, bandage = {} }
+    local extras = isForever and YAB.ItemBarConsumables
+    if isForever then categories.mainHand, categories.offHand = {}, {} end
+    enableWeapons = extras and not IsSecret(enableWeapons) and enableWeapons ~= false
+    enableScrolls = extras and not IsSecret(enableScrolls) and enableScrolls ~= false
     if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then
         return categories, true
     end
@@ -608,17 +629,34 @@ function Data.Collect(enableDrink, reuse)
     local level = Unit and Unit.GetPlayerLevel and Unit.GetPlayerLevel()
     -- The player's class stays fixed for the session, even when later reads are restricted.
     if showManaPotions == nil then
-        local class = Unit and Unit.GetClassToken and Text(Unit.GetClassToken("player"))
-        if class then showManaPotions = not hideManaPotionsByClass[class] end
+        playerClass = Unit and Unit.GetClassToken and Text(Unit.GetClassToken("player"))
+        if playerClass then showManaPotions = not hideManaPotionsByClass[playerClass] end
     end
     local checkExperienceFood = ExperienceFoodClassifier()
-    local excludedIDs, newFlaskAura
+    local excludedIDs, newFlaskAura, scrolls
     for id, stack in pairs(stacks) do
-        local category, entry, incomplete, spellID =
-            ReadEntry(id, stack, level, showManaPotions, checkExperienceFood, enableDrink, ignored, reuse)
+        local extra = extras and extras.items[id] or nil
+        local category, entry, incomplete, spellID
+        if not extra or extra.scroll and enableScrolls or not extra.scroll and enableWeapons then
+            category, entry, incomplete, spellID =
+                ReadEntry(id, stack, level, showManaPotions, checkExperienceFood, enableDrink, ignored, reuse, extra)
+        end
         if incomplete then pending = true else requested[id] = nil end
-        if entry then
+        if entry and extra then
+            if extra.scroll then
+                scrolls = scrolls or {}
+                local best = scrolls[extra.scroll]
+                if not best or extra.rank > best.rank then
+                    entry.scroll, entry.rank, entry.spellID = extra.scroll, extra.rank, extra.spellID
+                    scrolls[extra.scroll] = entry
+                end
+            else
+                categories.weaponStock = categories.weaponStock or {}
+                categories.weaponStock[id] = entry
+            end
+        elseif entry then
             local entries = categories[category]
+            if isForever and category == "elixir" then entry.spellID = spellID end
             entries[#entries + 1] = entry
             if category ~= "drink" and entry.drinkOnly ~= nil then
                 local drinks = categories.drink
@@ -636,6 +674,17 @@ function Data.Collect(enableDrink, reuse)
     for _, category in ipairs(orderedCategories) do
         local entries = categories[category]
         if #entries > 1 then table.sort(entries, BetterEntry) end
+    end
+    if scrolls then
+        local entries = categories.elixir
+        for _, key in ipairs(extras.scrollOrder) do
+            if scrolls[key] then entries[#entries + 1] = scrolls[key] end
+        end
+    end
+    if categories.weaponStock then
+        categories.weaponOrder = extras:WeaponOrder(playerClass)
+        local _, incomplete = extras:RefreshHands(categories)
+        if incomplete then pending, categories.handsPending = true, true end
     end
     if #categories.drink > 1 then table.sort(categories.drink, Data.BetterDrinkEntry) end
     if #categories.bandage > 1 then table.sort(categories.bandage, Data.BetterBandageEntry) end
@@ -674,16 +723,20 @@ local function MatchesAura(category, spellID, name, wellFedName)
     return flaskAuras[spellID] or observedFlaskSpells[spellID]
 end
 
-local function ReadAura(category, aura, wellFedName)
-    if not CanReadTable(aura) then return nil, false end
-    local spellID, name = Number(aura.spellId), Text(aura.name)
-    if not spellID and not name then return nil, false end
-    if not MatchesAura(category, spellID, name, wellFedName) then
-        return nil, not IsSecret(aura.spellId) and not IsSecret(aura.name)
-    end
+local function TimedAura(aura, spellID, name, latest)
     local icon, duration, expiration = Icon(aura.icon), Number(aura.duration), Number(aura.expirationTime)
-    if not (icon and name and duration and expiration) then return nil, false end
+    if not (icon and name and duration and expiration) then return latest, false end
+    if latest and latest.expirationTime >= expiration then return latest, true end
     return { icon = icon, name = name, duration = duration, expirationTime = expiration, spellID = spellID }, true
+end
+
+local function ReadAura(category, aura, spellID, name, wellFedName, latest)
+    if not spellID and not name then return latest, false end
+    if not MatchesAura(category, spellID, name, wellFedName) then
+        if spellID and name then return latest, true end
+        return latest, not IsSecret(aura.spellId) and not IsSecret(aura.name)
+    end
+    return TimedAura(aura, spellID, name, latest)
 end
 
 local function ReadPlayerAuras()
@@ -693,31 +746,79 @@ local function ReadPlayerAuras()
     if ok and CanReadTable(auras) then return auras end
 end
 
-local function FindAura(category, auras)
-    if not auras then return nil, false end
-    local wellFedName = category == "food" and GetSpellName(19705) or nil
-    local readable, latest = true, nil
-    for i = 1, #auras do
-        local aura, confirmed = ReadAura(category, auras[i], wellFedName)
-        if not confirmed then readable = false end
-        if aura and (not latest or aura.expirationTime > latest.expirationTime) then latest = aura end
-    end
-    if latest then return latest, true end
-    if not (readable and Unit and Unit.IsAuraRestricted) then return nil, false end
+local function CanConfirmAbsence()
+    if not (Unit and Unit.IsAuraRestricted) then return false end
     local combat = Security.InCombatLockdown()
-    return nil, not IsSecret(combat) and combat == false and Unit.IsAuraRestricted() == false
+    return not IsSecret(combat) and combat == false and Unit.IsAuraRestricted() == false
 end
 
 function Data.GetAura(category)
     if IsSecret(category) or (category ~= "flask" and category ~= "food") then return nil, false end
-    return FindAura(category, ReadPlayerAuras())
+    local food, foodConfirmed, flask, flaskConfirmed = Data.GetAuras(category == "food", category == "flask")
+    if category == "food" then return food, foodConfirmed end
+    return flask, flaskConfirmed
 end
 
-function Data.GetAuras(trackFood, trackFlask)
+-- A Forever timestamp opts into two extra returns: active scrolls by stat,
+-- and whether this read also establishes absence for all other stats.
+-- Elixirs may coexist. Index matches by the item's actual use spell, never
+-- by a localized name or bottle icon. Reuse the same HELPFUL pass.
+function Data.GetAuras(trackFood, trackFlask, now, elixirSpells)
+    local extras = isForever and Number(now) and YAB.ItemBarConsumables
+    local scrolls = extras and {} or nil
+    local elixirs, elixirsReadable = nil, true
+    trackFood, trackFlask = trackFood ~= false, trackFlask ~= false
     local auras = ReadPlayerAuras()
-    local food, foodConfirmed, flask, flaskConfirmed
-    if trackFood ~= false then food, foodConfirmed = FindAura("food", auras) end
-    if trackFlask ~= false then flask, flaskConfirmed = FindAura("flask", auras) end
+    local food, flask, foodConfirmed, flaskConfirmed
+    local foodReadable, flaskReadable, scrollsReadable = true, true, true
+    if auras then
+        local wellFedName = trackFood and GetSpellName(19705) or nil
+        for i = 1, #auras do
+            local aura = auras[i]
+            if CanReadTable(aura) then
+                local spellID = Number(aura.spellId)
+                local name = (trackFood or trackFlask) and Text(aura.name) or nil
+                local readable
+                if trackFood then
+                    food, readable = ReadAura("food", aura, spellID, name, wellFedName, food)
+                    if not readable then foodReadable = false end
+                end
+                if trackFlask then
+                    flask, readable = ReadAura("flask", aura, spellID, name, nil, flask)
+                    if not readable then flaskReadable = false end
+                end
+                if scrolls and (not spellID or not extras:CollectScrollAura(scrolls, aura, spellID, now)) then
+                    scrollsReadable = false
+                end
+                if elixirSpells then
+                    if not spellID then
+                        elixirsReadable = false
+                    elseif elixirSpells[spellID] then
+                        local effect
+                        effect, readable = TimedAura(aura, spellID, name or Text(aura.name), elixirs and elixirs[spellID])
+                        if effect then
+                            elixirs = elixirs or {}
+                            elixirs[spellID] = effect
+                        end
+                        if not readable then elixirsReadable = false end
+                    end
+                end
+            else
+                foodReadable, flaskReadable, scrollsReadable = false, false, false
+                elixirsReadable = false
+            end
+        end
+    end
+    local needAbsence = trackFood and not food and foodReadable or trackFlask and not flask and flaskReadable
+        or scrolls and scrollsReadable or elixirSpells and elixirsReadable
+    local absence = auras ~= nil and needAbsence and CanConfirmAbsence() or false
+    if trackFood then foodConfirmed = food ~= nil or foodReadable and absence end
+    if trackFlask then flaskConfirmed = flask ~= nil or flaskReadable and absence end
+    if elixirSpells then
+        return food, foodConfirmed, flask, flaskConfirmed, scrolls, scrolls and scrollsReadable and absence,
+            elixirs, elixirsReadable and absence
+    end
+    if scrolls then return food, foodConfirmed, flask, flaskConfirmed, scrolls, scrollsReadable and absence end
     return food, foodConfirmed, flask, flaskConfirmed
 end
 

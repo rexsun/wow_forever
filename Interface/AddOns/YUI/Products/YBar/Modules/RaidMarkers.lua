@@ -557,13 +557,17 @@ function Module:CreateBarItem(parent)
     return frame
 end
 
-function Module:GetRoleCountString()
-    if not self.db.showRoleCount or not IsInRaid() then return "" end
+function Module:GetRoleCountString(preview)
+    if preview then
+        if preview.size == 1 then return "" end
+    elseif not self.db.showRoleCount or not IsInRaid() then
+        return ""
+    end
 
     local tank, healer, dps = 0, 0, 0
 
     -- 在团队中，GetGroupMemberCounts 是准确的（不包含AI追随者）
-    local counts = GetGroupMemberCounts()
+    local counts = preview or GetGroupMemberCounts()
     if counts then
         tank = counts.TANK or 0
         healer = counts.HEALER or 0
@@ -581,7 +585,7 @@ function Module:GetRoleCountString()
     return string.trim(tankStr .. healerStr .. dpsStr)
 end
 
-function Module:UpdateBarItem(frame, updateLayout)
+function Module:UpdateBarItem(frame, updateLayout, rolePreview)
     if not IsBarItemFrameReady(frame) then return false end
 
     -- YBar RenderRow passes the parent bar frame as arg2; only literal true requests a layout refresh.
@@ -590,6 +594,17 @@ function Module:UpdateBarItem(frame, updateLayout)
     if SecurityAPI.InCombatLockdown() then
         self:QueuePostCombatUpdate(true, shouldUpdateYBarLayout)
         return false
+    end
+
+    -- Roster and style events can update the live entry directly while its settings are open.
+    local settings = YBar.LayoutDesigner and YBar.LayoutDesigner.settingsSession
+    if settings then
+        rolePreview = settings.rolePreview
+        if rolePreview and not settings.originalMarkerText then
+            settings.originalMarkerText = frame.text:GetText() or GetBarItemName()
+        elseif not rolePreview and settings.originalMarkerText then
+            settings.originalMarkerText = nil
+        end
     end
 
     local size = self.db.size or DEFAULT_ICON_SIZE
@@ -633,7 +648,7 @@ function Module:UpdateBarItem(frame, updateLayout)
     -- Construct Display Text & Layout
     local text = GetBarItemName()
     local displayText = ""
-    local roleCountStr = self:GetRoleCountString()
+    local roleCountStr = self:GetRoleCountString(rolePreview)
 
     if roleCountStr ~= "" then
         displayText = roleCountStr

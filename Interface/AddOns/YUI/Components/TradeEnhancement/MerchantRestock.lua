@@ -15,16 +15,7 @@ local SHOP_RETRIES = 8
 local SHOP_RETRY_INTERVAL = 0.12
 local ACK_INTERVAL = 0.2
 local ACK_ATTEMPTS = 5
-local ERROR_REASONS = {
-    ERR_NOT_ENOUGH_MONEY = "money",
-    ERR_INV_FULL = "bags_full",
-    ERR_BAG_FULL = "bags_full",
-    ERR_ITEM_SOLD_OUT = "sold_out",
-    ERR_ITEM_MAX_COUNT = "unavailable",
-    ERR_CANT_CARRY_MORE_OF_THIS = "unavailable",
-    ERR_CANT_BUY_QUANTITY = "unavailable",
-    ERR_VENDOR_TOO_FAR = "unavailable",
-}
+local RECEIPT_TIMEOUT = 5
 
 -- Forever 1.60.1.71139: SpellReagents and ItemSparse. Prices are copper per vendor pack.
 local CLASS_MATERIALS = {
@@ -259,7 +250,9 @@ local function ReadOffer(index, listedItems)
     local pack = Integer(info.stackCount, 1, math.huge)
     local stock = Integer(info.numAvailable, -1, math.huge)
     local name = IsPublic(info.name) and type(info.name) == "string" and info.name or nil
-    if not (id and price and pack and stock and name) then return nil, not id or stock == nil or not name end
+    if not (id and price and pack and stock and name) then
+        return nil, not id or stock == nil or not name or not pack or not IsPublic(info.price) or info.price == nil
+    end
     return {
         id = id, index = index, price = price, pack = pack, stock = stock,
         name = name, link = link,
@@ -822,6 +815,24 @@ local function ConfirmPendingReceipt(session, allowPartial)
     return true
 end
 
+-- A closed window can settle before the delivery arrives. Reopening the same
+-- vendor must not give that order a new deadline or a second authorization.
+local function RememberUnconfirmed(restock, pending)
+    if not pending or pending.received == pending.quantity or _G.GetTime() >= pending.deadline then return end
+    restock.unconfirmed = restock.unconfirmed or {}
+    restock.unconfirmed[pending.id] = {
+        expected = pending.before + pending.quantity, deadline = pending.deadline,
+    }
+end
+
+local function IsUnconfirmed(restock, id, count)
+    local order = restock.unconfirmed and restock.unconfirmed[id]
+    if not order then return false end
+    if _G.GetTime() < order.deadline and (count or BagCount(id) or 0) < order.expected then return true end
+    restock.unconfirmed[id] = nil
+    return false
+end
+
 local function FinishReceiptSettlement(restock, allowResume)
     local session = restock.settlingReceipt
     if not session then return end
@@ -829,6 +840,7 @@ local function FinishReceiptSettlement(restock, allowResume)
     CancelTimer(session)
     Unlisten(restock, session)
     local pending = session.pending
+    RememberUnconfirmed(restock, pending)
     session.pending = nil
     local canResume = allowResume and session.resumeAfterReceipt and pending and pending.received == pending.quantity
     session.resumeAfterReceipt = nil
@@ -849,7 +861,41 @@ local function FinishReceiptSettlement(restock, allowResume)
         restock:UpdateStatus()
         restock:RefreshWindow()
     else
+        if restock.session and pending and pending.received ~= pending.quantity then
+            restock.session.unconfirmedItem = pending.id
+        end
         restock:Wake()
+    end
+end
+
+local function CompleteSettlement(restock, session)
+    if restock.settlingReceipt ~= session then return end
+    session.timer = nil
+    ConfirmPendingReceipt(session, true)
+    FinishReceiptSettlement(restock, true)
+end
+
+local function WakeReceipt(restock, session)
+    local pending = session.pending
+    if not pending or pending.waking or pending.gain < pending.quantity or pending.paid < pending.quantity then return end
+    if session ~= restock.settlingReceipt then
+        if not session.done and pending.checks > 0 and not session.merchantChecks then
+            pending.waking = true
+            CancelTimer(session)
+            restock:Schedule(0, restock.Verify)
+        end
+        return
+    end
+    pending.waking = true
+    CancelTimer(session)
+    session.timer = _G.C_Timer.NewTimer(0, function() CompleteSettlement(restock, session) end)
+end
+
+local function OnMoneyChanged()
+    local session = Restock.settlingReceipt or Restock.session
+    if session and session.pending and (session == Restock.settlingReceipt or Restock:IsSameMerchant()) then
+        ObservePendingReceipt(session, true)
+        WakeReceipt(Restock, session)
     end
 end
 
@@ -865,13 +911,12 @@ local function SettleReceipt(restock, session, grace)
     -- Observe before stopping, but finalize outside any native purchase callbacks.
     ObservePendingReceipt(session)
     local checks = grace and ACK_ATTEMPTS or math.max(1, ACK_ATTEMPTS - pending.checks)
+    local delay = checks * ACK_INTERVAL
+    if session.resumeAfterReceipt then
+        delay = math.max(0, pending.deadline - _G.GetTime())
+    end
     restock.settlingReceipt = session
-    session.timer = timer.NewTimer(checks * ACK_INTERVAL, function()
-        if restock.settlingReceipt ~= session then return end
-        session.timer = nil
-        ConfirmPendingReceipt(session, true)
-        FinishReceiptSettlement(restock, true)
-    end)
+    session.timer = timer.NewTimer(delay, function() CompleteSettlement(restock, session) end)
 end
 
 function Restock:Close(disabled)
@@ -879,9 +924,11 @@ function Restock:Close(disabled)
     self.session = nil
     if session and self.settlingReceipt ~= session then CancelTimer(session) end
     Unlisten(self, session)
+    Unlisten(self, self.settlingReceipt)
     local view = YUI.Components.MerchantRestockView
     if disabled and view then view:Hide() else self:RefreshWindow() end
     if disabled then
+        if session and session ~= self.settlingReceipt then RememberUnconfirmed(self, session.pending) end
         FinishReceiptSettlement(self)
     elseif session and self.settlingReceipt ~= session then
         SettleReceipt(self, session)
@@ -913,10 +960,33 @@ function Restock:IsSameMerchant()
     return not guid or not self.session.guid or guid == self.session.guid
 end
 
+function Restock:IsBuying(itemID)
+    local session = self.session
+    return self.settlingReceipt ~= nil or (session and session.queue and not session.done)
+        or (itemID and IsUnconfirmed(self, itemID))
+end
+
 function Restock:Open(allowBuy)
     if not (self.options and self.options.isEnabled()) or self:IsSameMerchant() then return end
     if self.session then self:Close() end
     self.session = { guid = Guid("npc"), buyOnOpen = allowBuy == true, reasons = {}, shopTries = 0 }
+    if self.unconfirmed then
+        local now = _G.GetTime()
+        for id, order in pairs(self.unconfirmed) do
+            if now >= order.deadline then self.unconfirmed[id] = nil end
+        end
+    end
+    local settling = self.settlingReceipt
+    if settling then
+        -- Only the old payment may unblock this visit. Do not restore its error listener.
+        if YUI.Event and not settling.listening then
+            YUI.Event:On("PLAYER_MONEY", OnMoneyChanged, self)
+            settling.listening = true
+        end
+        ObservePendingReceipt(settling)
+        WakeReceipt(self, settling)
+        return
+    end
     self:Schedule(0, self.Prepare)
 end
 
@@ -1005,10 +1075,10 @@ local function PlanChunk(offer, deficit)
     if not money then return nil, "unavailable" end
     local affordable = math.floor(money / offer.price) * pack
     if affordable < pack then return nil, "money" end
-    if not offer.purchasable then return nil, "unavailable" end
+    if not offer.purchasable then return nil, "unavailable", nil, true end
     local limit = Integer(Read(_G.GetMerchantItemMaxStack, offer.index), 1, math.huge)
     local highPrice = Integer(_G.MERCHANT_HIGH_PRICE_COST, 1, math.huge)
-    if not limit or not highPrice then return nil, "unavailable" end
+    if not limit or not highPrice then return nil, "unavailable", nil, not limit end
     if offer.price >= highPrice then return nil, "confirm" end
     if offer.stock >= 0 then limit = math.min(limit, offer.stock) end
     local quantity = math.floor(math.min(deficit, affordable, limit, MAX_CHUNK) / pack) * pack
@@ -1018,6 +1088,7 @@ end
 
 function Restock:Advance()
     local session = self.session
+    if not session or session.done or session.pending then return end
     local block, waitingForMerchant = self:GetPurchaseBlockReason()
     if block then
         if waitingForMerchant and WaitForMerchant(self, self.Advance) then return end
@@ -1028,22 +1099,39 @@ function Restock:Advance()
     while session.position <= #session.queue do
         local entry = session.queue[session.position]
         local current = BagCount(entry.id)
-        local reason
+        local reason, retry
         if not current then
             reason = "unavailable"
+        elseif session.unconfirmedItem == entry.id or IsUnconfirmed(self, entry.id, current)
+            or (self.options.isBatchPending and self.options.isBatchPending(entry.id)) then
+            reason = "unconfirmed"
         elseif current < entry.target then
             local previousOffer = session.offers[entry.id]
-            local offer = previousOffer and ReadOffer(previousOffer.index)
+            local offer
+            if previousOffer then offer, retry = ReadOffer(previousOffer.index) end
             if offer and offer.id == entry.id and offer.price == entry.price and offer.pack == entry.pack then
                 local quantity, balance
-                quantity, reason, balance = PlanChunk(offer, entry.target - current)
+                -- A transient lower count must never authorize replacement of an issued order.
+                entry.remaining = math.min(entry.remaining or entry.target, entry.target - current)
+                if entry.remaining > 0 then
+                    quantity, reason, balance, retry = PlanChunk(offer, entry.remaining)
+                else
+                    reason = "pending"
+                end
                 if quantity then
+                    entry.remaining = entry.remaining - quantity
+                    entry.offerChecks = nil
                     self:Buy(offer, current, quantity, balance)
                     return
                 end
             else
                 reason = "unavailable"
             end
+        end
+        if retry and (entry.offerChecks or 0) < SHOP_RETRIES then
+            entry.offerChecks = (entry.offerChecks or 0) + 1
+            self:Schedule(SHOP_RETRY_INTERVAL, self.Advance)
+            return
         end
         session.reasons[entry.id] = reason
         session.position = session.position + 1
@@ -1054,16 +1142,8 @@ end
 local function OnError(_, errorID, message)
     local session = Restock.session
     if not session or not session.pending then return end
-    local errorName = type(errorID) == "number" and IsPublic(errorID) and Read(_G.GetGameMessageInfo, errorID)
-    local reason = ERROR_REASONS[errorName]
-    if reason then Restock:FailPurchase(reason); return end
-    for key, reason in pairs(ERROR_REASONS) do
-        if (type(message) == "string" and IsPublic(message) and message == _G[key])
-            or (type(errorID) == "number" and IsPublic(errorID) and errorID == _G["LE_GAME_" .. key]) then
-            Restock:FailPurchase(reason)
-            return
-        end
-    end
+    local reason = Restock.options.getPurchaseError(errorID, message)
+    if reason then Restock:FailPurchase(reason) end
 end
 
 function Restock:FailPurchase(reason)
@@ -1075,15 +1155,11 @@ function Restock:FailPurchase(reason)
     self:StopBuying("pending", reason == "unconfirmed")
 end
 
-local function OnMoneyChanged()
-    local session = Restock.session
-    if session and session.pending and Restock:IsSameMerchant() then ObservePendingReceipt(session, true) end
-end
-
 function Restock:Buy(offer, current, quantity, balance)
     local session = self.session
     session.pending = {
         id = offer.id, offer = offer, before = current, quantity = quantity,
+        deadline = _G.GetTime() + RECEIPT_TIMEOUT,
         balance = balance, checks = 0, gain = 0, paid = 0,
     }
     if not session.listening and YUI.Event then
@@ -1126,9 +1202,13 @@ end
 function Restock:OnBagChanged()
     local session = self.session
     local settling = self.settlingReceipt
-    if settling then ObservePendingReceipt(settling) end
+    if settling then
+        ObservePendingReceipt(settling)
+        WakeReceipt(self, settling)
+    end
     if session and session ~= settling and session.pending and self:IsSameMerchant() then
         ObservePendingReceipt(session)
+        WakeReceipt(self, session)
     elseif session and session.done and session.status and self:UpdateStatus() then
         self:RefreshWindow()
     end

@@ -3,6 +3,7 @@ local YUI = _G.YUI
 local Assistant = YUI and YUI.MailAssistant
 if not (Assistant and Assistant.MailLog) then return end
 local GUI, Appearance, Model = YUI.GUI2, YUI.GUI2.WindowAppearance, Assistant.MailLogModel
+local History = YUI.IsForever and YUI.TradeHistory and YUI.TradeHistory.View and YUI.TradeHistory
 local CoreLocale = YUI.Locale and YUI.Locale.Get and YUI.Locale:Get("Core") or {}
 local unpack = _G.unpack or table.unpack
 local View = { filter = { direction = "all", character = "all", days = 7, query = "" }, page = 1 }
@@ -277,12 +278,21 @@ function View:ShowPartyMenu(row)
             or T("menu.add_favorite", "Add to Favorites") }
     end
     options[#options + 1] = { value = "copy", text = T("log.copy_name", "Copy Character Name") }
+    local key, label
+    if History and History:CanLink() then
+        key, label = Assistant:GetHistoryPartyKey(entry.party, entry.character)
+        if key then
+            options[#options + 1] = { value = "trade", text = T("log.party_trade", "View Trades with Player") }
+        end
+    end
     self.partyMenuAnchor = row.partyButton
     GUI:OpenDropdown(row.partyButton, options, function(action)
         if self.partyMenuAnchor ~= row.partyButton or row.record ~= entry or not self.window:IsShown() then return end
         self.partyMenuAnchor = nil
         if action == "copy" then
             self:ShowPartyCopy(address)
+        elseif action == "trade" and key then
+            History:OpenLinked(self, key, label)
         elseif action == "favorite" and Assistant:IsFavorite(contact) == favorite and Assistant:SetFavorite(contact, not favorite) then
             Assistant:RefreshNow(true)
             if Assistant.runtime.contactEditor and Assistant.runtime.contactEditor:IsShown() then
@@ -292,10 +302,10 @@ function View:ShowPartyMenu(row)
     end, nil, 208)
 end
 
-function View:ClearFilters()
-    self.filter = { direction = "all", character = "all", days = 0, query = "" }
+function View:ClearFilters(partyKey, name)
+    self.filter = { direction = "all", character = "all", days = 0, query = "", partyKey = partyKey }
     self.dateRange:Hide()
-    self.search:SetValue("", true)
+    self.search:SetValue(name or "", true)
     self.characters:SetValue("all", true)
     self.dates:SetValue(0, true)
     self.page = 1
@@ -346,6 +356,12 @@ function View:OnLogCleared()
     else self.filter = { direction = "all", character = "all", days = 0, query = "" } end
 end
 
+local function MatchesParty(entry, key)
+    -- 先跳过无关的双名，带服名的旧地址再交给身份校验。
+    if entry.party:lower() ~= key and not entry.party:find("-", 1, true) then return false end
+    return Assistant:GetHistoryPartyKey(entry.party, entry.character) == key
+end
+
 function View:Refresh()
     if not self.window or not self.window:IsShown() or self.building then return end
     self:HideTooltip()
@@ -361,7 +377,7 @@ function View:Refresh()
             characters[label] = true
         end
     end
-    self.rows, self.goldIn, self.goldOut = Model.Filter(store, self.filter, _G.time(), labels)
+    self.rows, self.goldIn, self.goldOut = Model.Filter(store, self.filter, _G.time(), labels, MatchesParty)
     local ordered = {}; for name in pairs(characters) do ordered[#ordered + 1] = name end
     table.sort(ordered)
     for index = #self.characterOptions, 1, -1 do self.characterOptions[index] = nil end
@@ -420,11 +436,12 @@ function View:Refresh()
     if self.goldOut > 0 then totals[#totals + 1] = T("log.total_out", "Sent") .. " " .. Money(self.goldOut) end
     self.totals:SetText(table.concat(totals, " · "))
     local filtered = self.filter.direction ~= "all" or self.filter.character ~= "all"
-        or self.filter.days ~= 0 or self.filter.from ~= nil or self.filter.query ~= ""
+        or self.filter.days ~= 0 or self.filter.from ~= nil or self.filter.query ~= "" or self.filter.partyKey ~= nil
     self.reset:SetDisabled(not filtered)
     self.clear:SetDisabled(#store.records == 0)
     local unverified = Assistant.MailLog.unverified
     self.notice:SetText(unverified > 0 and string.format(T("log.unverified", "%d operations could not be verified"), unverified)
+        or self.filter.partyKey and T("log.party_only", "Only mail with this player")
         or T("log.retention", "History kept for 90 days"))
     GUI:SetTextColorKey(self.notice, unverified > 0 and "color.state.warning" or "color.text.secondary")
     self.modernTabs:SetValue(self.filter.direction, true)
@@ -434,6 +451,11 @@ function View:ApplyAppearance(context)
     self.context = context
     self:HideTooltip(); self:ClosePartyMenu(); self:ClosePartyCopy()
     local native = context and context.source == "native"
+    if self.historyLink then
+        self.nativeClose:SetShown(native)
+        self.modernClose:SetShown(not native)
+        History:StyleHistoryLink(self, context)
+    end
     for _, control in ipairs(self.controls) do control:ApplySkin(context) end
     for _, button in ipairs(self.tabButtons) do button:SetShown(native) end
     self.modernTabs:SetShown(not native)
@@ -537,6 +559,15 @@ function View:EnsureClearDialog()
     overlay:Hide()
 end
 
+function View:ReleaseInput()
+    self:ClosePartyMenu()
+    self:ClosePartyCopy()
+    for _, edit in ipairs({ self.search, self.startDate, self.endDate }) do
+        edit.modern:ClearFocus(); if edit.native then edit.native:ClearFocus() end
+    end
+    self.dateRange:Hide()
+end
+
 function View:EnsureUI()
     if self.window then return self.window end
     if _G.InCombatLockdown and _G.InCombatLockdown() then return nil end
@@ -549,12 +580,9 @@ function View:EnsureUI()
     window:SetScript("OnMouseDown", function() window:Raise() end)
     window:SetScript("OnMouseWheel", function(_, delta) View:ChangePage(delta > 0 and -1 or 1) end)
     window:SetScript("OnHide", function()
-        View:CancelClear(); View:HideTooltip(); View:ClosePartyMenu(); View:ClosePartyCopy()
+        View.linked = nil
+        View:CancelClear(); View:HideTooltip(); View:ReleaseInput()
         window:StopMovingOrSizing()
-        for _, edit in ipairs({ View.search, View.startDate, View.endDate }) do
-            edit.modern:ClearFocus(); if edit.native then edit.native:ClearFocus() end
-        end
-        View.dateRange:Hide()
     end)
     window:EnableKeyboard(true)
     window:SetScript("OnKeyDown", function(_, key)
@@ -571,8 +599,14 @@ function View:EnsureUI()
     self.title = Text(window, T("log.title", "Mail History"), 14, "color.text.heading", 24, -6, WIDTH - 48)
     self.title:SetJustifyH("CENTER")
     local close = Assistant:CreateMailChromeButton(window, { atlas = "uitools-icon-close", closeStyle = true,
+        size = History and 22 or nil, iconSize = History and 18 or nil,
         onClick = function() View:Hide() end })
-    close:SetPoint("TOPRIGHT", window, "TOPRIGHT", -6, -5)
+    close:SetPoint("TOPRIGHT", window, "TOPRIGHT", -6, History and -2 or -5)
+    if History then
+        self.modernClose = close
+        self.nativeClose = History:CreateNativeClose(self, window)
+        History:CreateHistoryLink(self, drag)
+    end
     local function Control(parent, kind, opts, x, y)
         local control = Assistant:CreateMailControl(parent, kind, opts)
         control:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
@@ -620,7 +654,7 @@ function View:EnsureUI()
     self.reset:SetPoint("LEFT", self.dates, "RIGHT", 6, 0)
     self.search = Control(window, "edit", { width = 322, height = 32,
         placeholder = T("log.search", "Search name, item or subject"), onChange = function(_, value)
-            View.filter.query, View.page = value, 1; View:Refresh()
+            View.filter.partyKey, View.filter.query, View.page = nil, value, 1; View:Refresh()
         end }, 424, -74)
     self.body = GUI:CreateFrame(window, { width = WIDTH - 28, height = 334 })
     self.body:SetPoint("TOPLEFT", window, "TOPLEFT", 14, -116)
@@ -748,15 +782,27 @@ function View:EnsureUI()
     return window
 end
 
-function View:Toggle()
+function View:Open(partyKey, name)
     if not Assistant.runtime.enabled then return false end
-    if self.window and self.window:IsShown() then self:Hide(); return false end
     local window = self:EnsureUI()
     if not window then return false end
-    self:SyncScale(); Appearance:Refresh(window); window:Show(); window:Raise(); self:Refresh()
-    local search = self.context and self.context.source == "native" and self.search.native or self.search.modern
-    search:SetFocus()
+    local shown = window:IsShown()
+    if not shown then self:SyncScale(); Appearance:Refresh(window); window:Show() end
+    window:Raise()
+    if partyKey then
+        self:CancelClear(); self:ReleaseInput()
+        self:ClearFilters(partyKey, name)
+    elseif not shown then
+        self:Refresh()
+        local search = self.context and self.context.source == "native" and self.search.native or self.search.modern
+        search:SetFocus()
+    end
     return true
+end
+
+function View:Toggle()
+    if self.window and self.window:IsShown() then self:Hide(); return false end
+    return self:Open()
 end
 
 Assistant:EnsureMailLogButton()

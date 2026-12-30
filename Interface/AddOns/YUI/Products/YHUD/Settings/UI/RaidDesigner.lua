@@ -4,7 +4,7 @@ local UI = HUD and HUD.DesignerUI
 local settings = HUD and HUD.RaidSettings
 local GUI = YUI and YUI.GUI2
 if not (UI and settings and GUI and GUI.Form) or UI.RefreshRaidPreview then return end
-for _, factory in ipairs({ "CreateUnderlineTabs", "CreateButton", "CreateDropdown", "CreateSwitch",
+for _, factory in ipairs({ "CreateUnderlineTabs", "CreateSegmentedControl", "CreateButton", "CreateDropdown", "CreateSwitch",
     "CreateColorPicker", "CreateCheckbox", "CreateSlider", "BuildFontOutlineOptions" }) do
     if not GUI.Form[factory] then return end
 end
@@ -54,9 +54,13 @@ local function SetBoss(boss)
     return true
 end
 
-local function Patch(field, value, kind)
+local function PatchFields(kind, fields)
     if not CanEdit() or UI.raidFullPreview or UI.raidCollapsed then return false end
-    return settings:PatchLayout(kind or UI.raidKind, { [field] = value })
+    return settings:PatchLayout(kind, fields)
+end
+
+local function Patch(field, value, kind)
+    return PatchFields(kind or UI.raidKind, { [field] = value })
 end
 
 local function Color(hex)
@@ -82,6 +86,8 @@ local function CancelPreview(panel)
     local kind, control = panel.previewKind, panel.previewControl
     panel.previewField, panel.previewKind, panel.previewValue, panel.previewControl = nil, nil, nil, nil
     if field == "glowAppearance" then BindGlow(control, control.boundValue)
+    elseif panel.timelineColors and panel.timelineColors[control] then
+        if not GUI.ColorPicker or GUI.ColorPicker.owner ~= control then control:SetValue(Color(control.boundValue), true) end
     elseif field ~= "color" then control:SetValue(control.boundValue, true) end
     local view = HUD.RaidView
     if view and view.PreviewLayout then view:PreviewLayout(kind, field, nil) end
@@ -95,6 +101,18 @@ local function PreviewField(panel, field, value, control)
         CancelPreview(panel)
     end
     if value == control.boundValue or value == panel.previewValue then return end
+    if field == "alertPeriod" then
+        -- 输入框以秒显示，预览与保存共用整数十分之一秒。
+        value = math.floor(value * 10 + .5)
+    elseif field == "barPalettes" then
+        -- 预设和已保存的各套配色均只读。一次手势只替换当前风格。
+        local row = settings:Read(true).layout.timeline
+        local palettes = HUD:CopyValue(row.barPalettes or {})
+        local current = palettes[row.barFinish] or HUD:CopyValue(HUD:RaidBarPalette(row))
+        current[control.paletteKey] = value
+        palettes[row.barFinish] = current
+        value = palettes
+    end
     panel.previewField, panel.previewKind, panel.previewValue, panel.previewControl = field, kind, value, control
     local view = HUD.RaidView
     if view and view.PreviewLayout then view:PreviewLayout(kind, field, value) end
@@ -122,16 +140,19 @@ local function CloseEditorPopups(panel)
     local owner = GUI.DropdownFrame and GUI.DropdownFrame.anchor
     if owner and (owner == panel.boss or owner == panel.map or owner == panel.outline
         or (glow and owner == glow.dropdown) or owner == panel.shape or owner == panel.textPart or owner == panel.textFont
-        or owner == panel.timelineMode or owner == panel.axisSide or owner == panel.fillTexture) then GUI:CloseDropdown(false) end
+        or owner == panel.prepareTiming or owner == panel.timelineMode or owner == panel.axisSide or owner == panel.fillTexture
+        or owner == panel.barStyle or owner == panel.barFinish or owner == panel.alertMode) then GUI:CloseDropdown(false) end
     local picker = GUI.ColorPicker
-    if picker and picker.owner and (picker.owner == panel.color or picker.owner == panel.textColor or (glow and picker.owner == glow.color)) then
+    if picker and picker.owner and (picker.owner == panel.color or picker.owner == panel.textColor
+        or (panel.timelineColors and panel.timelineColors[picker.owner]) or (glow and picker.owner == glow.color)) then
         picker:Close("cancel")
     end
     CancelPreview(panel)
     local tip = _G.GameTooltip
     if tip and YUI.HideGameTooltip and (tip:IsOwned(panel.map) or tip:IsOwned(panel.boss)
         or tip:IsOwned(panel.previous) or tip:IsOwned(panel.next) or tip:IsOwned(panel.outline)
-        or tip:IsOwned(panel.shape) or (glow and (tip:IsOwned(glow.dropdown) or tip:IsOwned(glow.settingsButton)))) then
+        or tip:IsOwned(panel.shape) or (panel.sampleStyle and tip:IsOwned(panel.sampleStyle))
+        or (glow and (tip:IsOwned(glow.dropdown) or tip:IsOwned(glow.settingsButton)))) then
         YUI.HideGameTooltip()
     end
 end
@@ -178,7 +199,11 @@ function UI:OpenRaidMode(uid, animate, origin)
         FocusComponent(nil)
         self.raidAnimating = animate == true
     end
-    if self:SetDesignerMode("raid") then return true end
+    -- 重选当前页签不会触发切页，但从机制列表定位或演示需要应用新的选中项。
+    if self.designerMode == "raid" then
+        if not HUD.GuardRaidCall then self:RefreshRaidPreview(); return true end
+        if HUD:GuardRaidCall(self.RefreshRaidPreview, self) then return true end
+    elseif self:SetDesignerMode("raid") then return true end
     self:ClearRaidPanelReturn()
     return false
 end
@@ -342,7 +367,6 @@ local function BuildHeader(panel)
     end
     handle:SetScript("OnDragStop", StopDragging)
     panel:HookScript("OnHide", function()
-        if panel.raidBetaDialog then panel.raidBetaDialog:Hide() end
         StopDragging()
         CloseEditorPopups(panel)
         SetPortrait(panel, nil)
@@ -397,27 +421,14 @@ end
 
 local function BuildList(panel)
     local list = panel.list
-    local function EnableBeta()
-        if CanUsePanel() then YUI.Sound:SetRaidMonitorEnabled(true) end
+    local function SetModule(enabled)
+        if CanUsePanel() and panel:IsVisible() then settings:SetEnabled(enabled) end
         UI:RefreshRaidModuleToggle()
     end
     local function Enabled() return settings:IsEnabled() end
-    local function Sync() panel.module:SetValue(Enabled(), {silent=true, force=true, animate=false}) end
-    local function Request()
-        Sync()
-        if CanUsePanel() then settings:ConfirmEnable(panel, EnableBeta, Sync) end
-    end
-    panel.gate = settings:CreateEnableGate(panel, true, Request)
+    panel.gate = settings:CreateEnableGate(panel, true, SetModule)
     panel.module = GUI.Form:CreateSwitch(list, { width = 50, height = 22,
-        tooltip = HUD:T("raid.panel.moduleTip"), get=Enabled, motion=false,
-        set = function(enabled)
-            local sound = YUI.Sound
-            if CanUsePanel() and sound and sound.SetRaidMonitorEnabled then
-                if enabled then Request()
-                else sound:SetRaidMonitorEnabled(false) end
-            end
-            UI:RefreshRaidModuleToggle()
-        end })
+        tooltip = HUD:T("raid.panel.moduleTip"), get=Enabled, set=SetModule, motion=false })
     panel.module:SetPoint("LEFT", panel.dragHandle, "LEFT", 182, 0)
     panel.map = Place(GUI.Form:CreateDropdown(list, { width = 238, height = 26, options = function() return Options(false) end,
         set = function(id)
@@ -485,8 +496,6 @@ local function BuildList(panel)
     list:HookScript("OnHide", function() CloseEditorPopups(panel); SetPortrait(panel, nil) end)
 end
 
-local timelineFields = { "barWidth", "rowHeight", "rowGap", "iconGap", "axisWidth", "axisSize", "axisLength" }
-local axisRows = { axisWidth = 1, axisSize = 2, axisLength = 4 }
 local dimensionFields = {
     aura = { "iconSize", "columns", "iconGap", "rowGap" },
     alert = { "iconSize" },
@@ -618,6 +627,214 @@ local function BuildGlowPage(panel)
     end
 end
 
+-- 横条与竖轴共用分组和位置。固定两行选择器，下方最多五行，保留小屏上的完成按钮。
+local function BuildTimeline(panel, timeline, Slider)
+    local sizes = GUI:CreateFrame(timeline, { allPoints = true })
+    local colors = GUI:CreateFrame(timeline, { allPoints = true })
+    local alerts = GUI:CreateFrame(timeline, { allPoints = true })
+    local function Choice(parent, field, y, options)
+        local label = Label(parent, T(field), 14, y + 6)
+        local control
+        control = Place(GUI.Form:CreateDropdown(parent, { width = 178, height = 28, options = options,
+            set = function(value)
+                local key = field == "timelineMode" and "mode" or field
+                if control:IsVisible() and UI.raidKind == "timeline" and Patch(key, value) then return end
+                control:SetValue(settings:Read(true).layout.timeline[key], true)
+            end }), parent, 118, y)
+        panel[field] = control
+        return label
+    end
+    Choice(timeline, "timelineMode", 150, {
+        {text = T("bars"), value = "bars"}, {text = T("axis"), value = "axis"},
+    })
+    panel.styleLabel = Choice(timeline, "barStyle", 183, {
+        {text = T("barStyle.classic"), value = "classic"}, {text = T("barStyle.full"), value = "full"},
+        {text = T("barStyle.split"), value = "split"},
+    })
+    panel.sideLabel = Choice(timeline, "axisSide", 183, {
+        {text = T("axisRight"), value = "right"}, {text = T("axisLeft"), value = "left"},
+    })
+    local function ShowSection(section)
+        CloseEditorPopups(panel)
+        sizes:SetShown(section == "dimensions")
+        colors:SetShown(section == "palette")
+        alerts:SetShown(section == "warning")
+    end
+    panel.timelineSection = Place(GUI.Form:CreateSegmentedControl(timeline, {
+        width = 282, height = 26, set = ShowSection, items = {
+            {text = T("dimensions"), value = "dimensions"}, {text = T("palette"), value = "palette"},
+            {text = T("warning"), value = "warning"},
+        },
+    }), timeline, 14, 216)
+    panel.textureLabel = Label(sizes, HUD:T("designer.appearance.texture"), 14, 363)
+    local opts = { width = 178, height = 28,
+        get = function() return settings:Read(true).layout.timeline.fillTexture end,
+        set = function(value)
+            if panel.fillTexture:IsVisible() and UI.raidKind == "timeline" and Patch("fillTexture", value) then return end
+            panel.fillTexture:SetValue(settings:Read(true).layout.timeline.fillTexture, true)
+        end }
+    local media = YUI.Settings
+    if media and media.CreateTextureSelector then
+        panel.fillTexture = media:CreateTextureSelector(sizes, opts)
+    else
+        opts.options = {
+            { text = HUD:T("designer.texture.solid"), value = "solid" },
+            { text = HUD:T("designer.texture.yui_g1"), value = "yui-g1" },
+            { text = HUD:T("designer.texture.yui_g2"), value = "yui-g2" },
+        }
+        panel.fillTexture = GUI.Form:CreateDropdown(sizes, opts)
+    end
+    Place(panel.fillTexture, sizes, 118, 357)
+
+    local rows = { barWidth = 1, rowHeight = 2, stripHeight = 2, rowGap = 3, iconGap = 4,
+        axisWidth = 1, axisSize = 2, axisLength = 4, barRadius = 5 }
+    for field, index in pairs(rows) do
+        local low, high = HUD:RaidAppearanceRange("timeline", field)
+        Slider(field, 249 + (index - 1) * 27, low, high, 1, 0, sizes)
+    end
+
+    Choice(colors, "barFinish", 250, {
+        {text = T("barFinish.orbit"), value = "orbit"}, {text = T("barFinish.line"), value = "line"},
+        {text = T("barFinish.ribbon"), value = "ribbon"},
+    })
+    panel.timelineColors = {}
+    local function Swatch(parent, key, x, y, width)
+        local field = key == "alertColor" and "alertColor" or "barPalettes"
+        local control = Place(GUI.Form:CreateColorPicker(parent, {
+            width = width, height = 28, label = T(key), hasAlpha = false,
+            getDefault = function()
+                if field == "alertColor" then return Color("#ffac3e") end
+                local finish = settings:Read(true).layout.timeline.barFinish
+                return Color(HUD:RaidBarPalette({barFinish=finish})[key])
+            end,
+            preview = function(c, picker) PreviewField(panel, field, Hex(c), picker) end,
+            commit = function(c, picker)
+                if panel.previewControl ~= picker then PreviewField(panel, field, Hex(c), picker) end
+                if panel.previewControl == picker then CommitPreview(panel, field, panel.previewValue, picker)
+                else picker:SetValue(Color(picker.boundValue), true) end
+            end,
+            cancel = function(_, picker)
+                if panel.previewControl == picker then CancelPreview(panel) end
+            end,
+        }), parent, x, y)
+        if field == "barPalettes" then control.paletteKey = key end
+        panel.timelineColors[control] = field
+        return control
+    end
+    panel.barFrom = Swatch(colors, "from", 14, 283, 88)
+    panel.barTo = Swatch(colors, "to", 111, 283, 88)
+    panel.barBg = Swatch(colors, "bg", 208, 283, 88)
+    Slider("shine", 317, 0, 100, 1, 0, colors)
+    panel.shine.paletteKey = "shine"
+    local function ResetPalette(row)
+        local palettes = HUD:CopyValue(row.barPalettes or {})
+        palettes[row.barFinish] = nil
+        return palettes
+    end
+    panel.resetPalette = Button(colors, T("resetPalette"), 14, 350, 282, function()
+        if not panel.resetPalette:IsVisible() then return end
+        CloseEditorPopups(panel)
+        Patch("barPalettes", ResetPalette(settings:Read(true).layout.timeline))
+    end)
+    Choice(alerts, "alertMode", 250, {
+        {text = T("alertMode.edge"), value = "edge"}, {text = T("alertMode.glow"), value = "glow"},
+        {text = T("alertMode.pulse"), value = "pulse"},
+    })
+    panel.alertColor = Swatch(alerts, "alertColor", 14, 283, 282)
+    local low, high = HUD:RaidAppearanceRange("timeline", "alertPeriod")
+    Slider("alertPeriod", 317, low / 10, high / 10, .1, 1, alerts)
+    Label(alerts, T("alertHint"), 14, 355, "color.text.secondary", "font.size.sm")
+
+    function panel:ApplySampleStyle()
+        if UI.raidKind ~= "timeline" or not self.sampleStyle:IsVisible() then return end
+        CloseEditorPopups(self)
+        local row = settings:Read(true).layout.timeline
+        local patch = { rowGap = 7, barRadius = 6, alertMode = "pulse", alertColor = "#ffac3e",
+            alertPeriod = 14, showType = true, showWave = true }
+        if row.mode == "axis" then
+            patch.axisSize, patch.axisTextBackground = 32, true
+        else
+            patch.barWidth, patch.iconGap = 180, 0
+            if row.barStyle == "split" then patch.stripHeight = 7 else patch.rowHeight = 27 end
+            patch.barPalettes = ResetPalette(row)
+        end
+        PatchFields("timeline", patch)
+    end
+
+    function panel:SyncTimeline(row)
+        local axis = row.mode == "axis"
+        local classic = not axis and row.barStyle == "classic"
+        local split = not axis and row.barStyle == "split"
+        local layout = axis and "axis" or row.barStyle
+        if self.timelineLayout ~= layout then
+            self.timelineLayout = layout
+            self.timelineSection:SetValue("dimensions", true)
+            self.timelineSection:SetItemDisabled("palette", axis or classic)
+            ShowSection("dimensions")
+            self.styleLabel:SetShown(not axis)
+            self.barStyle:SetShown(not axis)
+            self.sideLabel:SetShown(axis)
+            self.axisSide:SetShown(axis)
+            self.textureLabel:SetShown(classic)
+            self.fillTexture:SetShown(classic)
+            self.barWidth:SetShown(not axis)
+            self.rowHeight:SetShown(not axis and not split)
+            self.stripHeight:SetShown(split)
+            self.iconGap:SetShown(not axis)
+            self.axisWidth:SetShown(axis)
+            self.axisSize:SetShown(axis)
+            self.axisLength:SetShown(axis)
+            self.barRadius:SetShown(not classic)
+        elseif self.timelineFinish ~= row.barFinish then
+            CloseEditorPopups(self)
+        end
+        self.timelineFinish = row.barFinish
+        self.timelineMode:SetValue(row.mode, true)
+        self.barStyle:SetValue(row.barStyle, true)
+        self.axisSide:SetValue(row.axisSide, true)
+        self.axisTextBackground:SetShown(axis)
+        self.axisTextBackground:SetValue(row.axisTextBackground, true)
+        self.sampleStyle:SetShown(not classic)
+        local selector = self.fillTexture
+        if selector.boundTexture ~= row.fillTexture then
+            selector:SetValue(row.fillTexture, true)
+            -- 切方案、重置时静默赋值不会触发选项点击，材质小样也要同步。
+            if selector.bgPreview and GUI.GetStatusBarTexture then
+                local path = GUI:GetStatusBarTexture(row.fillTexture)
+                selector.bgPreview:SetTexture(path)
+            end
+            selector.boundTexture = row.fillTexture
+        end
+        for field in pairs(rows) do
+            local control = self[field]
+            control:SetValue(row[field], true)
+            control.boundValue = control:GetValue()
+        end
+        self.showType:SetValue(row.showType, true)
+        self.showWave:SetValue(row.showWave, true)
+        self.barFinish:SetValue(row.barFinish, true)
+        self.alertMode:SetValue(row.alertMode, true)
+        self.alertPeriod:SetShown(row.alertMode == "pulse")
+        self.alertPeriod:SetValue(row.alertPeriod / 10, true)
+        self.alertPeriod.boundValue = self.alertPeriod:GetValue()
+        local current = HUD:RaidBarPalette(row)
+        self.shine:SetValue(current.shine, true)
+        self.shine.boundValue = current.shine
+        for control, field in pairs(self.timelineColors) do
+            local hex = control.paletteKey and current[control.paletteKey] or row.alertColor
+            local picking = GUI.ColorPicker and GUI.ColorPicker.owner == control
+            if control.boundValue ~= hex then
+                if picking then GUI.ColorPicker:Close("cancel") end
+                control.boundValue = hex
+                control:SetValue(Color(hex), true)
+            elseif picking then
+                -- 暂停或切换参考层时，按当前草稿重新叠加尚未确认的颜色。
+                PreviewField(self, field, Hex(control:GetValue()), control)
+            end
+        end
+    end
+end
+
 local function BuildProperties(panel)
     local props = panel.props
     panel.show = Check(props, "show", 14, 59, 132, function(value) Patch("show", value) end)
@@ -638,12 +855,44 @@ local function BuildProperties(panel)
         { text = HUD:T("designer.glow.section"), value = "glow" },
         { text = HUD:T("designer.page.text"), value = "text" },
     }
-    panel.timelinePages = { panel.pages[1], panel.pages[2], {text = T("timelineTab"), value = "timeline"}, panel.pages[4], panel.pages[5] }
+    panel.timelinePages = { panel.pages[1], panel.pages[2], {text = T("timelineTab"), value = "timeline"},
+        panel.pages[4], panel.pages[5], {text = T("prepareTab"), value = "prepare"} }
+    local function SetPrepare(field, value)
+        if CanEdit() and UI.raidKind == "timeline" then settings:PatchPrepare(field, value) end
+        panel:SyncPrepare()
+    end
+    function panel:SyncPrepare()
+        local page = self.preparePage
+        if not page then
+            page = GUI:CreateFrame(props, { allPoints = true })
+            self.preparePage = page
+            self.prepareChecks = {}
+            for i, field in ipairs({"enabled", "heavy", "aoe", "share", "move", "adds"}) do
+                local key = field
+                self.prepareChecks[key] = Check(page, "prepareLabel." .. key, 14,
+                    i == 1 and 148 or 160 + (i - 1) * 31, 282, function(on) SetPrepare(key, on) end)
+            end
+            self.prepareTiming = Place(GUI.Form:CreateDropdown(page, { width = 282, height = 28,
+                options = { { text = T("prepareNormal"), value = "normal" },
+                    { text = T("prepareEarly"), value = "early" }, { text = T("prepareLate"), value = "late" } },
+                set = function(value) SetPrepare("timing", value) end }), page, 14, 350)
+        end
+        local options = settings:Read(true).prepare or {}
+        for key, check in pairs(self.prepareChecks) do
+            check:SetValue(key == "enabled" and options.enabled == true or key ~= "enabled" and options[key] ~= false, true)
+            check:SetDisabled(key ~= "enabled" and not options.enabled)
+        end
+        self.prepareTiming:SetValue(options.timing or "normal", true)
+        self.prepareTiming:SetDisabled(not options.enabled)
+    end
     local function ShowPage(page)
         CloseEditorPopups(panel)
         layout:SetShown(page == "layout")
         appearance:SetShown(page == "appearance")
         timeline:SetShown(page == "timeline")
+        if page == "prepare" then panel:SyncPrepare() end
+        if panel.preparePage then panel.preparePage:SetShown(page == "prepare") end
+        if UI.raidKind == "timeline" then panel.previewHint:SetText(T(page == "prepare" and "prepareHint" or "timelineHint")) end
         dimensions:SetShown(page == "dimensions")
         if page == "glow" then
             if not panel.glowScroll then BuildGlowPage(panel) end
@@ -664,24 +913,39 @@ local function BuildProperties(panel)
         parent = parent or layout
         owner = owner or panel
         local control
+        local function PendingColor()
+            if field ~= "shine" and field ~= "alertPeriod" then return end
+            local picker = GUI.ColorPicker and GUI.ColorPicker.owner
+            if picker and panel.timelineColors[picker] then return picker end
+        end
         control = Place(GUI.Form:CreateSlider(parent, { width = 282, inline = true,
             label = textSize and HUD:T("designer.text.size") or T(field), labelWidth = 104, inputWidth = 52, min = min, max = max,
             step = step, precision = precision,
             set = function(value)
                 if textSize then panel:PreviewText("size", value, control)
+                elseif field == "shine" then PreviewField(panel, "barPalettes", value, control)
                 else PreviewField(panel, field, value, control) end
             end,
             onCommit = function(_, value)
+                -- 与战场一致，实际提交滑杆时丢弃未确认的色值。
+                if panel.previewControl == control and PendingColor() then GUI.ColorPicker:Close("cancel") end
                 if textSize then CommitPreview(panel, "texts", panel.previewValue, control)
+                elseif field == "shine" then CommitPreview(panel, "barPalettes", panel.previewValue, control)
+                elseif field == "alertPeriod" then CommitPreview(panel, field, panel.previewValue, control)
                 else CommitPreview(panel, field, value, control) end
             end }), parent, 14, y)
         owner[field] = control
         -- 切组或隐藏后，原生滑轨仍可能送来最后一次移动和松手。不能写入新绑定的分组。
         local function EndDrag()
             if textSize and panel.previewControl == control then CancelPreview(panel) end
-            if control.dragCancelled then control:SetValue(control.boundValue, true) end
+            if control.dragCancelled or not CanEdit() then control:SetValue(control.boundValue, true) end
             control.dragCancelled = nil
             if panel.dragSlider == control then panel.dragSlider = nil end
+            -- 滑杆拖回起点不会触发 onCommit，重新叠加仍在取色的预览。
+            local picker = PendingColor()
+            if picker and not panel.previewField then
+                PreviewField(panel, panel.timelineColors[picker], Hex(picker:GetValue()), picker)
+            end
         end
         control.slider:HookScript("OnMouseDown", function()
             control.dragCancelled, panel.dragSlider = nil, control
@@ -689,6 +953,7 @@ local function BuildProperties(panel)
         control.slider:HookScript("OnMouseUp", EndDrag)
         control.inputBox:HookScript("OnEditFocusGained", EndDrag)
         local function SyncInput(input)
+            if not CanEdit() then control:SetValue(control.boundValue, true) end
             local value = control:GetValue()
             if value then input:SetText(string.format(precision == 1 and "%.1f" or "%.0f", value)) end
         end
@@ -795,7 +1060,10 @@ local function BuildProperties(panel)
             end
         end,
     }), layout, 118, 240)
-    Label(layout, T("position"), 14, 280, "color.text.heading")
+    panel.positionHeading = Label(layout, T("position"), 14, 280, "color.text.heading")
+    panel.smoothBars = Check(layout, "smoothBars", 157, 273, 139, function(value)
+        if UI.raidKind == "timeline" and panel.smoothBars:IsVisible() then Patch("smoothBars", value) end
+    end)
     Slider("x", 307, 0, 100, 0.1, 1)
     Slider("y", 347, 0, 100, 0.1, 1)
     -- 同名的滑块在不同组有不同范围。首次查看时创建各自的控件，切换后复用。
@@ -823,37 +1091,8 @@ local function BuildProperties(panel)
             control.boundValue = control:GetValue()
         end
     end
-    -- Build the media options only when the timeline is opened.
     function panel:BuildTimeline()
-        if self.timelineMode then return end
-        Label(timeline, T("timelineMode"), 14, 158)
-        self.timelineMode = Place(GUI.Form:CreateDropdown(timeline, { width = 178, height = 28,
-            options = { { text = T("bars"), value = "bars" }, { text = T("axis"), value = "axis" } },
-            set = function(value) Patch("mode", value) end }), timeline, 118, 152)
-        for i, field in ipairs(timelineFields) do
-            local low, high = HUD:RaidAppearanceRange("timeline", field)
-            Slider(field, 190 + ((axisRows[field] or i) - 1) * 39, low, high, 1, 0, timeline)
-        end
-        self.sideLabel = Label(timeline, T("axisSide"), 14, 353)
-        self.axisSide = Place(GUI.Form:CreateDropdown(timeline, { width = 178, height = 28,
-            options = { {text = T("axisRight"), value = "right"}, {text = T("axisLeft"), value = "left"} },
-            set = function(value) Patch("axisSide", value) end }), timeline, 118, 347)
-        self.textureLabel = Label(timeline, HUD:T("designer.appearance.texture"), 14, 353)
-        local opts = { width = 178, height = 28,
-            get = function() return settings:Read(true).layout.timeline.fillTexture end,
-            set = function(value) Patch("fillTexture", value) end }
-        local media = YUI.Settings
-        if media and media.CreateTextureSelector then
-            self.fillTexture = media:CreateTextureSelector(timeline, opts)
-        else
-            opts.options = {
-                { text = HUD:T("designer.texture.solid"), value = "solid" },
-                { text = HUD:T("designer.texture.yui_g1"), value = "yui-g1" },
-                { text = HUD:T("designer.texture.yui_g2"), value = "yui-g2" },
-            }
-            self.fillTexture = GUI.Form:CreateDropdown(timeline, opts)
-        end
-        Place(self.fillTexture, timeline, 118, 347)
+        if not self.timelineMode then BuildTimeline(self, timeline, Slider) end
     end
     for _, axis in ipairs({ "x", "y" }) do
         local input = panel[axis].inputBox
@@ -926,6 +1165,8 @@ local function BuildProperties(panel)
     end
     panel.tintHint = Label(appearance, T("tintHint"), 14, 256, "color.text.secondary", "font.size.sm")
     panel.textHeading = Label(appearance, HUD:T("designer.page.text"), 14, 256, "color.text.heading")
+    panel.axisTextBackground = Check(appearance, "axisTextBackground", 14, 253, 282,
+        function(value) Patch("axisTextBackground", value) end)
     local outlines = GUI.Form:BuildFontOutlineOptions({
         noneText = HUD:T("designer.outline.none"), outlineText = HUD:T("designer.outline.normal"),
         thickText = HUD:T("designer.outline.thick"), shadowText = HUD:T("designer.outline.shadow"),
@@ -937,6 +1178,9 @@ local function BuildProperties(panel)
     panel.bold = Check(appearance, "bold", 14, 317, 152, function(value) Patch("bold", value) end)
     panel.colorByType = Check(appearance, "colorByType", 174, 317, 122, function(value) Patch("colorByType", value) end)
     panel.showType = Check(appearance, "showType", 174, 317, 122, function(value) Patch("showType", value) end)
+    panel.showWave = Check(appearance, "showWave", 14, 350, 142, function(value) Patch("showWave", value) end)
+    panel.sampleStyle = Button(appearance, T("sampleStyle"), 159, 350, 137,
+        function() panel:ApplySampleStyle() end, { tooltip = T("sampleHint") })
     panel.detail = Check(appearance, "detail", 14, 350, 282, function(value) Patch("detail", value) end)
     Place(GUI:CreateTexture(props, "color.border.default", 282, GUI.mult or 1), props, 14, 390)
     Flat(Button(props, T("resetOne"), 14, 406, 137, function()
@@ -1004,7 +1248,6 @@ function UI:SetRaidFullPreview(enabled)
 end
 
 function UI:CloseRaidTransientUI()
-    if self.raidEditor and self.raidEditor.raidBetaDialog then self.raidEditor.raidBetaDialog:Hide() end
     if self.HideSpellAlertPreview then self:HideSpellAlertPreview() end
     local picker = GUI.ColorPicker
     if picker and picker.owner and picker.Close then picker:Close("cancel") end
@@ -1017,7 +1260,6 @@ function UI:CloseRaidTransientUI()
 end
 
 function UI:HideRaidWorkspace()
-    if self.raidEditor and self.raidEditor.raidBetaDialog then self.raidEditor.raidBetaDialog:Hide() end
     self:ClearRaidPanelReturn()
     self.raidAnimating, self.raidListAnimating = nil, nil
     if self.raidEditor then self.raidEditor:Hide(); self.raidEditor.reopen:Hide() end
@@ -1089,12 +1331,16 @@ function UI:RefreshRaidPreview()
         self.raidCollapsed = nil
     end
     self.raidEnabled = enabled
-    local ghost = enabled and HUD:GetConsolePreference("showOtherMonitors") == true
-    if self.otherMonitorsButton then
-        self.otherMonitorsButton:SetShown(enabled)
-        self.otherMonitorsButton:SetSelected(ghost)
+    -- 战场页自行管理职业参考层和工具栏，只清除副本预览。
+    local battleground = self.designerMode == "battleground"
+    local ghost = not battleground and enabled and HUD:GetConsolePreference("showOtherMonitors") == true
+    if not battleground then
+        if self.otherMonitorsButton then
+            self.otherMonitorsButton:SetShown(enabled)
+            self.otherMonitorsButton:SetSelected(ghost)
+        end
+        if HUD.View.SetDesignerClassLayer then HUD.View:SetDesignerClassLayer(not editing, editing and ghost) end
     end
-    if HUD.View.SetDesignerClassLayer then HUD.View:SetDesignerClassLayer(not editing, editing and ghost) end
     if not editing or not enabled then
         if self.raidPanelReturn then self:ClearRaidPanelReturn() end
         if self.raidFullPreview then
@@ -1110,7 +1356,7 @@ function UI:RefreshRaidPreview()
     local kind = visible and self.raidKind or nil
     -- 暂停仅关掉播放，保留选中组和播放进度。
     local solo = kind ~= nil and not self.raidFullPreview
-    if self.spellAlertPreviewButton then
+    if not battleground and self.spellAlertPreviewButton then
         self.spellAlertPreviewButton:SetSelected(playing or not editing and self.spellAlertPreviewEnabled == true)
     end
     local raid, boss
@@ -1174,6 +1420,9 @@ function UI:RefreshRaidPreview()
             panel.textHeading:SetShown(kind == "ring")
             panel.colorByType:SetShown(kind == "aura")
             panel.showType:SetShown(axisPage)
+            panel.showWave:SetShown(axisPage)
+            panel.axisTextBackground:Hide()
+            panel.sampleStyle:Hide()
             if axisPage then panel:BuildTimeline() end
             if axisPage or panel.propertyTabs.items == panel.timelinePages then
                 local page = axisPage and "timeline" or "layout"
@@ -1197,6 +1446,10 @@ function UI:RefreshRaidPreview()
             control.boundValue = control:GetValue()
         end
         panel.entrance:SetValue(row.entrance, true)
+        local bars = kind == "timeline" and row.mode == "bars"
+        panel.smoothBars:SetShown(bars)
+        if bars then panel.smoothBars:SetValue(row.smoothBars, true) end
+        panel.positionHeading:SetText(T(bars and "barPosition" or "position"))
         panel.outline:SetValue(row.outline or "outlineShadow", true)
         panel.tintHint:SetShown(kind == "aura" and row.colorByType == true)
         if panel.propertyTabs:GetValue() == "text" then
@@ -1223,21 +1476,8 @@ function UI:RefreshRaidPreview()
             end
         end
         if kind == "timeline" then
-            panel.showType:SetValue(row.showType, true)
-            panel.timelineMode:SetValue(row.mode, true)
-            local axis = row.mode == "axis"
-            panel.sideLabel:SetShown(axis)
-            panel.axisSide:SetShown(axis)
-            panel.axisSide:SetValue(row.axisSide, true)
-            panel.textureLabel:SetShown(not axis)
-            panel.fillTexture:SetShown(not axis)
-            panel.fillTexture:SetValue(row.fillTexture, true)
-            for _, field in ipairs(timelineFields) do
-                local control = panel[field]
-                control:SetShown(field == "rowGap" or (axisRows[field] ~= nil) == axis)
-                control:SetValue(row[field], true)
-                control.boundValue = control:GetValue()
-            end
+            panel:SyncTimeline(row)
+            if panel.preparePage and panel.preparePage:IsShown() then panel:SyncPrepare() end
         elseif panel.propertyTabs:GetValue() == "dimensions" then
             panel:SyncDimensions(kind, row)
         end

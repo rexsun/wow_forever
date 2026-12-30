@@ -256,6 +256,8 @@ function Dev:CleanSavedCharacterData()
     global.Gold = {}
     global.ignoreYUISwitchPrompt = false
     global.ignoredForeverAddonConflicts = nil
+    global.layoutShowAllClicked = nil
+    global.layoutShowAllHintSeen = nil
     global.lastChangelogVersion = nil
     global.devCpuProfile = nil
 
@@ -279,7 +281,7 @@ function Dev:CleanSavedCharacterData()
     end
     if self.HideButtons then self:HideButtons() end
 
-    Print("开发者角色数据已清理，Profile 绑定已保留；正在清理 YChat 全角色聊天记录、邮箱联系人和收发记录。")
+    Print("开发者角色数据已清理，Profile 绑定已保留；正在清理 YChat 全角色聊天记录、邮箱联系人和邮件记录。")
     if legacyProfiles > 0 then
         Print("已从 Profile 清理旧 WhisperManager 历史：", legacyProfiles)
     end
@@ -316,7 +318,7 @@ function Dev:CleanSavedCharacterData()
         Print("邮箱助手个人数据清理失败。")
     end
     local mailLogCleared = ClearMailAssistantLog(global)
-    if not mailLogCleared then Print("邮箱收发记录清理失败。") end
+    if not mailLogCleared then Print("邮件记录清理失败。") end
     return lootRollCleared ~= false and dungeonLockoutCleared ~= false and bagsCleared ~= false and merchantRestockCleared ~= false
         and groupFinderCleared ~= false and itemPrioritiesCleared ~= false and ychatHistoryCleared ~= false
         and mailAssistantCleared ~= false and mailLogCleared and raidFeedbackCleared ~= false

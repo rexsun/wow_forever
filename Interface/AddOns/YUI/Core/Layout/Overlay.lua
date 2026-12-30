@@ -9,7 +9,6 @@ local P = Layout._private
 local GUI2 = P.GUI2
 local CreateFrame = P.CreateFrame
 local UIParent = P.UIParent
-local C_Timer = P.C_Timer
 local IsShiftKeyDown = P.IsShiftKeyDown
 local ipairs = P.ipairs
 local tostring = P.tostring
@@ -88,9 +87,15 @@ local HOVER_INFO_PADDING = 8
 local HOVER_INFO_GAP = 6
 local DRAG_INFO_MIN_WIDTH = 112
 local DRAG_INFO_HEIGHT = 24
-local MOVER_LABEL_MIN_WIDTH = 56
+local COMPACT_MOVER_WIDTH = 56
+local MOVER_BG_LOCATOR = { 0.03, 0.45, 0.70, 0.75 }
+
+local function IsCompactMover(width, height)
+    return (width and width < COMPACT_MOVER_WIDTH) or (height and height < 18)
+end
+P.IsCompactMover = IsCompactMover
 local MOVER_COLOR_HOVER = { 1.00, 1.00, 1.00, 1.00 }
-local MOVER_BG_HOVER = { 0.06, 0.07, 0.08, 0.34 }
+local MOVER_BG_HOVER = { 0.06, 0.23, 0.36, 0.62 }
 local MOVER_COLOR_INVALID = { 0.95, 0.25, 0.25, 1.00 }
 local MOVER_BG_INVALID = { 0.08, 0.01, 0.01, 0.42 }
 local ApplyOverlayVisual
@@ -310,7 +315,7 @@ RefreshHoverInfo = function(entry, validateMouse)
     local moverWidth = overlay:GetWidth() or 0
     local moverTextWidth = overlay.label and overlay.label.GetWidth and overlay.label:GetWidth() or nil
     moverTextWidth = moverTextWidth or math_max(moverWidth - 8, 0)
-    local showName = moverTitleWidth > moverTextWidth
+    local showName = IsCompactMover(moverWidth, overlay.yuiLayoutHeight) or moverTitleWidth > moverTextWidth
     local width = coordinateWidth + HOVER_INFO_PADDING * 2
     if showName then width = math_max(width, titleWidth + HOVER_INFO_PADDING * 2) end
     width = ClampInfoWidth(width)
@@ -467,6 +472,7 @@ ApplyOverlayVisual = function(entry, anchorTargetEntry, force)
 
     local selected = Layout.selectedId == entry.id
     local hovered = Layout.hoveredId == entry.id
+    local locating = Layout.locatedMoverId == entry.id
     local pickingSourceId = Layout.anchorPickerEntryId
     local picking = pickingSourceId ~= nil
     local validAnchorCandidate = true
@@ -487,12 +493,15 @@ ApplyOverlayVisual = function(entry, anchorTargetEntry, force)
     if invalidAnchorCandidate then
         border = MOVER_COLOR_INVALID
         bg = MOVER_BG_INVALID
-    elseif simulated then
-        border = MOVER_COLOR_SIMULATED
-        bg = MOVER_BG_SIMULATED
+    elseif locating then
+        border = MOVER_COLOR_HOVER
+        bg = MOVER_BG_LOCATOR
     elseif selected then
         border = MOVER_COLOR_SELECTED
         bg = MOVER_BG_SELECTED
+    elseif simulated then
+        border = MOVER_COLOR_SIMULATED
+        bg = MOVER_BG_SIMULATED
     elseif isAnchorTarget then
         border = MOVER_COLOR_ANCHOR
         bg = MOVER_BG_ANCHOR
@@ -500,29 +509,45 @@ ApplyOverlayVisual = function(entry, anchorTargetEntry, force)
         border = MOVER_COLOR_HOVER
         bg = MOVER_BG_HOVER
     else
-        border = MOVER_COLOR_NORMAL
-        bg = MOVER_BG_NORMAL
+        local style = overlay.yuiLayoutGroupStyle
+        border = style and style.border or MOVER_COLOR_NORMAL
+        bg = style and style.fill or MOVER_BG_NORMAL
     end
     local visualState = invalidAnchorCandidate and "invalid"
-        or (simulated and "simulated")
+        or (locating and "locate")
         or (selected and "selected")
+        or (simulated and "simulated")
         or (isAnchorTarget and "anchor")
         or (hovered and "hover")
         or "normal"
-    if not force and overlay.yuiLayoutVisualState == visualState then return end
-    overlay.yuiLayoutVisualState = visualState
+    -- 设计器仍需透过未选中的移动框看见草稿样例。
+    local focused = Layout.globalEdit == true
+    if not force and overlay.yuiLayoutVisualState == visualState and overlay.yuiLayoutFocused == focused then return end
+    overlay.yuiLayoutVisualState, overlay.yuiLayoutFocused = visualState, focused
+    -- 保持原内容的布局和命中范围。选中后让出中央给预览，微调窗口已显示完整名称。
+    local preview = focused and visualState == "selected"
     if overlay.SetBackdropColor then
-        overlay:SetBackdropColor(bg[1], bg[2], bg[3], bg[4])
+        local alpha = focused and (preview and 0.12 or 0.98) or bg[4]
+        overlay:SetBackdropColor(bg[1], bg[2], bg[3], alpha)
+    end
+    if overlay.label and overlay.label.Hide then
+        if preview and not entry.spec.showOnlyInEditMode and not overlay.yuiLayoutLabelTemporary then
+            overlay.label:Hide()
+        else
+            overlay.label:Show()
+        end
     end
     SetBorderRGB(overlay, border)
-    if selected or isAnchorTarget or simulated or hovered or invalidAnchorCandidate then
+    if selected or isAnchorTarget or simulated or hovered or locating or invalidAnchorCandidate then
         SetTextRGB(overlay.label, border)
     else
         SetTextColor(overlay.label, "color.text.primary")
     end
     if overlay.SetFrameLevel then
         local level = OVERLAY_FRAME_LEVEL
-        if selected then
+        if locating then
+            level = SELECTED_OVERLAY_FRAME_LEVEL + 1
+        elseif selected then
             level = SELECTED_OVERLAY_FRAME_LEVEL
         elseif hovered then
             level = (SELECTED_OVERLAY_FRAME_LEVEL or 60) - 1
@@ -531,6 +556,16 @@ ApplyOverlayVisual = function(entry, anchorTargetEntry, force)
         end
         overlay:SetFrameLevel(level)
     end
+end
+
+-- Menu hover is a transient highlight. Do not switch the selected frame,
+-- open settings or change the z-order of the actual game frames.
+function Layout:LocateMover(id)
+    local previous = self.locatedMoverId
+    if previous == id then return end
+    self.locatedMoverId = id
+    if previous then ApplyOverlayVisual(self.frames[previous]) end
+    if id then ApplyOverlayVisual(self.frames[id], false) end
 end
 
 local function GetVisualFrameForEntry(entry)
@@ -1018,14 +1053,9 @@ local function SnapOverlay(entry)
 end
 
 
+-- 只吞掉本次拖动或锚点拾取的松手事件。下一次按下就复位，不依赖按住时长。
 local function SuppressNextOverlayClick(overlay)
-    if not overlay then return end
-    overlay.yuiLayoutSuppressClick = true
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0.25, function()
-            if overlay then overlay.yuiLayoutSuppressClick = false end
-        end)
-    end
+    if overlay then overlay.yuiLayoutSuppressClick = true end
 end
 P.SuppressNextOverlayClick = SuppressNextOverlayClick
 
@@ -1093,6 +1123,7 @@ local function OverlayOnLeave(self)
 end
 
 local function OverlayOnMouseDown(self, button)
+    self.yuiLayoutSuppressClick = nil
     self.yuiLayoutShiftRightClick = button == "RightButton"
         and IsShiftKeyDown and IsShiftKeyDown() or nil
 end
@@ -1113,6 +1144,7 @@ local function OverlayOnDragStart(self)
         return
     end
     HideHoverInfo()
+    if Layout.revealedMover and Layout.revealedMover ~= entry then Layout:HideMoverPanel() end
     self.yuiLayoutDragStartLeft = self.GetLeft and self:GetLeft()
     self.yuiLayoutDragStartBottom = self.GetBottom and self:GetBottom()
     if placementState == PLACEMENT_FALLBACK then
@@ -1168,6 +1200,8 @@ local function OverlayOnClick(self, button)
         Layout:OpenPluginSettings(entry.id)
     else
         HideHoverInfo()
+        if IsShiftKeyDown and IsShiftKeyDown() and Layout.ShowMoverFinder
+            and Layout:ShowMoverFinder(self, true) then return end
         Layout:SelectFrame(entry.id, true)
     end
 end
@@ -1189,6 +1223,7 @@ local function OverlayOnKeyDown(self, key)
     local entry = self.yuiLayoutEntry
     if not entry then return end
     if Layout.selectedId ~= entry.id then return end
+    if GUI2 and GUI2.DropdownFrame and GUI2.DropdownFrame:IsShown() then return end
     local applied
     if key == "UP" then
         applied = Layout:NudgeFrame(entry.id, 0, 1)
@@ -1244,7 +1279,6 @@ local function CreateOverlay(entry)
 
     if overlay.SetBackdrop then
         overlay:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-        overlay:SetBackdropColor(0.01, 0.025, 0.045, 0.38)
     end
     if GUI2 and GUI2.CreateBorder then
         GUI2:CreateBorder(overlay, OVERLAY_BORDER)
@@ -1261,7 +1295,10 @@ local function CreateOverlay(entry)
     label:SetWordWrap(false)
     if label.GetFont and label.SetFont then
         local font, size = label:GetFont()
-        if font and size then label:SetFont(font, size, "OUTLINE") end
+        if font and size then
+            label:SetFont(font, size, "OUTLINE")
+            overlay.yuiLabelFontSize = size
+        end
     end
     overlay.label = label
 
@@ -1283,12 +1320,14 @@ function Layout:ReleaseOverlay(entry)
     if type(entry) == "string" then entry = self.frames[entry] end
     local overlay = entry and entry.overlay
     if not overlay then return false end
+    if self.locatedMoverId == entry.id then self.locatedMoverId = nil end
     overlay:Hide()
     overlay:SetScript("OnUpdate", nil)
     overlay:StopMovingOrSizing()
     overlay:ClearAllPoints()
     overlay.yuiLayoutEntry = nil
     overlay.yuiLayoutDragging = false
+    overlay.yuiLayoutSuppressClick, overlay.yuiLayoutShiftRightClick = nil, nil
     overlay.yuiLayoutScreenAnchored = nil
     overlay.yuiLayoutDragStartLeft = nil
     overlay.yuiLayoutDragStartBottom = nil
@@ -1301,6 +1340,10 @@ function Layout:ReleaseOverlay(entry)
     overlay.yuiLayoutHeight = nil
     overlay.yuiLayoutLabelText = nil
     overlay.yuiLayoutLabelWidth = nil
+    overlay.yuiLayoutLabelHeight = nil
+    overlay.yuiLayoutLabelTemporary = nil
+    overlay.yuiLayoutLabelGroup = nil
+    overlay.yuiLayoutGroupStyle = nil
     entry.overlay = nil
     self.overlayPool = self.overlayPool or {}
     self.overlayPool[#self.overlayPool + 1] = overlay
@@ -1350,6 +1393,7 @@ end
 function Layout:HideMoverOverlay(id)
     local entry = id and self.frames[id]
     if not entry then return false end
+    local wasRevealed = self.revealedMover == entry
 
     self.hiddenMoverOverlayIds = self.hiddenMoverOverlayIds or {}
     self.hiddenMoverOverlayIds[id] = true
@@ -1370,11 +1414,76 @@ function Layout:HideMoverOverlay(id)
         entry.overlay:SetScript("OnUpdate", nil)
         entry.overlay.yuiLayoutDragging = false
     end
-    if type(entry.spec.onHideEditModePreview) == "function" then
+    if self.focusMovers then
+        self:UpdateOverlay(entry)
+    elseif not wasRevealed and type(entry.spec.onHideEditModePreview) == "function" then
         SafeCall("Layout:onHideEditModePreview:" .. tostring(id), entry.spec.onHideEditModePreview, ResolveEntryFrame(entry), entry, self)
     end
+    if self.moverFilterPanel and self.moverFilterPanel:IsShown() then self:RefreshMoverFilterPanel() end
+    self:RefreshControlPanel()
     self:RefreshOverlayVisuals()
     return true
+end
+
+-- Keep a readable part of the local name inside small handles. Preserve bar
+-- numbers and never cut through a UTF-8 character or a texture/color escape.
+local function CompactTitle(title, width, height, size)
+    title = title:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|A.-|a", "")
+    local number = title:match("(%d+)%s*$")
+    if number then return number end
+    local columns = math_max(1, math_floor(width / size))
+    local rows = math_min(3, math_max(1, math_floor((height - 2) / (size + 2))))
+    local result, count = "", 0
+    for char in title:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        if count == rows * columns then break end
+        if count > 0 and count % columns == 0 then result = result .. "\n" end
+        result = result .. char
+        count = count + 1
+    end
+    return result
+end
+
+local function UpdateMoverLabel(overlay, entry, width, placementState)
+    if not overlay.label then return end
+    local temporary = placementState == PLACEMENT_FALLBACK or placementState == PLACEMENT_SIMULATED
+    local title = entry.spec.title or entry.id
+    if type(title) ~= "string" then title = Layout:GetEditMoverTitle(entry) end
+    local height = overlay.yuiLayoutHeight or MIN_OVERLAY_SIZE
+    local group = entry.spec.editModeFilterGroup or entry.spec.editModeCategory
+    if overlay.yuiLayoutLabelText == title and overlay.yuiLayoutLabelWidth == width
+        and overlay.yuiLayoutLabelGroup == group
+        and overlay.yuiLayoutLabelHeight == height and overlay.yuiLayoutLabelTemporary == temporary then return end
+    local style = P.GetMoverGroupStyle and P.GetMoverGroupStyle(Layout:ResolveEditMoverFilterGroup(entry))
+    if overlay.yuiLayoutGroupStyle ~= style then
+        overlay.yuiLayoutGroupStyle = style
+        overlay.yuiLayoutVisualState = nil
+    end
+    local narrow = width < COMPACT_MOVER_WIDTH
+    local labelWidth = math_max(1, width - (narrow and 4 or 8))
+    local size = overlay.yuiLabelFontSize or 13
+    local text = title
+    if narrow then
+        text = temporary and "*" or CompactTitle(title, labelWidth, height, size)
+    elseif temporary then
+        text = title .. " *"
+    end
+    local label = overlay.label
+    if overlay.yuiLayoutLabelWidth ~= width then label:SetWidth(labelWidth) end
+    label:SetText(text)
+    local offset = 0
+    if style and style.header and not narrow and height >= (size + 5) * 2 + 10 then
+        offset = math_floor((height - size - 5) / 2) - 5
+    end
+    if (overlay.yuiLayoutLabelOffset or 0) ~= offset then
+        label:SetPoint("CENTER", overlay, "CENTER", 0, offset)
+        overlay.yuiLayoutLabelOffset = offset
+    end
+    if overlay.yuiLayoutLabelTemporary ~= temporary then overlay.yuiLayoutVisualState = nil end
+    overlay.yuiLayoutLabelGroup = group
+    overlay.yuiLayoutLabelText = title
+    overlay.yuiLayoutLabelWidth = width
+    overlay.yuiLayoutLabelHeight = height
+    overlay.yuiLayoutLabelTemporary = temporary
 end
 
 function Layout:UpdateOverlay(entry, anchorTargetEntry)
@@ -1389,10 +1498,20 @@ function Layout:UpdateOverlay(entry, anchorTargetEntry)
     local enabled = ResolveSpecValue(entry, "isEnabled", true) ~= false
         and (not IsAnchorTargetAvailable
             or IsAnchorTargetAvailable(entry) ~= false)
-    local moverVisible = self.directDragEntry==entry or not self.IsEditMoverVisible
-        or self:IsEditMoverVisible(entry) ~= false
+    local revealed = self.revealedMover == entry
+    local moverVisible
+    if self.focusMovers then
+        moverVisible = self:IsMoverInView(entry)
+    else
+        moverVisible = revealed or self.directDragEntry == entry or not self.IsEditMoverVisible
+            or self:IsEditMoverVisible(entry) ~= false
+    end
     moverVisible = moverVisible and (self.directDragEntry == entry
         or ResolveSpecValue(entry, "isEditModeEnabled", true) ~= false)
+    if self.focusMovers and self.editing and self.editSessionEntrySet[entry.id] == entry then
+        local visible = moverVisible and enabled and frame ~= nil and placementState ~= PLACEMENT_PENDING
+        if (entry.editPreviewVisible == true) ~= visible then self:SyncEditPreview(entry, frame, visible) end
+    end
     local showOnlyInEditMode = ResolveSpecValue(entry, "showOnlyInEditMode", false) == true
     local frameShown = IsFrameShown(frame)
     if frame and showOnlyInEditMode then
@@ -1404,7 +1523,13 @@ function Layout:UpdateOverlay(entry, anchorTargetEntry)
         end
         frameShown = IsFrameShown(frame)
     end
-    if self.directDragEntry~=entry and self.hiddenMoverOverlayIds and self.hiddenMoverOverlayIds[entry.id] then
+    if self.soloMoverId and self.soloMoverId ~= entry.id and self.directDragEntry ~= entry then
+        if entry.overlay then entry.overlay:Hide() end
+        return
+    end
+    if not revealed and self.directDragEntry ~= entry and (
+        (self.hiddenMoverOverlayIds and self.hiddenMoverOverlayIds[entry.id])
+        or (self.quickMoverMatches and self.quickMoverMatches[entry.id] ~= entry)) then
         if self.hoveredId == entry.id then HideHoverInfo(entry) end
         if self.dragCoordinateEntryId == entry.id then HideDragCoordinateInfo() end
         if entry.overlay then entry.overlay:Hide() end
@@ -1445,22 +1570,8 @@ function Layout:UpdateOverlay(entry, anchorTargetEntry)
     end
     overlay.yuiLayoutProxyWidth = nil
     overlay.yuiLayoutProxyHeight = nil
+    UpdateMoverLabel(overlay, entry, width, placementState)
     if overlay.yuiLayoutDragging then
-        if overlay.label then
-            local title = entry.spec.title or entry.id
-            if placementState == PLACEMENT_FALLBACK or placementState == PLACEMENT_SIMULATED then
-                title = title .. " *"
-            end
-            local labelWidth = math_max(width - 8, MOVER_LABEL_MIN_WIDTH)
-            if overlay.yuiLayoutLabelText ~= title then
-                overlay.label:SetText(title)
-                overlay.yuiLayoutLabelText = title
-            end
-            if overlay.yuiLayoutLabelWidth ~= labelWidth then
-                overlay.label:SetWidth(labelWidth)
-                overlay.yuiLayoutLabelWidth = labelWidth
-            end
-        end
         ApplyOverlayVisual(entry, anchorTargetEntry)
         if not overlay:IsShown() then overlay:Show() end
         if self.moverPanelEntryId == entry.id and self.moverPanel and self.moverPanel:IsShown() then
@@ -1487,21 +1598,6 @@ function Layout:UpdateOverlay(entry, anchorTargetEntry)
         SetOverlayCenterPoint(overlay, frame, "CENTER", offsetX, offsetY)
     end
     overlay.yuiLayoutScreenAnchored = false
-    if overlay.label then
-        local title = entry.spec.title or entry.id
-        if placementState == PLACEMENT_FALLBACK or placementState == PLACEMENT_SIMULATED then
-            title = title .. " *"
-        end
-        local labelWidth = math_max(width - 8, MOVER_LABEL_MIN_WIDTH)
-        if overlay.yuiLayoutLabelText ~= title then
-            overlay.label:SetText(title)
-            overlay.yuiLayoutLabelText = title
-        end
-        if overlay.yuiLayoutLabelWidth ~= labelWidth then
-            overlay.label:SetWidth(labelWidth)
-            overlay.yuiLayoutLabelWidth = labelWidth
-        end
-    end
     ApplyOverlayVisual(entry, anchorTargetEntry)
     if not overlay:IsShown() then overlay:Show() end
     if self.moverPanelEntryId == entry.id and self.moverPanel and self.moverPanel:IsShown() then
@@ -1565,8 +1661,58 @@ function Layout:CreateGrid()
     return grid
 end
 
+local function SetGridLine(grid, index, vertical, offset, alpha)
+    local line = grid.lines[index]
+    if not line then
+        line = grid:CreateTexture(nil, "BACKGROUND")
+        grid.lines[index] = line
+    end
+    local pixel = 1 / grid.yuiLayoutScale
+    line:ClearAllPoints()
+    if vertical then
+        line:SetPoint("CENTER", grid, "CENTER", offset, 0)
+        line:SetSize(pixel, grid.yuiLayoutHeight)
+    else
+        line:SetPoint("CENTER", grid, "CENTER", 0, offset)
+        line:SetSize(grid.yuiLayoutWidth, pixel)
+    end
+    if offset == 0 then
+        line:SetColorTexture(0.40, 0.84, 1, alpha)
+    else
+        line:SetColorTexture(0.68, 0.79, 0.88, alpha)
+    end
+    line:Show()
+end
+
+-- 从中线同时向两边展开，每个坐标独立取整，避免小数缩放下的累积偏移。
+local function DrawGridPairs(grid, count, vertical, extent, minorAlpha)
+    local spacing, scale = grid.yuiLayoutSpacing, grid.yuiLayoutScale
+    local pairsPerSide = math_floor((extent - 1/scale) / (spacing*2))
+    for i = 1, pairsPerSide do
+        local offset = Round(i*spacing*scale) / scale
+        local alpha = i % 4 == 0 and 0.085 or minorAlpha
+        SetGridLine(grid, count+1, vertical, -offset, alpha)
+        SetGridLine(grid, count+2, vertical, offset, alpha)
+        count = count+2
+    end
+    return count
+end
+
 function Layout:UpdateGrid()
     local options = GetOptions()
+    -- Keep the world and unit names quieter than the handles, even with the
+    -- alignment grid turned off. The shade never owns mouse input.
+    if self.editing and not self.editShade then
+        local shade = GUI2:CreateFrame(UIParent, {
+            allPoints = true, frameStrata = OVERLAY_STRATA, frameLevel = 0, mouse = false,
+        })
+        shade.yuiLayoutInternal = true
+        local fill = GUI2:CreateTexture(shade, { layer = "BACKGROUND" })
+        fill:SetAllPoints(shade)
+        fill:SetColorTexture(0.01, 0.02, 0.04, 0.32)
+        self.editShade = shade
+    end
+    if self.editing then self.editShade:Show() end
     if not self.editing or not options.showGrid then
         self:HideGrid()
         return
@@ -1577,6 +1723,10 @@ function Layout:UpdateGrid()
     local width = UIParent:GetWidth() or 0
     local height = UIParent:GetHeight() or 0
     local scale = UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1
+    if width <= 0 or height <= 0 or scale <= 0 then
+        grid:Hide()
+        return
+    end
     if grid.yuiLayoutWidth == width
         and grid.yuiLayoutHeight == height
         and grid.yuiLayoutSpacing == spacing
@@ -1588,41 +1738,20 @@ function Layout:UpdateGrid()
     grid.yuiLayoutHeight = height
     grid.yuiLayoutSpacing = spacing
     grid.yuiLayoutScale = scale
-    local needed = math_floor(width / spacing) + math_floor(height / spacing) + 4
-    for index = #grid.lines + 1, needed do
-        local tex = grid:CreateTexture(nil, "BACKGROUND")
-        tex:SetColorTexture(0.2, 0.65, 1, 0.18)
-        grid.lines[index] = tex
+    SetGridLine(grid, 1, true, 0, 0.22)
+    SetGridLine(grid, 2, false, 0, 0.22)
+    local count = 2
+    if spacing > 0 then
+        local minorAlpha = spacing <= 8 and 0.025 or spacing <= 16 and 0.035 or spacing <= 32 and 0.045 or 0.06
+        count = DrawGridPairs(grid, count, true, width, minorAlpha)
+        count = DrawGridPairs(grid, count, false, height, minorAlpha)
     end
-    for _, tex in ipairs(grid.lines) do
-        tex:Hide()
-    end
-
-    local lineIndex = 1
-    local x = 0
-    while x <= width do
-        local tex = grid.lines[lineIndex]
-        tex:ClearAllPoints()
-        tex:SetPoint("TOPLEFT", grid, "TOPLEFT", x, 0)
-        tex:SetSize(1, height)
-        tex:Show()
-        lineIndex = lineIndex + 1
-        x = x + spacing
-    end
-
-    local y = 0
-    while y <= height do
-        local tex = grid.lines[lineIndex]
-        tex:ClearAllPoints()
-        tex:SetPoint("BOTTOMLEFT", grid, "BOTTOMLEFT", 0, y)
-        tex:SetSize(width, 1)
-        tex:Show()
-        lineIndex = lineIndex + 1
-        y = y + spacing
-    end
+    for i = count+1, grid.yuiLayoutLineCount or 0 do grid.lines[i]:Hide() end
+    grid.yuiLayoutLineCount = count
     grid:Show()
 end
 
 function Layout:HideGrid()
     if self.grid then self.grid:Hide() end
+    if not self.editing and self.editShade then self.editShade:Hide() end
 end

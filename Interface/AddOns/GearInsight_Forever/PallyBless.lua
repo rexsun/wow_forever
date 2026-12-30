@@ -793,7 +793,7 @@ function PB.BuildFloat()
     f:SetMovable(true); f:EnableMouse(true)
     if f.RegisterForDrag then f:RegisterForDrag("LeftButton") end
     f:SetScript("OnDragStart", function(self) if not combat() then self:StartMoving() end end)   -- 里面有安全按钮：战斗中不能挪
-    f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePos() end)
+    f:SetScript("OnDragStop", function(self) if not combat() then self:StopMovingOrSizing(); savePos() end end)
     f.line = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.line:SetPoint("TOPLEFT", 8, -7); f.line:SetPoint("TOPRIGHT", -26, -7); f.line:SetJustifyH("LEFT")
     -- 11-15 用户「怎么打开设置页，这里放个入口」：右上角齿轮 → 打开「一键祝福」页（页右上角有本页设置）

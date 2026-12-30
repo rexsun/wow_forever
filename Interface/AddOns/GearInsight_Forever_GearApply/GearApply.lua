@@ -226,38 +226,223 @@ end
 local TIP_BODY = function() return L("点一下把平均装等、职责专精和身上装备的物品链接密给对方（只发游戏里能看到的原始数据，30 秒内不重发）。发给谁：选中的玩家 → 最近跟你密语的人。设置 → 装备「装等」可关掉这个按钮",
     "Whispers your average item level, spec/role and equipped item links (game data only; not resent within 30 s). Goes to your target player, else the last person who whispered you. Hide it in Settings > Gear > Item level") end
 
--- 角色面板「平均装等 X」旁（ItemLevel.lua 那行在 TOP 0,-56 居中）
+-- 12-30 人物正上方「平均装等 + 发给队长」流光暗金磨砂玻璃一体化胶囊（v2：真渐变玻璃 + 羽化光束 + 零重叠对齐 CharacterLevelText）
+local function avgTier(a)
+    if a >= 65 then return "d678ff", 0.84, 0.47, 1.0
+    elseif a >= 56 then return "52c0ff", 0.32, 0.75, 1.0
+    elseif a >= 40 then return "45f7b0", 0.27, 0.97, 0.69
+    else return "ffd24d", 1.0, 0.82, 0.30 end
+end
+local function mkTex(f, layer, sub, r, g, b, a)
+    local t = f:CreateTexture(nil, layer, nil, sub)
+    if t.SetColorTexture then t:SetColorTexture(r, g, b, a) end
+    return t
+end
+-- WoW 12.x 渐变填充：先铺纯白再 SetGradient（VERTICAL: min=底, max=顶；HORIZONTAL: min=左, max=右）
+local function setGrad(t, ori, r1, g1, b1, a1, r2, g2, b2, a2)
+    if not t then return end
+    if t.SetColorTexture then t:SetColorTexture(1, 1, 1, 1) end
+    if t.SetGradient and CreateColor then
+        pcall(t.SetGradient, t, ori, CreateColor(r1, g1, b1, a1), CreateColor(r2, g2, b2, a2))
+    elseif t.SetColorTexture then
+        t:SetColorTexture((r1 + r2) * 0.5, (g1 + g2) * 0.5, (b1 + b2) * 0.5, (a1 + a2) * 0.5)
+    end
+end
+-- 双向羽化流光细线（中间最亮，左右渐变消隐，无生硬方框边）
+local function mkBeam(f, layer, sub, point, y, h)
+    local l = f:CreateTexture(nil, layer, nil, sub)
+    local r = f:CreateTexture(nil, layer, nil, sub)
+    l:SetPoint(point .. "RIGHT", f, point, 0, y); l:SetHeight(h)
+    r:SetPoint(point .. "LEFT", f, point, 0, y); r:SetHeight(h)
+    return l, r
+end
+local function colorBeam(l, r, cr, cg, cb, alpha, halfW)
+    if l then l:SetWidth(halfW); setGrad(l, "HORIZONTAL", cr, cg, cb, 0, cr, cg, cb, alpha) end
+    if r then r:SetWidth(halfW); setGrad(r, "HORIZONTAL", cr, cg, cb, alpha, cr, cg, cb, 0) end
+end
+
+local avgUi = setmetatable({}, { __mode = "k" })
+local function skinAvgFrame(af, a)
+    if not af then return end
+    local u = avgUi[af]
+    if not u then
+        u = {}
+        avgUi[af] = u
+        local p = af.GetParent and af:GetParent()
+        if p and p.GetFrameLevel and af.SetFrameLevel then af:SetFrameLevel((p:GetFrameLevel() or 1) + 12) end
+        -- 1px 细腻香槟金描边 + 平滑垂直渐变曜石玻璃底板（无生硬双色横线）
+        u.bdr = mkTex(af, "BACKGROUND", -3, 0.85, 0.70, 0.34, 0.45); u.bdr:SetAllPoints()
+        u.bg = af:CreateTexture(nil, "BACKGROUND", nil, -2)
+        u.bg:SetPoint("TOPLEFT", 1, -1); u.bg:SetPoint("BOTTOMRIGHT", -1, 1)
+        setGrad(u.bg, "VERTICAL", 0.03, 0.04, 0.07, 0.94, 0.09, 0.11, 0.17, 0.92)
+        -- 左侧柔光阶位晕染（横向羽化消隐，融入暗底，不显生硬）
+        u.aura = af:CreateTexture(nil, "BACKGROUND", nil, -1)
+        u.aura:SetPoint("TOPLEFT", 1, -1); u.aura:SetPoint("BOTTOMLEFT", 1, 1); u.aura:SetWidth(68)
+        -- 顶部金色羽化能量光束 + 底部阶位色羽化流光
+        u.tgL, u.tgR = mkBeam(af, "ARTWORK", 0, "TOP", 0, 1.5)
+        u.btL, u.btR = mkBeam(af, "ARTWORK", 0, "BOTTOM", 0, 1.5)
+        -- 左侧 2.5px 竖向渐变阶位光柱
+        u.acc = af:CreateTexture(nil, "ARTWORK", nil, 1)
+        u.acc:SetPoint("TOPLEFT", 1, -1); u.acc:SetPoint("BOTTOMLEFT", 1, 1); u.acc:SetWidth(2.5)
+        -- 中间羽化竖分隔线（上下渐隐）
+        u.divT = af:CreateTexture(nil, "ARTWORK", nil, 1); u.divT:SetSize(1, 9); u.divT:Hide()
+        u.divB = af:CreateTexture(nil, "ARTWORK", nil, 1); u.divB:SetSize(1, 9); u.divB:Hide()
+        setGrad(u.divT, "VERTICAL", 0.92, 0.76, 0.34, 0.45, 0.92, 0.76, 0.34, 0)
+        setGrad(u.divB, "VERTICAL", 0.92, 0.76, 0.34, 0, 0.92, 0.76, 0.34, 0.45)
+        -- 排版：清晰层级——柔银小标「平均装等」+ 醒目 14 号发光描边数字
+        local font = af.t and af.t.GetFont and af.t:GetFont()
+        if font and af.t.SetFont then pcall(af.t.SetFont, af.t, font, 10.5, "OUTLINE") end
+        if af.t and af.t.SetShadowOffset then af.t:SetShadowOffset(1, -1) end
+        u.num = af:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        local nfont = u.num.GetFont and u.num:GetFont()
+        if nfont and u.num.SetFont then pcall(u.num.SetFont, u.num, nfont, 14, "OUTLINE") end
+        if u.num.SetShadowOffset then u.num:SetShadowOffset(1, -1) end
+        if af.EnableMouse then
+            af:EnableMouse(true)
+            af:SetScript("OnEnter", function(self)
+                local avg = rawget(self, "_avg")
+                if not (GameTooltip and avg) then return end
+                GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+                GameTooltip:AddLine("|cff33ff99GearInsight|r · " .. string.format(L("平均装等 %.1f", "Avg iLvl %.1f"), avg), 1, 0.85, 0.30)
+                GameTooltip:AddLine(L("按身上当前装备计算（双手武器且副手空时主手计两次）", "Calculated from equipped gear (2H with empty off-hand counts twice)"), 0.85, 0.88, 0.95, true)
+                GameTooltip:Show()
+            end)
+            af:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        end
+    end
+    a = a or rawget(af, "_avg")
+    if a then
+        local hex, r, g, b = avgTier(a)
+        setGrad(u.acc, "VERTICAL", r * 0.55, g * 0.55, b * 0.55, 0.95, r, g, b, 1)
+        setGrad(u.aura, "HORIZONTAL", r, g, b, 0.16, r, g, b, 0)
+        if af.t then af.t:SetText("|cff9aa7bd" .. L("平均装等", "iLvl") .. "|r") end
+        if u.num then u.num:SetText(string.format("|cff%s%.1f|r", hex, a)) end
+        u._r, u._g, u._b = r, g, b
+    end
+    local has = GA.pb and GA.pb.IsShown and GA.pb:IsShown()
+    local lw = (af.t and af.t.GetStringWidth and tonumber(af.t:GetStringWidth())) or 44
+    local nw = (u.num and u.num.GetStringWidth and tonumber(u.num:GetStringWidth())) or 34
+    local leftW = math.max(94, math.ceil(lw + nw) + 26)
+    local btnW = 86
+    local totalW = has and (leftW + btnW + 6) or (leftW + 4)
+    af:SetSize(totalW, 27)
+    colorBeam(u.tgL, u.tgR, 1, 0.85, 0.35, 0.92, math.floor(totalW * 0.42))
+    colorBeam(u.btL, u.btR, u._r or 0.27, u._g or 0.97, u._b or 0.69, 0.72, math.floor(totalW * 0.36))
+    if af.t then af.t:ClearAllPoints(); af.t:SetPoint("LEFT", af, "LEFT", 11, 0) end
+    if u.num then u.num:ClearAllPoints(); u.num:SetPoint("LEFT", af.t, "RIGHT", 5, 0) end
+    if u.divT and u.divB then
+        u.divT:SetShown(has and true or false); u.divB:SetShown(has and true or false)
+        if has then
+            u.divT:ClearAllPoints(); u.divT:SetPoint("BOTTOMRIGHT", af, "RIGHT", -(btnW + 4), 0)
+            u.divB:ClearAllPoints(); u.divB:SetPoint("TOPRIGHT", af, "RIGHT", -(btnW + 4), 0)
+        end
+    end
+    if has then
+        GA.pb:ClearAllPoints()
+        GA.pb:SetPoint("TOPRIGHT", af, "TOPRIGHT", -1, -1)
+        GA.pb:SetPoint("BOTTOMRIGHT", af, "BOTTOMRIGHT", -1, 1)
+        GA.pb:SetWidth(btnW)
+    end
+    -- 定位：优先紧贴 CharacterLevelText（「等级51 圣骑士」）正下方 6px，确保 100% 居中于人物正上方且绝不重叠等级字
+    local p = _G.PaperDollFrame or _G.CharacterFrame
+    local lvl, h, ha = _G.CharacterLevelText, _G.CharacterHeadSlot, _G.CharacterHandsSlot
+    af:ClearAllPoints()
+    if lvl and lvl.IsShown and lvl:IsShown() then
+        af:SetPoint("TOP", lvl, "BOTTOM", 0, -6)
+    elseif p and h and ha and h.IsShown and h:IsShown() and ha.IsShown and ha:IsShown() then
+        if not u.host then u.host = CreateFrame("Frame", nil, p); u.host:SetHeight(27) end
+        u.host:ClearAllPoints(); u.host:SetPoint("TOPLEFT", h, "TOPRIGHT", 0, 10); u.host:SetPoint("TOPRIGHT", ha, "TOPLEFT", 0, 10)
+        af:SetPoint("CENTER", u.host, "CENTER", 0, 0)
+    elseif p then
+        af:SetPoint("TOP", p, "TOP", 0, -56)
+    end
+end
+if ns.ItemLevel then ns.ItemLevel.StyleAvg = skinAvgFrame end
+
+-- 12-30 无缝一体化暗金流光「发给队长」按钮（无套娃边框、无生硬横缝：平滑琥珀金玻璃渐变 + 透明聊天矢量图标 + 悬停流光辉光）
+local function makeLeaderBtn(parent)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(86, 25)
+    local bg = b:CreateTexture(nil, "BACKGROUND", nil, -1); bg:SetAllPoints()
+    local topLine = b:CreateTexture(nil, "ARTWORK", nil, 0); topLine:SetPoint("TOPLEFT", 4, 0); topLine:SetPoint("TOPRIGHT", -4, 0); topLine:SetHeight(1)
+    local ic = b:CreateTexture(nil, "ARTWORK", nil, 1)
+    ic:SetSize(13, 13); ic:SetPoint("LEFT", 8, 0)
+    ic:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-Chat-Up")
+    if ic.SetVertexColor then ic:SetVertexColor(1, 0.88, 0.45) end
+    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    local font = fs.GetFont and fs:GetFont()
+    if font and fs.SetFont then pcall(fs.SetFont, fs, font, 11, "OUTLINE") end
+    if fs.SetShadowOffset then fs:SetShadowOffset(1, -1) end
+    fs:SetPoint("LEFT", 22, 0); fs:SetPoint("RIGHT", -5, 0); fs:SetJustifyH("CENTER")
+    if b.SetFontString then b:SetFontString(fs) end
+    b:SetText(L("发给队长", "Send to leader"))
+    local function setHover(on)
+        if on then
+            setGrad(bg, "VERTICAL", 0.52, 0.34, 0.06, 0.45, 0.96, 0.72, 0.18, 0.38)
+            if topLine.SetColorTexture then topLine:SetColorTexture(1, 0.92, 0.50, 0.95) end
+            if fs.SetTextColor then fs:SetTextColor(1, 1, 1) end
+            if ic.SetVertexColor then ic:SetVertexColor(1, 0.96, 0.72) end
+        else
+            setGrad(bg, "VERTICAL", 0.20, 0.14, 0.04, 0.30, 0.78, 0.56, 0.16, 0.20)
+            if topLine.SetColorTexture then topLine:SetColorTexture(1, 0.84, 0.35, 0.45) end
+            if fs.SetTextColor then fs:SetTextColor(1, 0.90, 0.55) end
+            if ic.SetVertexColor then ic:SetVertexColor(1, 0.86, 0.42) end
+        end
+    end
+    setHover(false)
+    b:SetScript("OnEnter", function(self)
+        setHover(true)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(L("发给队长", "Send to leader"), 1, 0.85, 0.25)
+            GameTooltip:AddLine(TIP_BODY(), 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    b:SetScript("OnLeave", function() setHover(false); if GameTooltip then GameTooltip:Hide() end end)
+    b:SetScript("OnMouseDown", function() fs:SetPoint("LEFT", 22, -1); ic:SetPoint("LEFT", 8, -1) end)
+    b:SetScript("OnMouseUp", function() fs:SetPoint("LEFT", 22, 0); ic:SetPoint("LEFT", 8, 0) end)
+    return b
+end
+
+-- 角色面板「平均装等 X」一体化居中胶囊右侧（统一居中在人物模型正上方）
 function GA.UpdatePanel()
     local p = _G.PaperDollFrame or _G.CharacterFrame
     if not p then return end
     local b = GA.pb
-    -- 12-16 用户截图「发给队长的按钮调一下，位置」：原来按面板中心 +92 硬放，换了宽皮肤（EllesmereUI 等）会离装等文字忽远忽近、顶着别的字。
-    --   改成：按钮贴在「平均装等 X」文字右边 8 像素，两者作为一组在面板顶部居中（装等行左移半个按钮宽）；装等行没出来时退回旧位置
-    local af = ns.ItemLevel and rawget(ns.ItemLevel, "avgFrame")
+    local IL = ns.ItemLevel
+    if IL then IL.StyleAvg = skinAvgFrame end
+    local af = IL and rawget(IL, "avgFrame")
     if not GA.On() then
         if b then b:Hide() end
-        if af then af:ClearAllPoints(); af:SetPoint("TOP", p, "TOP", 0, -56) end
+        if af then skinAvgFrame(af) end
         return
     end
     if not b then
-        b = ns.Button(p, L("发给队长", "Send to leader"), 72, 18)
+        b = makeLeaderBtn(p)
         b:SetScript("OnClick", function() GA.SendPicked() end)
-        tip(b, L("发给队长", "Send to leader"), TIP_BODY())
         GA.pb = b
     end
-    b:ClearAllPoints()
-    if af and af.IsShown and af:IsShown() and af.t then
-        af:ClearAllPoints(); af:SetPoint("TOP", p, "TOP", -40, -56)
-        b:SetPoint("LEFT", af.t, "RIGHT", 8, 0)
+    b:Show()
+    if af and af.IsShown and af:IsShown() then
+        if b.SetParent then b:SetParent(af) end
+        if b.SetFrameLevel and af.GetFrameLevel then b:SetFrameLevel((af:GetFrameLevel() or 1) + 2) end
+        skinAvgFrame(af)
     else
-        b:SetPoint("TOP", p, "TOP", 92, -55)
+        if b.SetParent then b:SetParent(p) end
+        b:ClearAllPoints()
+        local h, ha = _G.CharacterHeadSlot, _G.CharacterHandsSlot
+        if h and ha and h.IsShown and h:IsShown() and ha.IsShown and ha:IsShown() then
+            b:SetPoint("BOTTOM", h, "TOPRIGHT", 60, 8)
+        else
+            b:SetPoint("TOP", p, "TOP", 92, -55)
+        end
         -- 装等行可能比本函数晚一帧画出来：下一帧再贴一次（只补一次）
         if not af and not GA._retry and C_Timer and C_Timer.After then
             GA._retry = true
             C_Timer.After(0, function() GA._retry = nil; if rawget(ns.ItemLevel or {}, "avgFrame") then pcall(GA.UpdatePanel) end end)
         end
     end
-    b:Show()
 end
 
 -- 副本组队「求组」列表一行（DungeonChat.lua 画完一行调 ns.GearApplyRow → 这里）：组人消息「申请」/「私聊」旁加「附装备」

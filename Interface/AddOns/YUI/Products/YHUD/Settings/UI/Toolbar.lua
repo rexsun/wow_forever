@@ -27,7 +27,6 @@ local function ToolbarIcon(name)
     if name == 'raid-portal' then return YUI.Assets:Product('yhud', 'gui\\raid-portal.png') end
     return GUI:GetUIIcon(name == 'cooldown' and 'timer' or name, 16)
 end
-local BADGE_GAP = 5
 
 local function StyleToolbarAction(button, kind)
     local refresh = button.RefreshTheme
@@ -155,11 +154,13 @@ function UI:ShowToolbarNotice()
     local notice = self.toolbarNotice
     if not notice then
         notice = GUI:CreateFrame(self.toolbar, {width=320, height=28, mouse=false})
-        notice:SetPoint('TOPRIGHT', self.toolbar, 'BOTTOMRIGHT', -12, -10)
         notice.label = GUI:CreateText(notice, T('coming_soon'), 'font.size.md', 'color.text.primary', 'RIGHT')
         notice.label:SetAllPoints(notice)
         self.toolbarNotice = notice
     end
+    notice:ClearAllPoints()
+    if self.toolbarAtBottom then notice:SetPoint('BOTTOMRIGHT', self.toolbar, 'TOPRIGHT', -12, 10)
+    else notice:SetPoint('TOPRIGHT', self.toolbar, 'BOTTOMRIGHT', -12, -10) end
     notice:SetAlpha(1)
     notice:Show()
     GUI:Animate(notice, {
@@ -219,6 +220,135 @@ end
 
 function UI:HideGlobalSettings()
     if self.globalSettingsPanel then self.globalSettingsPanel:Hide() end
+end
+
+function UI:HideToolbarPopups()
+    self:HideSchemePicker()
+    self:HideSpecializationPicker()
+    self:HideGlobalSettings()
+    self:HideToolbarNotice()
+    if self.recommendedLibrary then self.recommendedLibrary:Hide() end
+    if Settings.SoundCenter and Settings.SoundCenter.CloseDesignerWindow then Settings.SoundCenter:CloseDesignerWindow() end
+    HideTip()
+end
+
+local function RefreshModeScale(self)
+    local tabs = self.modeSwitcher
+    if not tabs then return end
+    -- 页签和开关始终继承面板缩放，只有物理像素发生变化时才重绘指示线。
+    local effective = tabs:GetEffectiveScale()
+    if tabs.indicatorScale ~= effective or tabs.indicatorPixel ~= GUI.mult then
+        tabs.indicatorScale, tabs.indicatorPixel = effective, GUI.mult
+        tabs:RefreshTheme()
+    end
+end
+
+function UI:UpdateToolbarDock()
+    if not self.toolbar then return end
+    local bottom = self.designerMode == 'battleground'
+    if bottom ~= self.toolbarAtBottom or self.toolbarResetPending or (self.modeSwitcher and self.toolbar:GetHeight() ~= 120) then
+        self:LayoutToolbar()
+    else
+        RefreshModeScale(self)
+    end
+end
+
+local function StopDock(bar, finish)
+    if bar.dockMotion then
+        bar.dockMotion:Stop(finish)
+        bar.dockMotion, bar.dockBottom = nil, nil
+    end
+end
+
+local function SlideDock(bar, x, y, oldScale)
+    local tx, ty = bar:GetCenter()
+    if not tx or not ty then return end
+    local ratio = oldScale / bar:GetScale()
+    local dx, dy = x * ratio - tx, y * ratio - ty
+    if math.abs(dx) < 1 and math.abs(dy) < 1 then return end
+    -- 其他设置面板按终点避让工具条，不能拿滑动中的坐标计算可用高度。
+    local bottom = bar:GetBottom()
+    local motion = GUI:PlayControlMotion(bar, 'toolbar-dock', {
+        duration = .24, easing = 'sineInOut',
+        effects = { { type = 'translation', fromX = dx, fromY = dy } },
+        onFinished = function(handle)
+            if bar.dockMotion == handle then bar.dockMotion, bar.dockBottom = nil, nil end
+        end,
+    })
+    if motion and motion:IsPlaying() then bar.dockMotion, bar.dockBottom = motion, bottom end
+end
+
+-- 快速反向时从当前画面继续，记录拖动位置前先把旧动画落回真实锚点。
+local function LayoutDock(self, bar, bottom, width, height, scale)
+    local reset = self.toolbarResetPending
+    local changed = bottom ~= self.toolbarAtBottom or reset
+    local x, y, oldScale
+    if changed and not reset and self.toolbarAtBottom ~= nil and self.active and bar:IsShown()
+        and GUI.PlayControlMotion and bar.GetCenter then
+        x, y = bar:GetCenter()
+        oldScale = bar:GetScale()
+    end
+    StopDock(bar, true)
+    if reset then
+        self.toolbarTopPoint, self.toolbarBottomPoint, self.toolbarResetPending = nil, nil, nil
+    end
+    if changed then
+        if bar.dragging then bar:StopMovingOrSizing(); bar.dragging=nil end
+        if not reset and self.toolbarAtBottom ~= nil then
+            if bottom then self.toolbarTopPoint = {bar:GetPoint(1)}
+            else self.toolbarBottomPoint = {bar:GetPoint(1)} end
+        end
+        self.toolbarAtBottom = bottom
+        bar:ClearAllPoints()
+    end
+    if bar:GetWidth() ~= width or bar:GetHeight() ~= height then bar:SetSize(width, height) end
+    if bar:GetScale() ~= scale then bar:SetScale(scale) end
+    if changed then
+        local point = self.toolbarTopPoint
+        if bottom then point = self.toolbarBottomPoint end
+        if point and point[1] then bar:SetPoint(point[1], point[2], point[3], point[4], point[5])
+        elseif bottom then bar:SetPoint('BOTTOM', UIParent, 'BOTTOM', 0, 16)
+        else bar:SetPoint('TOP', UIParent, 'TOP', 0, -16) end
+        if x and y then SlideDock(bar, x, y, oldScale) end
+        self.spellAlertPreviewButton:SetDisabled(bottom or self.monitorSwitchesBlocked == true)
+        for _,button in ipairs({self.profileDropdown, self.viewSpecButton}) do
+            local arrow = button.directionGlyph
+            if arrow and arrow.icon then arrow.icon:SetTexCoord(0, 1, bottom and 1 or 0, bottom and 0 or 1) end
+        end
+    end
+    RefreshModeScale(self)
+end
+
+function UI:AnchorToolbarPopup(panel, anchor, gap)
+    -- 重排时沿用打开菜单的按钮和间距，保留滚动位置与当前选择。
+    if anchor then
+        panel.toolbarAnchor, panel.toolbarGap = anchor, gap
+    else
+        if not panel or not panel:IsShown() or not panel.toolbarAnchor then return end
+        anchor, gap = panel.toolbarAnchor, panel.toolbarGap
+    end
+    local bar, height = self.toolbar, UIParent:GetHeight()
+    StopDock(bar, true)
+    local scale = bar:GetScale()
+    panel:ClearAllPoints()
+    -- 菜单相对整块工具栏展开，拖动或矮屏时在能放下的一侧等比缩放。
+    local top = bar.GetTop and bar:GetTop()
+    top = top and top * scale or (self.toolbarAtBottom and (bar:GetHeight() + 16) * scale or height - 16 * scale)
+    local room, below = height - top - 12, top - bar:GetHeight() * scale - 12
+    local needed = (panel:GetHeight() + gap) * scale
+    local above = (self.toolbarAtBottom and room >= needed) or (below < needed and room > below)
+    scale = math.min(scale, math.max(1, above and room or below) / (panel:GetHeight() + gap))
+    if panel:GetScale() ~= scale then panel:SetScale(scale) end
+    local left, barLeft = anchor.GetLeft and anchor:GetLeft(), bar.GetLeft and bar:GetLeft()
+    local x = left and barLeft and (left - barLeft) * bar:GetScale() / panel:GetScale() or 0
+    if above then panel:SetPoint('BOTTOMLEFT', bar, 'TOPLEFT', x, gap)
+    else panel:SetPoint('TOPLEFT', bar, 'BOTTOMLEFT', x, -gap) end
+end
+
+local function DirectionGlyph(button)
+    button.directionGlyph = GUI:CreateGlyph(button,{glyph='dropdownDown',size=12,colorKey='color.text.secondary'})
+    button.directionGlyph:SetPoint('RIGHT',-8,0)
+    if UI.toolbarAtBottom and button.directionGlyph.icon then button.directionGlyph.icon:SetTexCoord(0,1,1,0) end
 end
 
 function UI:ToggleGlobalSettings()
@@ -299,8 +429,8 @@ function UI:ToggleGlobalSettings()
         end)
         HUD.GlobalSettings:Bind('toolbar',panel)
     end
-    panel:ClearAllPoints(); panel:SetPoint('TOPLEFT',self.globalSettingsButton,'BOTTOMLEFT',0,-8)
-    panel:SetScale(math.min(self.toolbar:GetScale(),(UIParent:GetHeight()-32)/panel:GetHeight())); panel:Show()
+    self:AnchorToolbarPopup(panel,self.globalSettingsButton,8)
+    panel:Show()
 end
 
 local function EnsureSchemePickerRow(self, picker, index)
@@ -360,6 +490,7 @@ function UI:ToggleSchemePicker()
         picker = GUI:CreatePanel(UIParent, {width=396,height=266,surface='color.surface.popup',border='color.popup.border',shadow=true})
         self.schemePicker = picker; picker.pool = {}
         picker:SetFrameStrata('FULLSCREEN_DIALOG'); picker:SetFrameLevel(660); picker:EnableMouse(true)
+        picker:SetClampedToScreen(true)
         Text(picker,T('name'),'color.text.secondary'):SetPoint('TOPLEFT',18,-12)
         Text(picker,T('scope'),'color.text.secondary'):SetPoint('TOPLEFT',242,-12)
         picker.scroll = GUI:CreateScrollFrame(picker,{template='UIPanelScrollFrameTemplate',width=368,height=248,childWidth=360,childHeight=248})
@@ -390,9 +521,9 @@ function UI:ToggleSchemePicker()
             if not frame:IsMouseOver() and not self.profileDropdown:IsMouseOver() then frame:Hide() end
         end)
     end
-    picker:ClearAllPoints(); picker:SetPoint('TOPLEFT',self.profileDropdown,'BOTTOMLEFT',0,-5)
-    picker:SetScale(self.toolbar:GetScale()); picker:Show(); picker:RegisterEvent('GLOBAL_MOUSE_DOWN')
+    picker:Show(); picker:RegisterEvent('GLOBAL_MOUSE_DOWN')
     self:RefreshSchemePicker()
+    self:AnchorToolbarPopup(picker,self.profileDropdown,5)
     picker.highlight=1
     for i,row in ipairs(picker.rows) do if row.id==self.profileDropdown:GetValue() then picker.highlight=i break end end
     picker.scroll:SetVerticalScroll(math.max(0,math.min((picker.highlight-1)*36,#picker.rows*36-picker.viewportHeight)))
@@ -416,30 +547,38 @@ function UI:RefreshToolbarContext()
     self.toolbarWarningText=warning
     self:RefreshSchemePicker()
     self:RefreshSpellAlertPreview()
+    if self.RefreshMonitorModules then self:RefreshMonitorModules() end
 end
 
 function UI:LayoutToolbar()
     local bar=self.toolbar; if not bar then return end
+    local bottom=self.designerMode=='battleground'
+    local hasModules=self.modeSwitcher ~= nil
     local available=UIParent:GetWidth()-40
+    local pixel=GUI.mult or 1
+    local previous=bar.dockLayout
     local actions={self.globalSettingsButton,self.globalSoundButton,self.libraryButton,self.layoutButton,self.blizzardCooldownButton}
     if self.raidSettingsButton then table.insert(actions, 3, self.raidSettingsButton) end
     local actionWidths,actionsWidth={},12
     for index,control in ipairs(actions) do
         local contentInsets=control==self.globalSettingsButton and 42 or 38
-        if control==self.raidSettingsButton and control.newFeatureBadge then
-            local extra=BADGE_GAP+control.newFeatureBadge:GetWidth()
-            contentInsets=contentInsets+extra
-            if control.gui2TextRightPadding~=8+extra then
-                control.gui2TextRightPadding=8+extra
-                control:SetText(HUD:T("designer.raid.mode"))
-            end
-        end
         actionWidths[index]=math.max(96,control.text:GetStringWidth()+contentInsets)
+        if previous and previous[index]~=actionWidths[index] then previous=nil end
         actionsWidth=actionsWidth+actionWidths[index]+8
     end
     local manageWidth=math.max(80,self.configSetManagerButton.text:GetStringWidth()+12)
     local saveWidth=math.max(124,self.finishButton.text:GetStringWidth()+16)
     local cancelWidth=math.max(60,self.cancelButton.text:GetStringWidth()+12)
+    -- 切换停靠位置不改变三行的顺序和宽度。合并成对的分辨率、缩放通知。
+    local height,scale=UIParent:GetHeight(),UIParent:GetEffectiveScale()
+    if previous and previous.bottom==bottom and previous.hasModules==hasModules and not self.toolbarResetPending
+        and #previous==#actions and previous.available==available and previous.height==height
+        and previous.scale==scale and previous.pixel==pixel and previous.manage==manageWidth
+        and previous.save==saveWidth and previous.cancel==cancelWidth then return end
+    actionWidths.available,actionWidths.height,actionWidths.scale,actionWidths.pixel=available,height,scale,pixel
+    actionWidths.manage,actionWidths.save,actionWidths.cancel=manageWidth,saveWidth,cancelWidth
+    actionWidths.bottom,actionWidths.hasModules=bottom,hasModules
+    bar.dockLayout=actionWidths
     local profileX=180+manageWidth+8
     local specX=profileX+188
     local warningX=specX+232
@@ -448,9 +587,7 @@ function UI:LayoutToolbar()
     local extraTool=self.otherMonitorsButton and (28+toolGap) or 0
     local width=math.max(940,actionsWidth+rightWidth+extraTool+36,warningX+20+32+rightWidth+8)
     local rightX=width-rightWidth-8
-    bar:SetSize(width,80); bar:SetScale(math.min(1,available/width))
-    -- Include the separately anchored mode tabs in the screen boundary.
-    bar:SetClampRectInsets(0,0,0,-40/bar:GetScale())
+    LayoutDock(self,bar,bottom,width,hasModules and 120 or 80,math.min(1,available/width))
     local function Place(control,x,y,w)
         control:ClearAllPoints(); control:SetPoint('TOPLEFT',bar,'TOPLEFT',x,y)
         if w then control:SetWidth(w) end
@@ -468,14 +605,20 @@ function UI:LayoutToolbar()
         x=x+actionWidth+8
     end
     if self.otherMonitorsButton then Place(self.otherMonitorsButton,rightX-extraTool,-44,28) end
-    Place(self.spellAlertPreviewButton,rightX,-44,28); Place(self.backgroundButton,rightX+28+toolGap,-44,28)
+    Place(self.spellAlertPreviewButton,rightX,-44,28)
+    Place(self.backgroundButton,rightX+28+toolGap,-44,28)
     Place(self.gridButton,rightX+56+toolGap*2,-44,56); Place(self.creditsButton,rightX+112+toolGap*3,-44,28)
     Place(self.tutorialButton,rightX+rightWidth-28,-44,28)
     for _,control in ipairs({self.configSetManagerButton,self.globalSettingsButton,self.profileDropdown,self.viewSpecButton,self.globalSoundButton,self.libraryButton,self.layoutButton,self.blizzardCooldownButton,self.finishButton,self.cancelButton,self.spellAlertPreviewButton,self.backgroundButton,self.gridButton,self.creditsButton,self.tutorialButton}) do control:SetHeight(28) end
-    local pixel=GUI.mult or 1
-    local line=self.toolbarDividers[1]; line:ClearAllPoints(); line:SetPoint('TOPLEFT',bar,'TOPLEFT',168,-8); line:SetSize(pixel,28)
-    line=self.toolbarDividers[2]; line:ClearAllPoints(); line:SetPoint('TOPLEFT',bar,'TOPLEFT',1,-40); line:SetSize(width-2,pixel)
-    line=self.toolbarDividers[3]; line:ClearAllPoints(); line:SetPoint('TOPLEFT',bar,'TOPLEFT',rightX-extraTool-16,-44); line:SetSize(pixel,28)
+    local line=self.toolbarDividers[1]; Place(line,168,-8); line:SetSize(pixel,28)
+    line=self.toolbarDividers[2]; Place(line,1,-40); line:SetSize(width-2,pixel)
+    line=self.toolbarDividers[3]; Place(line,rightX-extraTool-16,-44); line:SetSize(pixel,28)
+    line=self.toolbarDividers[4]
+    line:SetShown(hasModules)
+    if hasModules then Place(line,1,-80); line:SetSize(width-2,pixel) end
+    self:AnchorToolbarPopup(self.schemePicker)
+    self:AnchorToolbarPopup(self.specializationPicker)
+    self:AnchorToolbarPopup(self.globalSettingsPanel)
     self:RefreshToolbarView()
     self:RefreshSpellAlertPreview()
     if self.SizeRaidEditor then self:SizeRaidEditor() end
@@ -484,11 +627,22 @@ end
 function UI:CreateDesignerToolbar()
     if self.toolbar then return end
     local bar=GUI:CreatePanel(UIParent,{name='YUI_YHUD_DesignerToolbar',width=1280,height=96,surface='color.surface.popup',border='color.popup.border',shadow=true})
+    local refresh=bar.RefreshTheme
+    function bar:RefreshTheme()
+        -- 两处停靠共用不透明底板，避免动作条透出。
+        local r,g,b=GUI:GetColor('color.surface.popup')
+        self.gui2Surface={r,g,b,1}
+        refresh(self)
+    end
+    bar:RefreshTheme()
+    bar:SetClampRectInsets(0, 0, 0, 0)
+    self.toolbarAtBottom=nil
     self.toolbar=bar; bar:SetPoint('TOP',UIParent,'TOP',0,-16); bar:SetFrameStrata('FULLSCREEN_DIALOG'); bar:SetFrameLevel(500); bar:EnableMouse(true); bar:Hide()
     bar:SetMovable(true); bar:SetClampedToScreen(true); bar:RegisterForDrag('LeftButton')
     bar:SetScript('OnDragStart',function(frame)
         if not self.active or self.busyKind then return end
-        self:HideSchemePicker(); self:HideSpecializationPicker(); self:HideGlobalSettings(); HideTip()
+        StopDock(frame, false)
+        self:HideToolbarPopups()
         frame.dragging=true; frame:StartMoving()
     end)
     bar:SetScript('OnDragStop',function(frame)
@@ -521,7 +675,7 @@ function UI:CreateDesignerToolbar()
     dropdown.gui2HoverTextColorKey='color.text.primary'
     dropdown:RefreshTheme()
     dropdown.text:ClearAllPoints(); dropdown.text:SetPoint('LEFT',12,0); dropdown.text:SetPoint('RIGHT',-28,0); dropdown.text:SetJustifyH('LEFT')
-    GUI:CreateGlyph(dropdown,{glyph='dropdownDown',size=12,colorKey='color.text.secondary'}):SetPoint('RIGHT',-8,0)
+    DirectionGlyph(dropdown)
     function dropdown:GetValue() return self.value end
     function dropdown:SetValue(value)
         -- Inspector selection refreshes write the current scheme again. Catalog
@@ -536,7 +690,7 @@ function UI:CreateDesignerToolbar()
     end); dropdown:HookScript('OnLeave',HideTip)
     self.viewSpecButton=GUI.Form:CreateButton(bar,{text='-',width=168,height=32,icon=134400,iconSize=20,preserveIconColor=true,contentAlign='left',onClick=function() self:HideSchemePicker(); self:HideGlobalSettings(); self:ToggleSpecializationPicker() end})
     self.viewSpecButton.gui2TextRightPadding=28
-    GUI:CreateGlyph(self.viewSpecButton,{glyph='dropdownDown',size=12,colorKey='color.text.secondary'}):SetPoint('RIGHT',-8,0)
+    DirectionGlyph(self.viewSpecButton)
     self.globalSoundButton=Button(T('sound'),function()
         self:HideSchemePicker(); self:HideSpecializationPicker(); self:HideGlobalSettings()
         if self.recommendedLibrary then self.recommendedLibrary:Hide() end
@@ -557,19 +711,19 @@ function UI:CreateDesignerToolbar()
         if Settings.SoundCenter then Settings.SoundCenter:OpenFromDesigner() end
     end,nil,'sound')
     if HUD.RaidSettings and self.OpenRaidSettings then
-        local button = Button(HUD:T("designer.raid.mode"), function() self:OpenRaidSettings() end, nil, 'raid-portal')
+        local button = Button(T('raid_settings'), function() self:OpenRaidSettings() end, nil, 'raid-portal')
         self.raidSettingsButton = button
         StyleToolbarAction(button, 'tool')
-        if GUI.Data and GUI.Data.CreateNewFeatureBadge then
-            local contour = YUI.Assets and YUI.Assets:Product("yhud", "gui\\bar-corners\\mask-8-15.tga")
-            local badge = GUI.Data:CreateNewFeatureBadge(button, HUD:T("designer.raid.new"), contour)
-            if badge then
-                button.newFeatureBadge = badge
-                badge:SetPoint("LEFT", button.text, "RIGHT", BADGE_GAP, 1)
-            end
-        end
     end
-    self.libraryButton=Button(T('library'),function() self:HideSchemePicker(); self:HideGlobalSettings(); self:ToggleRecommendedLibrary() end,nil,'library')
+    self.libraryButton=Button(T('library'),function()
+        self:HideSchemePicker(); self:HideGlobalSettings(); self:ToggleRecommendedLibrary()
+        local library = self.recommendedLibrary
+        if self.toolbarAtBottom and library and library:IsShown() then
+            library:ClearAllPoints()
+            library:SetPoint('BOTTOM',self.toolbar,'TOP',0,10)
+            library:SetClampedToScreen(true)
+        end
+    end,nil,'library')
     self.layoutButton=Button(T('anchors'),function() self:HideGlobalSettings(); self:OpenLayoutMode() end,nil,'anchors')
     self.blizzardCooldownButton=Button(T('blizzard'),function() self:HideGlobalSettings(); self:OpenBlizzardCooldownSettings() end,nil,'cooldown')
     self.finishButton=Button(YUI.Locale:Get('Core')['common.save_and_exit'],function() self:SaveAndClose() end,'success')
@@ -588,7 +742,12 @@ function UI:CreateDesignerToolbar()
     end
     if HUD.RaidSettings and self.ToggleOtherMonitors then
         self.otherMonitorsButton=Utility('eye',function()
-            if HUD.GuardRaidCall then HUD:GuardRaidCall(self.ToggleOtherMonitors,self)
+            if self.designerMode == 'battleground' then
+                if self.busyKind or self.designOperation then return end
+                HUD:SetConsolePreference('showOtherMonitors', not HUD:GetConsolePreference('showOtherMonitors'))
+                self.otherMonitorsButton:SetSelected(HUD:GetConsolePreference('showOtherMonitors') == true)
+                self:RefreshBattlegroundPreview()
+            elseif HUD.GuardRaidCall then HUD:GuardRaidCall(self.ToggleOtherMonitors,self)
             else self:ToggleOtherMonitors() end
         end,function()
             local enabled=HUD:GetConsolePreference("showOtherMonitors")==true
@@ -597,7 +756,9 @@ function UI:CreateDesignerToolbar()
         self.otherMonitorsButton:Hide()
     end
     self.spellAlertPreviewButton=Utility('spell-alert',function()
-        if self.designerMode == "raid" then self:ToggleRaidAnimation() else self:ToggleSpellAlertPreview() end
+        if self.designerMode == "battleground" then return end
+        if self.designerMode == "raid" then self:ToggleRaidAnimation()
+        else self:ToggleSpellAlertPreview() end
     end,function()
         if self.designerMode == "raid" then
             return HUD:T(self.raidAnimating and "designer.raid.pause" or "designer.raid.animate")
@@ -624,29 +785,24 @@ function UI:CreateDesignerToolbar()
     StyleToolbarAction(self.finishButton,'save')
     StyleToolbarAction(self.cancelButton,'cancel')
     self.toolbarDividers={}
-    for i=1,3 do local line=GUI:CreateTexture(bar,nil,'ARTWORK'); GUI:SetTexturePaintKey(line,'color.border.subtle'); self.toolbarDividers[i]=line end
+    for i=1,4 do local line=GUI:CreateTexture(bar,nil,'ARTWORK'); GUI:SetTexturePaintKey(line,'color.border.subtle'); self.toolbarDividers[i]=line end
     bar:SetScript('OnShow',function()
-        if self.toolbarResetPending then
-            bar:ClearAllPoints(); bar:SetPoint('TOP',UIParent,'TOP',0,-16)
-            self.toolbarResetPending=nil
-        end
         self:LayoutToolbar(); self:RefreshToolbarContext()
         YUI.Event:On('DISPLAY_SIZE_CHANGED','LayoutToolbar',self)
         YUI.Event:On('UI_SCALE_CHANGED','LayoutToolbar',self)
         YUI.Event:On('YUI_CONFIG_SETS_CHANGED','RefreshToolbarContext',self)
     end)
     bar:SetScript('OnHide',function()
+        StopDock(bar, true)
+        bar.dockLayout=nil
         self:HideSpellAlertPreview()
         local preferences=self:GetToolbarViewPreferences()
-        if not self.raidFullPreview then preferences.background,preferences.gridDensity=true,0 end
+        if not self.raidFullPreview and not self.battlegroundLayoutActive then
+            preferences.background,preferences.gridDensity=true,0
+        end
         self:RefreshToolbarView()
-        self:HideToolbarNotice()
-        HideTip()
         if bar.dragging then bar:StopMovingOrSizing(); bar.dragging=nil end
-        self:HideSchemePicker()
-        self:HideGlobalSettings()
-        if self.recommendedLibrary then self.recommendedLibrary:Hide() end
-        if Settings.SoundCenter and Settings.SoundCenter.CloseDesignerWindow then Settings.SoundCenter:CloseDesignerWindow() end
+        self:HideToolbarPopups()
         YUI.Event:Off('DISPLAY_SIZE_CHANGED','LayoutToolbar',self); YUI.Event:Off('UI_SCALE_CHANGED','LayoutToolbar',self); YUI.Event:Off('YUI_CONFIG_SETS_CHANGED','RefreshToolbarContext',self)
     end)
     self:LayoutToolbar()

@@ -85,6 +85,34 @@ local function RecordLifecycleDiagnostic(name, detail)
     end
 end
 
+-- 角色偏好独立于套件产品开关、专精和设计草稿。
+function YHUD:IsClassMonitorEnabled()
+    return not self.GetConsolePreference
+        or self:GetConsolePreference("classMonitorEnabled") ~= false
+end
+
+function YHUD:IsMonitorRuntimeActive()
+    return self.monitorRuntimeActive == true
+end
+
+local function ClassRuntimeSuspended(self)
+    return not self:IsClassMonitorEnabled() or self.runtimeBlocked
+        or (self.monitorRuntimeActive and self.startupRecoveryPending
+            and not self.startupActivating and not self.runtimeMode)
+end
+
+local function CallBattleground(method)
+    local bg = YHUD.Battleground
+    local callback = bg and bg[method]
+    if type(callback) ~= "function" then return end
+    local ok, result, code = pcall(callback, bg)
+    if not ok or (not result and code ~= nil) then
+        RecordLifecycleDiagnostic("battleground-" .. method, ok and code or result)
+        -- 启动或刷新中途失败也要交还原生显示和已绑定的监听。
+        if method ~= "Stop" and bg.Stop then pcall(bg.Stop, bg) end
+    end
+end
+
 local function GetCachedLifecycleRuntimeProfile(canonical, specKey)
     local revision = tonumber(YHUD.runtimeProfileRevision) or 0
     if YHUD._runtimeProfile
@@ -210,7 +238,8 @@ function YHUD:CancelStartupRecoveryTimer()
 end
 
 function YHUD:ScheduleStartupRecovery(reason, reset)
-    if not self:IsEnabled() or self.runtimeMode ~= nil then return false end
+    if not self:IsEnabled() or self.runtimeMode ~= nil
+        or not self:IsClassMonitorEnabled() then return false end
     if self.startupRetryTimer then return true end
     if reset == true or type(self.startupRetryIndex) ~= "number" then
         self.startupRetryIndex = 1
@@ -236,7 +265,7 @@ function YHUD:ScheduleStartupRecovery(reason, reset)
 end
 
 function YHUD:RequestStartupRecovery(reason)
-    if not self:IsEnabled() then return false end
+    if not self:IsEnabled() or not self:IsClassMonitorEnabled() then return false end
     if self.runtimeMode ~= nil then
         return self:RequestContextRefresh(reason or "startup-recovery")
     end
@@ -441,7 +470,7 @@ function YHUD:Initialize()
     self:LoadConsolePreferences()
     if self.RaidContext then self:GuardRaidCall(self.RaidContext.RegisterProvider, self.RaidContext) end
     if self.BlizzardSettings and self.BlizzardSettings.Initialize then
-        self.BlizzardSettings:Initialize(db and db.enabled == true)
+        self.BlizzardSettings:Initialize(db and db.enabled == true and self:IsClassMonitorEnabled())
     end
     if self.ConfigSets then
         self.ConfigSets:RegisterProvider()
@@ -450,7 +479,35 @@ function YHUD:Initialize()
     return true
 end
 
+local function RefreshSkyriding(self, profile)
+    local sky = self.Skyriding
+    if sky and sky.active and sky.ApplySettings then
+        local ok, err = pcall(sky.ApplySettings, sky, profile)
+        if not ok and sky.HandleRuntimeFailure then
+            sky:HandleRuntimeFailure("settings-refresh", err)
+        end
+    end
+end
+
+local function RefreshIndependentMonitors(self, profile)
+    if not self.monitorRuntimeActive then return end
+    if profile and self.LayoutBridge and self.LayoutBridge.SyncRaidAnchors then
+        self.LayoutBridge:SyncRaidAnchors(profile)
+    end
+    if self.RaidContext and self.RaidContext.active then
+        self:GuardRaidCall(self.RaidContext.RefreshSettings, self.RaidContext)
+    end
+    CallBattleground("Refresh")
+end
+
 function YHUD:Refresh(reason, preparedCanonical, preparedSpecKey, stageStats)
+    if ClassRuntimeSuspended(self) then
+        if not self.monitorRuntimeActive then return true end
+        local profile = self:GetConfigProfile()
+        RefreshSkyriding(self, profile)
+        RefreshIndependentMonitors(self, profile)
+        return true
+    end
     local specKey = preparedSpecKey or self:GetCurrentSpecKey()
     local canonical = preparedCanonical or self:GetConfigProfile()
     if not canonical then return false end
@@ -487,20 +544,7 @@ function YHUD:Refresh(reason, preparedCanonical, preparedSpecKey, stageStats)
         self.View:ApplyConfig(profile)
         RecordStageElapsed(stageStats, "viewMS", startedAt)
     end
-    if self.Skyriding and self.Skyriding.active
-        and self.Skyriding.ApplySettings then
-        local ok, err = pcall(
-            self.Skyriding.ApplySettings,
-            self.Skyriding,
-            profile
-        )
-        if not ok and self.Skyriding.HandleRuntimeFailure then
-            self.Skyriding:HandleRuntimeFailure(
-                "settings-refresh",
-                err
-            )
-        end
-    end
+    if reason ~= "enable" then RefreshSkyriding(self, profile) end
     if self.LayoutBridge and self.View and self.View.active then
         local startedAt = stageStats and ProfileNowMS()
         self.LayoutBridge:Sync(profile)
@@ -517,9 +561,7 @@ function YHUD:Refresh(reason, preparedCanonical, preparedSpecKey, stageStats)
         self.Sources:Refresh(reason or "yhud-refresh", true)
         RecordStageElapsed(stageStats, "sourcesMS", startedAt)
     end
-    if self.RaidContext and self.RaidContext.active then
-        self:GuardRaidCall(self.RaidContext.RefreshSettings, self.RaidContext)
-    end
+    if reason ~= "enable" then RefreshIndependentMonitors(self) end
     return true
 end
 
@@ -536,6 +578,9 @@ function YHUD:CancelPendingContextRefresh()
 end
 
 function YHUD:RequestContextRefresh(reason, options)
+    if ClassRuntimeSuspended(self) then
+        return self:Refresh(reason)
+    end
     options = type(options) == "table" and options or {}
     local immediate = options.immediate == true
     if immediate then
@@ -597,7 +642,7 @@ end
 function YHUD:RunPendingContextRefresh()
     self.pendingContextTimer = nil
     local immediate = self.pendingContextImmediate == true
-    if not self:IsEnabled() then
+    if not self:IsEnabled() or ClassRuntimeSuspended(self) then
         self.pendingContextReason = nil
         self.pendingContextCombat = false
         self.pendingContextCatalogMaterialized = nil
@@ -828,6 +873,7 @@ local function FinishEnableTrace(trace, record, detail)
 end
 
 function YHUD:ActivateLifecycleRuntime(specKey, resourceOnly)
+    if not self:IsClassMonitorEnabled() then return false, "disabled" end
     local canonical = self:GetConfigProfile()
     if not canonical then return nil, "profile-unavailable" end
     local stageTrace, stageRecord
@@ -927,7 +973,7 @@ function YHUD:ActivateLifecycleRuntime(specKey, resourceOnly)
         BeginEnableTrace("YHUD:Enable:Skyriding")
     local skyridingReady = true
     local skyridingCode
-    if self.Skyriding then
+    if self.Skyriding and not self.Skyriding.active then
         skyridingReady, skyridingCode = self.Skyriding:Enable(profile)
     end
     if skyridingReady == nil then
@@ -957,7 +1003,6 @@ function YHUD:ActivateLifecycleRuntime(specKey, resourceOnly)
         return nil, refreshCode
     end
     self.runtimeMode = resourceOnly and "resource-only" or "full"
-    if self.RaidContext then self:GuardRaidCall(self.RaidContext.Enable, self.RaidContext) end
     self.startupState = "active"
     self.startupRecoveryPending = false
     self.startupPendingReason = nil
@@ -973,7 +1018,7 @@ function YHUD:ActivateLifecycleRuntime(specKey, resourceOnly)
 end
 
 function YHUD:TryActivateRuntime(reason)
-    if not self:IsEnabled() then return false, "disabled" end
+    if not self:IsEnabled() or not self:IsClassMonitorEnabled() then return false, "disabled" end
     if self.runtimeMode ~= nil then return true, self.runtimeMode end
     if self.startupActivating == true then return false, "activating" end
 
@@ -1060,8 +1105,7 @@ function YHUD:TryActivateRuntime(reason)
     return nil, code
 end
 
-function YHUD:OnLifecycleEnable()
-    if self.LevelDisplay then self.LevelDisplay:Enable() end
+local function StartClassRuntime(self)
     if self.runtimeMode ~= nil and self.startupState == "active" then
         return true
     end
@@ -1070,6 +1114,7 @@ function YHUD:OnLifecycleEnable()
         return true
     end
 
+    if self.LevelDisplay then self.LevelDisplay:Enable() end
     self.startupGeneration = (tonumber(self.startupGeneration) or 0) + 1
     self:CancelStartupRecoveryTimer()
     self.startupWorldReady = IsWorldReady()
@@ -1086,7 +1131,52 @@ function YHUD:OnLifecycleEnable()
     return true, code
 end
 
-function YHUD:OnLifecycleDisable(keepConflict)
+local function OpenGlobalMovers()
+    YHUD.LayoutBridge:BeginGlobalLayout()
+end
+
+local function CloseGlobalMovers()
+    local bridge = YHUD.LayoutBridge
+    local raid, bg = bridge:EndGlobalLayout()
+    if raid then
+        bridge:SyncRaidAnchors(YHUD:GetConfigProfile())
+        if YHUD.RaidContext and YHUD.RaidContext.active then
+            YHUD:GuardRaidCall(YHUD.RaidContext.RefreshSettings, YHUD.RaidContext)
+        end
+    end
+    if bg then CallBattleground("Refresh") end
+end
+
+function YHUD:OnLifecycleEnable()
+    local enabled = self:IsClassMonitorEnabled()
+    local ok, code = true
+    if enabled then
+        ok, code = StartClassRuntime(self)
+        if not ok then return ok, code end
+    end
+    if self.monitorRuntimeActive then return true, code end
+    self.monitorRuntimeActive = true
+    if YUI.IsForever and self.LayoutBridge and self.LayoutBridge.BeginGlobalLayout and YUI.Event then
+        YUI.Event:On("YUI_LAYOUT_EDIT_MODE_OPENED", OpenGlobalMovers, self.LayoutBridge, { moduleId = self.PRODUCT_ID })
+        YUI.Event:On("YUI_LAYOUT_EDIT_MODE_CLOSED", CloseGlobalMovers, self.LayoutBridge, { moduleId = self.PRODUCT_ID })
+    end
+    -- 专精或 CDM 未就绪时，独立模块仍可使用已保存的公共配置。
+    if not self.runtimeMode then
+        local profile = self:GetConfigProfile()
+        if self.Skyriding and not self.Skyriding.active and (not enabled or (profile and profile.skyriding)) then
+            local ready, err = self.Skyriding:Enable(profile)
+            if ready == nil then RecordLifecycleDiagnostic("skyriding-enable", err) end
+        end
+        if self.LayoutBridge and self.LayoutBridge.SyncRaidAnchors then
+            self.LayoutBridge:SyncRaidAnchors(profile)
+        end
+    end
+    if self.RaidContext then self:GuardRaidCall(self.RaidContext.Enable, self.RaidContext) end
+    CallBattleground("Start")
+    return true, code
+end
+
+local function StopClassRuntime(self, classOnly)
     if self.LevelDisplay then self.LevelDisplay:Disable() end
     self.startupGeneration = (tonumber(self.startupGeneration) or 0) + 1
     self:CancelStartupRecoveryTimer()
@@ -1094,12 +1184,6 @@ function YHUD:OnLifecycleDisable(keepConflict)
     UnregisterInitialSpecializationRecovery()
     if self.KeybindText then self.KeybindText:Disable() end
     if self.KeybindResolver then self.KeybindResolver:Disable() end
-    if self.DesignerUI and self.DesignerUI.active then
-        self.DesignerUI:ForceClose("designer-product-disabled")
-    end
-    if self.RaidPanel and self.GuardRaidCall then self:GuardRaidCall(self.RaidPanel.Close, self.RaidPanel) end
-    if self.RaidContext then self:GuardRaidCall(self.RaidContext.Stop, self.RaidContext) end
-    if self.Skyriding then self.Skyriding:Disable() end
     if self.NativeBridge then self.NativeBridge:Disable() end
     if self.CDMCatalog and self.CDMCatalog.UnregisterCallbacks then
         self.CDMCatalog:UnregisterCallbacks()
@@ -1111,23 +1195,78 @@ function YHUD:OnLifecycleDisable(keepConflict)
     self.startupRetryIndex = nil
     self.startupActivating = false
     self.startupAllowResourceOnly = nil
-    self.startupState = keepConflict == true and "blocked" or nil
-    if self.LayoutBridge then self.LayoutBridge:Unregister() end
-    if self.View then self.View:Disable() end
+    self.startupState = nil
+    if self.LayoutBridge then self.LayoutBridge:Unregister(classOnly) end
+    if self.View then self.View:Disable(classOnly) end
     if self.BlizzardSettings then
         self.BlizzardSettings:Disable("lifecycle-disabled")
     end
     if self.Model then self.Model:Reset() end
-    if keepConflict ~= true then
-        self.runtimeBlocked = false
-        self.runtimeBlockedReason = nil
-        self.externalConflict = nil
-        if YUI.Yield then YUI.Yield:Clear("cooldown") end
+end
+
+local function ClearClassConflict(self)
+    self.runtimeBlocked = false
+    self.runtimeBlockedReason = nil
+    self.externalConflict = nil
+    if YUI.Yield then YUI.Yield:Clear("cooldown") end
+end
+
+function YHUD:SetClassMonitorEnabled(on)
+    if type(on) ~= "boolean" then return false, "invalid-settings" end
+    if on == self:IsClassMonitorEnabled() then return true end
+    local stored, code = self:SetConsolePreference("classMonitorEnabled", on)
+    if not stored then return false, code end
+    if self.monitorRuntimeActive and self:IsEnabled() then
+        if on then
+            local ok, started, err = pcall(StartClassRuntime, self)
+            if not ok or not started then
+                if not ok then
+                    err = started
+                    RecordLifecycleDiagnostic("class-monitor-enable", err)
+                end
+                self:SetConsolePreference("classMonitorEnabled", false)
+                StopClassRuntime(self, true)
+                ClearClassConflict(self)
+                return false, err
+            end
+            code = err
+        else
+            StopClassRuntime(self, true)
+            ClearClassConflict(self)
+            if self.Skyriding and not self.Skyriding.active then
+                self.Skyriding:Enable(self:GetConfigProfile())
+            end
+        end
     end
+    -- 其他页签已在显示淡化预览时，同步显隐，保留当前设计和选择。
+    local view = self.View
+    if view and view.designMode and view.designClassGhostRequested then
+        view:SetDesignerClassLayer(false, true)
+    end
+    return true, code
+end
+
+function YHUD:OnLifecycleDisable(keepConflict)
+    if keepConflict ~= true then
+        self.monitorRuntimeActive = false
+        if YUI.IsForever and self.LayoutBridge and YUI.Event and YUI.Event.OffOwner then
+            YUI.Event:OffOwner(self.LayoutBridge)
+        end
+        if self.DesignerUI and self.DesignerUI.active then
+            self.DesignerUI:ForceClose("designer-product-disabled")
+        end
+        if self.RaidPanel and self.GuardRaidCall then self:GuardRaidCall(self.RaidPanel.Close, self.RaidPanel) end
+        if self.RaidContext then self:GuardRaidCall(self.RaidContext.Stop, self.RaidContext) end
+        CallBattleground("Stop")
+        if self.Skyriding then self.Skyriding:Disable() end
+        ClearClassConflict(self)
+    end
+    StopClassRuntime(self, keepConflict == true)
     return true
 end
 
 function YHUD:OnLifecycleProfileChanged()
+    if self.LayoutBridge and self.LayoutBridge.EndGlobalLayout then self.LayoutBridge:EndGlobalLayout() end
     if self.DesignerUI and self.DesignerUI.active then
         self.DesignerUI:ForceClose("designer-config-set-changed")
     end
@@ -1135,6 +1274,9 @@ function YHUD:OnLifecycleProfileChanged()
     if self.InvalidateDBCache then self:InvalidateDBCache() end
     self:EnsureDB(true)
     if self.ConfigSets then self.ConfigSets:EnsureDefaultUserSet(true) end
+    if ClassRuntimeSuspended(self) then
+        return self:Refresh("profile-changed")
+    end
     local specKey = self:GetCurrentSpecKey()
     local canonical = self:GetConfigProfile()
     local profile, code = BuildLifecycleRuntimeProfile(canonical, specKey)
@@ -1147,6 +1289,9 @@ end
 
 function YHUD:OnLifecycleConfigChanged()
     self:InvalidateRuntimeProfile()
+    if ClassRuntimeSuspended(self) then
+        return self:Refresh("config-changed")
+    end
     local specKey = self:GetCurrentSpecKey()
     local canonical = self:GetConfigProfile()
     local profile, code = BuildLifecycleRuntimeProfile(canonical, specKey)
@@ -1158,6 +1303,7 @@ function YHUD:OnLifecycleConfigChanged()
 end
 
 function YHUD:OnLifecycleLayoutChanged()
+    if self.monitorRuntimeActive then CallBattleground("Refresh") end
     if self.View and self.View.active then
         self.View:Relayout()
     end
@@ -1375,7 +1521,7 @@ if YUI.Event and YUI.Event.On then
         phase = "YUI_DB_READY",
     })
     YUI.Event:On("YUI_EXTERNAL_STATE_CHANGED", function()
-        if not YHUD:IsEnabled() then return end
+        if not YHUD:IsEnabled() or not YHUD:IsClassMonitorEnabled() then return end
         local conflict = YHUD.ConflictGuard and YHUD.ConflictGuard:Check()
         if type(conflict) ~= "table" then return end
         local wasYielded = type(YHUD.externalConflict) == "table"

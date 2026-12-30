@@ -289,7 +289,7 @@ local function cur(k)
 end
 local function radio(id, label, k, v, w, avail)
     return { type = "check", radio = true, inline = true, id = id, indent = 18, minW = w, gap = 8, keys = KEYS, avail = avail or on,
-        text = function() return label() end, get = function() return cur(k) == v end,
+        text = label, get = function() return cur(k) == v end,
         set = function() set(k, v) end }
 end
 function W.SettingItems()

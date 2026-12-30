@@ -153,7 +153,7 @@ local OPTS = {
     { id = "raid.cmdslow", k = "slow", ind = 18, cn = "团长指挥：减速监控（要减速的目标超过 2 秒没被减速 → 提示减速小组 + 面板红字）", en = "Command: slow watch (alert the slow team when the target is not slowed for 2s)", kw = "指挥 减速 监控 小蜘蛛 凝视" },
     { id = "raid.cmdgap", k = "gap", ind = 18, cn = "团长指挥：两个首领血量差提示（差 5% 以上提示「多打哪只」）", en = "Command: HP gap hint for twin bosses (which one to focus)", kw = "指挥 血量差 双蜘蛛 多打" },
     { id = "raid.cmdlate", k = "late", ind = 18, cn = "团长指挥：狂暴进度提示（预计超时时提示团长 / 助理，每场最多 2 次）", en = "Command: berserk pace hint for the leader (max twice per pull)", kw = "指挥 狂暴 进度 超时 爆发" },
-    { id = "raid.cmdrecap", k = "recap", ind = 18, cn = "团长指挥：打完弹机制复盘卡（只讲机制、不出现任何人的名字；只留最近一场，出本就清）", en = "Command: mechanics recap card after each pull (no player names; last pull only)", kw = "指挥 复盘 机制 打完 卡" },
+    { id = "raid.cmdrecap", k = "recap", ind = 18, cn = "团长指挥：打完弹机制复盘卡（取消勾选 = 永久关闭；只讲机制、不出现任何人的名字；只留最近一场，出本就清）", en = "Command: mechanics recap card after each pull (uncheck to disable permanently; no player names)", kw = "指挥 复盘 赛后 战后 机制 打完 卡 永久关闭 弹窗 recap" },
     { id = "raid.cmdpost", k = "post", ind = 36, cn = "复盘卡上显示「发到团队频道」按钮（团长 / 助理；只在你点时发，最多 4 行）", en = "Show \"Post to raid chat\" on the recap card (leader / assistant; only when clicked)", kw = "指挥 复盘 团队频道 发送" },
     { id = "raid.cmdbosstip", k = "bosstip", ind = 18, cn = "团长指挥：打首领时弹出开荒经验卡（如深穴尾王·索尼娅；可拖动，打完自动收起）", en = "Command: pop up boss tips card on pull (e.g. Barrow Deeps Sonya; draggable, auto-hides)", kw = "指挥 攻略 经验 弹窗 索尼娅 深穴 尾王 首领", tipPreview = true },
 }

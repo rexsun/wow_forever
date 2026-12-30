@@ -120,6 +120,12 @@ local function AvailableKey(namespace, key)
     if namespace == "Core" and key == "settings.appearance.tab.plugin_skins" then
         return not YUI.IsForever
     end
+    if namespace == "MouseEnhancement" then
+        local skin = YUI._MouseEnhancementTooltipSkin
+        if key == "settings.section.tooltip_skin" then return false end
+        if key == "settings.tooltip_skin" then return skin ~= nil end
+        if key == "settings.tooltip_stats" then return skin ~= nil and skin.CompactStats ~= nil end
+    end
     if namespace ~= "NativeInterface" then return true end
     if YUI.IsMists == true then return false end
     if key == "section.friends" or key == "section.character" or key == "section.beta"

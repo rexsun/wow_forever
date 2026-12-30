@@ -60,7 +60,9 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     ok(eui:find("if not (EllesmereUIDB and EllesmereUIDB.tooltipItemLevelItems) then return end", 1, true),
       "EllesmereUI registers the hook only when the switch is on")
     local options = ReadFile(addons .. "EllesmereUIOptions/EUI_BlizzardSkin_Options.lua")
-    ok(options:find("EllesmereUIDB.tooltipItemLevelItems = v", 1, true), "the options page writes the root key")
+    -- 10.2.8 moved the switch into the Tooltip Extras checklist, whose setter writes the same root key.
+    ok(options:find('SetTT("tooltipItemLevelItems", v)', 1, true), "the options page switches the item level line")
+    ok(options:find("EllesmereUIDB[key] = v", 1, true), "its setter writes the root key")
     local yuiDefaults = ReadFile(addons .. "YUI/Core/Defaults_Forever.lua")
     ok(yuiDefaults:find("tooltipItemLevelEnabled = true,", 1, true), "YUI's item level line is on by default")
     local yuiTooltip = ReadFile(addons .. "YUI/Components/MouseEnhancement/ItemTooltip.lua")

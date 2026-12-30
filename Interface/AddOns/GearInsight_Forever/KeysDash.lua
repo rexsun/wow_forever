@@ -17,8 +17,8 @@ local D = {}
 ns.KeysDash = D
 
 -- ---------- 设置 ----------
--- 待验证的默认关（swing）；自动隐藏其他监控照正式服 HideBlizz「可选，默认全关」：总开关默认关，开了以后暴雪增益框 / 施法条一起藏，WeakAuras 另勾
-D.DEF = { on = true, fade = true, procs = true, swing = false, hide = true, hideBuff = true, hideCast = true, hideWA = false, hideEUI = true, totems = true, autoshot = true, flare = true, traps = true }   -- 12-16 用户截图（EllesmereUI 的资源条 / 冷却条 / 增益条和仪表盘重复）「上仪表盘的时候，这些应该自动隐藏」：hide 默认开 + 新增 hideEUI 默认开
+-- 待验证的默认关（swing）；自动隐藏其他监控默认只藏 EllesmereUI（hideEUI=true），暴雪右上角增益框（hideBuff）与玩家施法条（hideCast）和 WeakAuras（hideWA）一律默认关（GI-532：玩家加载插件后施法条和右上角 BUFF 消失），需要时在设置里手动勾
+D.DEF = { on = true, fade = true, procs = true, swing = false, hide = true, hideBuff = false, hideCast = false, hideWA = false, hideEUI = true, totems = true, autoshot = true, flare = true, traps = true }
 function D.DB()
     if not ns.db then return {} end
     if type(ns.db.rotDash) ~= "table" then ns.db.rotDash = {} end
@@ -1067,7 +1067,26 @@ function D.ShowReview(r)
         local xt = fs(x, 11); xt:SetPoint("CENTER"); xt:SetText("X"); color(xt, { 1, 0.45, 0.4 })
         x:SetScript("OnClick", function() v:Hide() end)
         v.rows = {}
-        v.note = fs(v, 9); color(v.note, C.ink3); v.note:SetWidth(340); v.note:SetWordWrap(true); v.note:SetJustifyV("TOP")
+        v.note = fs(v, 9); color(v.note, C.ink3); v.note:SetWidth(272); v.note:SetWordWrap(true); v.note:SetJustifyV("TOP")
+        local po = CreateFrame("Button", nil, v); po:SetSize(64, 18); po:SetPoint("BOTTOMRIGHT", -8, 8)
+        tex(po, "BACKGROUND", { 0.18, 0.06, 0.06, 0.92 }):SetAllPoints()
+        tex(po, "HIGHLIGHT", { 1, 0.35, 0.35, 0.25 }):SetAllPoints()
+        local pot = fs(po, 10); pot:SetPoint("CENTER"); pot:SetText(ns.L("永久关闭", "Never show")); color(pot, { 1, 0.55, 0.5 })
+        po:SetScript("OnClick", function()
+            D.SetRMode("never")
+            v:Hide()
+            if ns.Print then ns.Print(ns.L("已永久关闭战后复盘自动弹出（可在 设置 → 手法仪表盘 重新打开，或输入 /gi rot last 手动看）",
+                "Post-fight review auto-popup disabled permanently (re-enable in Settings > Rotation dashboard, or /gi rot last)")) end
+        end)
+        po:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(ns.L("永久关闭战后复盘自动弹出", "Disable post-fight review auto-popup"), 1, 0.45, 0.4)
+            GameTooltip:AddLine(ns.L("点完以后打完不再自动弹；随时可在 设置 → 手法仪表盘 重新打开，或输入 /gi rot last 手动看上一场",
+                "Will never pop up automatically again; re-enable anytime in Settings > Rotation dashboard, or type /gi rot last"), 0.85, 0.85, 0.85, true)
+            GameTooltip:Show()
+        end)
+        po:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        v.permOff = po
         v:EnableMouse(true)
         v:SetScript("OnUpdate", function(self, el)
             self.left = (self.left or 0) - (el or 0)
@@ -1342,7 +1361,7 @@ end
 ns.ExtraSlash["手法探针"] = ns.ExtraSlash.rotprobe
 
 -- ---------- 设置（手法页右上「本页设置」+ 设置页；中 / 英，繁体走 ZhTW）----------
-local KEYS = "仪表盘 手法 多轴 钉板 决策 HUD 复盘 圣印舞 惩戒 防护 圣骑士 猎人 射击 兽王 野兽控制 自动射击 隐藏 监控 WeakAuras dashboard rotation twist review hide hunter"
+local KEYS = "仪表盘 手法 多轴 钉板 决策 HUD 复盘 赛后 战后 永久关闭 弹窗 圣印舞 惩戒 防护 圣骑士 猎人 射击 兽王 野兽控制 自动射击 隐藏 监控 WeakAuras dashboard rotation twist review recap hide hunter"
 local function pal() return ns.MyClass() == "Paladin" end
 local function sham() return ns.MyClass() == "Shaman" end
 local function hunt() return ns.MyClass() == "Hunter" end
@@ -1363,8 +1382,12 @@ if ns.RegisterSettings then
         add({ type = "check", radio = true, inline = true, id = "rotdash.bga." .. m[1], keys = KEYS .. " 透明度 透明 背景 opacity",
             text = function() return ns.L(m[2], m[3]) end, get = function() return D.BgMode() == m[1] end, set = function() D.SetBgMode(m[1]) end })
     end
-    add({ type = "label", id = "rotdash.rmodeL", indent = 18, keys = KEYS, text = function() return ns.L("战后复盘自动弹出：", "Auto-show review: ") end })
-    for i, m in ipairs({ { "raid", "只团本首领战", "Raid bosses only" }, { "boss", "所有首领战（含五人本）", "All boss fights (incl. dungeons)" }, { "all", "每场战斗 ≥30 秒", "Every fight 30s+" }, { "never", "从不", "Never" } }) do
+    add({ type = "check", id = "rotdash.reviewOn", indent = 18, keys = KEYS,
+        text = function() return ns.L("自动弹出战后复盘（取消勾选 = 永久关闭，不再自动弹出）", "Auto-show post-fight review (uncheck to disable permanently)") end,
+        get = function() return D.RMode() ~= "never" end,
+        set = function(v) D.SetRMode(v and "raid" or "never") end })
+    add({ type = "label", id = "rotdash.rmodeL", indent = 36, keys = KEYS, text = function() return ns.L("触发范围：", "Popup scope: ") end })
+    for i, m in ipairs({ { "raid", "只团本首领战", "Raid bosses only" }, { "boss", "所有首领战（含五人本）", "All boss fights (incl. dungeons)" }, { "all", "每场战斗 ≥30 秒", "Every fight 30s+" }, { "never", "永久关闭（从不弹出）", "Never (permanently off)" } }) do
         add({ type = "check", radio = true, inline = true, id = "rotdash.rmode." .. m[1], keys = KEYS,
             text = function() return ns.L(m[2], m[3]) end, get = function() return D.RMode() == m[1] end, set = function() D.SetRMode(m[1]) end })
     end

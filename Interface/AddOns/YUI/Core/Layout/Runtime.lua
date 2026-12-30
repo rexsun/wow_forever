@@ -66,6 +66,40 @@ local function HideEntryOverlay(entry)
     overlay.yuiLayoutDragging = false
 end
 
+local function ExitPreview(entry, frame)
+    entry.editPreviewVisible = nil
+    if type(entry.spec.onExitEditMode) == "function" then
+        SafeCall("Layout:onExit:" .. entry.id, entry.spec.onExitEditMode, frame, entry, Layout)
+    end
+end
+
+-- nil 尚未进入，false 是模块已接管但暂停展示。先写状态，允许预览回调同步刷新框体。
+function Layout:SyncEditPreview(entry, frame, visible)
+    local previous, spec = entry.editPreviewVisible, entry.spec
+    if previous == visible then return end
+    if self.focusMovers and not visible then
+        -- 有些模块会自行响应 IsEditing，收起时需要明确抑制，下次展示再重新进入。
+        if type(spec.onHideEditModePreview) == "function" then
+            entry.editPreviewVisible = false
+            SafeCall("Layout:onHideEditModePreview:" .. entry.id, spec.onHideEditModePreview, frame, entry, self)
+            return
+        end
+        if previous == nil then return end
+        if type(spec.onEditModeFilterChanged) ~= "function" then
+            ExitPreview(entry, frame)
+            return
+        end
+    end
+    entry.editPreviewVisible = visible
+    if (previous == nil or spec.onHideEditModePreview) and type(spec.onEnterEditMode) == "function" then
+        SafeCall("Layout:onEnter:" .. entry.id, spec.onEnterEditMode, frame, entry, self)
+    end
+    if type(spec.onEditModeFilterChanged) == "function" then
+        SafeCall("Layout:onEditModeFilterChanged:" .. entry.id, spec.onEditModeFilterChanged,
+            frame, visible, entry, self)
+    end
+end
+
 function Layout:ActivateEditSessionEntry(entry)
     if not self.editing or not entry then return false end
     self.editSessionEntrySet = self.editSessionEntrySet or {}
@@ -87,32 +121,16 @@ function Layout:ActivateEditSessionEntry(entry)
         self.editMoverVisibility[entry.id] =
             self:GetEditMoverDefaultVisible(entry)
     end
+    if self.moverGroupChoices or self.moverOnlyGroup then P.ApplyMoverGroupChoice(entry) end
 
-    if ResolveSpecValue(entry, "showOnlyInEditMode", false) == true then
-        local moverVisible = not self.IsEditMoverVisible
-            or self:IsEditMoverVisible(entry) ~= false
-        if moverVisible then frame:Show() end
+    local visible
+    if self.focusMovers then
+        visible = self:IsMoverInView(entry)
+    else
+        visible = not self.IsEditMoverVisible or self:IsEditMoverVisible(entry) ~= false
     end
-    if type(entry.spec.onEnterEditMode) == "function" then
-        SafeCall(
-            "Layout:onEnter:" .. tostring(entry.id),
-            entry.spec.onEnterEditMode,
-            frame,
-            entry,
-            self
-        )
-    end
-    if type(entry.spec.onEditModeFilterChanged) == "function"
-        and self.IsEditMoverVisible then
-        SafeCall(
-            "Layout:onEditModeFilterChanged:" .. tostring(entry.id),
-            entry.spec.onEditModeFilterChanged,
-            frame,
-            self:IsEditMoverVisible(entry),
-            entry,
-            self
-        )
-    end
+    if visible and ResolveSpecValue(entry, "showOnlyInEditMode", false) == true then frame:Show() end
+    self:SyncEditPreview(entry, frame, visible)
     return true
 end
 
@@ -123,19 +141,14 @@ function Layout:DeactivateEditSessionEntry(entry)
     end
     self.editSessionEntrySet[entry.id] = nil
     HideEntryOverlay(entry)
+    if self.editing and self.moverPanelEntryId == entry.id then self:HideMoverPanel(entry.id) end
+    if self.editing and self.locatedMoverId == entry.id then self:CloseMoverFinder() end
     local frame = ResolveEntryFrame(entry)
-    if type(entry.spec.onExitEditMode) == "function" then
-        SafeCall(
-            "Layout:onExit:" .. tostring(entry.id),
-            entry.spec.onExitEditMode,
-            frame,
-            entry,
-            self
-        )
-    end
+    if entry.editPreviewVisible ~= nil then ExitPreview(entry, frame) end
     if frame and ResolveSpecValue(entry, "showOnlyInEditMode", false) == true then
         frame:Hide()
     end
+    if self.editing and P.MoverFilterMembershipChanged then P.MoverFilterMembershipChanged(entry) end
     return true
 end
 
@@ -144,8 +157,10 @@ function Layout:RefreshEditSessionEntry(entry)
     if not self.editing or not entry then return false end
     local eligible = IsEditEntryEligible(entry)
     if eligible then
+        local added = not self.editSessionEntrySet or self.editSessionEntrySet[entry.id] ~= entry
         self:ActivateEditSessionEntry(entry)
         self:UpdateOverlay(entry)
+        if added and P.MoverFilterMembershipChanged then P.MoverFilterMembershipChanged() end
         return true
     end
     self:DeactivateEditSessionEntry(entry)
@@ -352,6 +367,11 @@ end
 
 Layout:ResetEditModeStats()
 
+-- 所有入口共用范围切换。全局编辑不预选框体，模块定位保留目标和预览。
+local GLOBAL_EDIT_SOURCES = {
+    ymove = true, ["yui-move"] = true, yui = true, settings = true, settings_header = true,
+}
+
 function Layout:OpenEditMode(source)
     local totalStartedAt = ProfileNow()
     if InCombat() then
@@ -369,6 +389,10 @@ function Layout:OpenEditMode(source)
     AddProfileTime("settingsMS", stageStartedAt)
     self.editing = true
     self.editSource = source or "yui"
+    self.globalEdit = GLOBAL_EDIT_SOURCES[self.editSource]
+    self.focusMovers = self.IsMoverInView ~= nil
+    self.moverScope = self.focusMovers and "core" or nil
+    if self.globalEdit then self.selectedId = nil end
     self.hiddenMoverOverlayIds = nil
     if self.ResetEditMoverFilter then self:ResetEditMoverFilter() end
     self.editSessionEntries = {}
@@ -379,10 +403,10 @@ function Layout:OpenEditMode(source)
         local entry = self.frames[id]
         if entry then self:ActivateEditSessionEntry(entry) end
     end
-    if not self.selectedId
+    if not self.globalEdit and (not self.selectedId
         or not self.editSessionEntrySet[self.selectedId]
         or (self.IsEditMoverVisible
-            and not self:IsEditMoverVisible(self.selectedId)) then
+            and not self:IsEditMoverVisible(self.selectedId))) then
         self.selectedId = nil
         for index = 1, #self.editSessionEntries do
             local candidate = self.editSessionEntries[index]
@@ -416,7 +440,7 @@ function Layout:CloseEditMode(source)
     if not self.editing then return true end
     local totalStartedAt = ProfileNow()
     self.editing = false
-    self.editSource = nil
+    self.editSource, self.globalEdit = nil, nil
     self.hiddenMoverOverlayIds = nil
     if HideBuiltinAnchorPlaceholders then HideBuiltinAnchorPlaceholders() end
     local stageStartedAt = ProfileNow()
@@ -428,6 +452,7 @@ function Layout:CloseEditMode(source)
     self.editSessionEntrySet = nil
     self.editSessionKnownEntries = nil
     self.editMoverVisibility = nil
+    self.focusMovers, self.moverScope = nil, nil
     stageStartedAt = ProfileNow()
     self:HideControlPanel()
     if self.HideMoverFilterPanel then self:HideMoverFilterPanel() end
@@ -719,6 +744,10 @@ local function RunLayoutRuntimeEvent(event, ...)
         end
         Layout:ApplyAllPlacements()
         Layout:RetryPendingAnchors(false)
+        if (event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED")
+            and Layout.editing and Layout.grid then
+            Layout:UpdateGrid()
+        end
     end
 end
 

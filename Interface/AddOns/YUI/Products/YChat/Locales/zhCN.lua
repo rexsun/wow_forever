@@ -217,7 +217,7 @@ YUI.Locale:Register("YChat", "zhCN", {
     ["settings.rules.buff_requests_enabled"] = "过滤求 BUFF 消息",
     ["settings.rules.buff_requests_help"] = "在主城公共聊天中过滤明确求加 BUFF 的消息。这些消息不会进入近期广告。",
     ["settings.rules.merge_repeats_enabled"] = "精简刷屏消息",
-    ["settings.rules.merge_repeats_help"] = "精简所有地图公共聊天中的重复尾字、标点和短语，寻求组队频道除外。相同任务链接或带物品链接的相同求购整句连续出现至少 3 次时，只保留第一份，链接仍可点击。同一玩家 90 秒内跨频道重复发言，每个窗口只显示第一条。保留简短回复。",
+    ["settings.rules.merge_repeats_help"] = "寻求组队保留每次招募，只精简同一条消息内连续出现至少 3 次的相同任务链接或标记。其他公共频道还会精简重复尾字、标点和短语。相同任务链接或带物品链接的相同求购整句连续出现至少 3 次时，只保留第一份，链接仍可点击。除寻求组队外，同一玩家 90 秒内跨频道重复发言，每个窗口只显示第一条。保留简短回复。",
     ["settings.rules.prefix_filter_enabled"] = "启用关键词过滤",
     ["settings.rules.prefix_filter_help"] = "玩家聊天的整段消息中包含任一屏蔽词即隐藏。按字面匹配，不区分英文字母大小写，引用中的命中也会屏蔽；无法安全读取的消息直接放行。",
     ["settings.rules.filter_prefixes"] = "屏蔽词",

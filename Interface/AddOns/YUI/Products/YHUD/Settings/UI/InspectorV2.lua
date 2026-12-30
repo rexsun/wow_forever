@@ -1234,7 +1234,7 @@ function DesignerUI:PreviewSelectedGroup()
     local View = YHUD.View
     local groupId = session and session.selectedGroupId
     local projection = View and View.designProjection
-    if not (profile and group and View and View.active and projection
+    if not (profile and group and projection and not projection.releasing
         and View.RefreshDesignProjectionGroup) then
         return false
     end
@@ -1334,9 +1334,10 @@ function DesignerUI:RefreshDesignerGeometry()
     local screenHeight = UIParent:GetHeight() or 1080
     if self.LayoutToolbar then self:LayoutToolbar() end
     self.panel:SetWidth(PANEL_WIDTH)
+    local topMargin = self.ToolbarTopMargin and self:ToolbarTopMargin(screenHeight) or 106
     self.fixedPanelHeight = math.max(
         540,
-        math.min(680, screenHeight - 126)
+        math.min(680, screenHeight - topMargin - 20)
     )
     self.panel:SetHeight(self.fixedPanelHeight)
 end
@@ -1359,6 +1360,11 @@ function DesignerUI:ElevateCooldownSettings(frame)
     if not (self.active and frame) then return end
     self:CaptureCooldownSettingsLayer(frame)
     if frame.SetFrameStrata then frame:SetFrameStrata("DIALOG") end
+    -- 从工具条主动打开的冷却设置要在背景和网格上方，关闭时恢复原层级。
+    if self.dimmer and frame.SetFrameLevel and frame.GetFrameLevel then
+        local level = self.dimmer:GetFrameLevel() + 3
+        if frame:GetFrameLevel() < level then frame:SetFrameLevel(level) end
+    end
     local center = YUI.Settings and YUI.Settings.SoundCenter
     local host = center and center.designerWindow
     if host and host:IsShown() then
@@ -11015,7 +11021,7 @@ function DesignerUI:BeginStagedInspectorRefresh(animate, rebuildPreview)
     if self.stagedInspectorRefresh then
         return nil, "staged-refresh-active"
     end
-    if self.designerMode == "skyriding" or self.designerMode == "raid" then
+    if self.designerMode == "skyriding" or self.designerMode == "raid" or self.designerMode == "battleground" then
         local ready, code = self:Refresh(animate, rebuildPreview)
         if not ready then return ready, code end
         self.stagedInspectorRefresh = { skip = true }
@@ -11087,9 +11093,17 @@ function DesignerUI:Refresh(animate, rebuildPreview)
         local ready, code = self:EnsureUI()
         if not ready then return ready, code end
     end
-    if self.designerMode == "skyriding" or self.designerMode == "raid" then
+    if self.designerMode == "skyriding" or self.designerMode == "raid" or self.designerMode == "battleground" then
         self:RefreshDesignerGeometry()
-        if self.designerMode == "raid" and rebuildPreview ~= false then self:ApplyPreview() end
+        -- 独立页面不走职业页的标题同步。切方案时同时更新专精、方案名称和分配提示。
+        if rebuildPreview ~= false then
+            if self.RefreshSpecializationToolbar then self:RefreshSpecializationToolbar() end
+            if self.designerMode == "skyriding" then
+                self:ApplySkyridingPreview(false)
+            else
+                self:ApplyPreview()
+            end
+        end
         if self.panel then self.panel:Hide() end
         if self.SyncDesignerModePresentation then
             self:SyncDesignerModePresentation()
@@ -11335,14 +11349,14 @@ function DesignerUI:RemoveSelectedMonitor(allSpecializations)
     return true
 end
 
-function DesignerUI:HideWorkspace()
+function DesignerUI:HideWorkspace(raidLayout)
     self:ResetInspectorBinding()
     self:HideMonitorDeleteConfirm()
     self:CancelMonitorIdentityEdit(true)
     self:StopResourceValuePreview(true, false)
     self:RestoreCooldownSettingsLayer()
     self:HideMonitorPicker()
-    return BaseHideWorkspace(self)
+    return BaseHideWorkspace(self, raidLayout)
 end
 
 function DesignerUI:ShowWorkspace()
@@ -11364,7 +11378,8 @@ function DesignerUI:ShowWorkspace()
     end
     local session = Designer:GetSession()
     local result = true
-    if session and session.selectedGroupId then
+    if session and session.selectedGroupId and self.designerMode ~= "raid"
+        and self.designerMode ~= "battleground" and self.designerMode ~= "skyriding" then
         if self.panel then self.panel:Hide() end
         result = self:Refresh(false)
         if self.panel then self.panel:Show() end

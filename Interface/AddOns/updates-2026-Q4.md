@@ -2,6 +2,43 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-30 - Update four addon packages (OverlapSettingsGuard 0.56.0)
+
+- Update YUI v383 to v384 ([Forever source](https://www.wclbox.com/games/1/PluginItem/17520?version=9), 2026-12-30, stable), EllesmereUI 10.2.7 to 10.2.8 (the eight installed modules, [file 10736282](https://www.curseforge.com/wow/addons/ellesmereui/files/10736282), 2026-12-30, stable), GearInsight Forever 1.15.13 to 1.15.16 (beta channel, which counts for it, [file 10742005](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10742005), 2026-12-30) and Details 15472 to 15473 (the five installed folders, [file 10737354](https://www.curseforge.com/wow/addons/details/files/10737354), 2026-12-30, stable). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001. GearInsight adds two load-on-demand folders, `GearInsight_Forever_AutoInv` and `GearInsight_Forever_PvPUp`; YUI's TOC also lists 16002. No existing folder's load conditions change.
+- Held: MapUtils 1.10.106 (forever build, [file 10747634](https://www.curseforge.com/wow/addons/maputils/files/10747634), 2026-12-30) stays at 1.10.65. Its error reporter (`libs/D4Lib/D4Errors.lua`) still joins a password-protected hidden chat channel by itself, and no setting turns that off. The rest of the release was not reviewed.
+- YUI v384 review:
+  - On by default, now kept off: a battleground monitor (scores, base and flag timers, queue countdown, win forecast) that also hides Blizzard's score display. GearInsight's battleground helper already shows these.
+  - On by default, left on, display only: profession cooldown reminders (a line in your own chat with a sound at login, in rest areas and when a cooldown ends), a suggestion above the equipment bar when a carried trinket suits the zone or target better, and other characters' stock in tooltips at the auction house, on recipes and on chat links.
+  - Click-only: a crate helper in YUI Bags (`/ybox`) that fills one crate per click; its F8 shortcut is off by default and bound only while its window is open.
+  - Off by default: a raid buff assistant (beta) with Paladin blessing assignments, which can send addon messages and post to the group, and a tooltip skin with coloured stats. A new test pins these defaults and the crate shortcut.
+  - Weapon oils and stones join the consumables bar and Hunter tracking the class-tools bar. The default voice pack is re-recorded. The raid monitor (still off until opted in) gets corrected timers. The auction helper's new trade pages stay off with it (`yui.auctionhelper`).
+  - Batch buying and auto-restock no longer order twice when a delivery is late.
+  - Profession cooldowns are stored under the character's GUID in YUI's account-wide data, which the settings export does not include.
+- GearInsight 1.15.14-1.15.16 review:
+  - Off by default, now held off as a backstop: a whisper auto-invite that invites whoever whispers a keyword, converts to a raid and can whisper replies.
+  - Off by default, not held: a radar that shows group-search messages with your keywords. It whispers only on a click, then accepts that leader's invite by itself for 10 minutes.
+  - Left on: a preview of the epic a rare PvP piece upgrades to, beside its tooltip; a win forecast for more battlegrounds; a restyled button on the character window that whispers your gear to the group leader on a click.
+  - The rotation dashboard no longer hides Blizzard's buff frame and cast bar by default. Low-rank reminders skip buffs the game lowers for low-level targets. The layer channel is joined and left only out of combat.
+  - No new console settings, key bindings or login windows. What's New 1.15.16 is held by `QuietLogin.lua`.
+- EllesmereUI 10.2.8 review, no new guard rule needed:
+  - Friendly health-bar nameplates get a click area that matches the bar, so the game's nameplate frame grows while they show. YUI's Interaction Glow uses the same nameplates; check both together in game.
+  - The battleground scoreboard and the PvP queue popup, with its queue timer, take the EllesmereUI look.
+  - Off by default: looks for the Loss of Control alert, the Return to Graveyard button and battleground capture bars, a popup background color, and Discolored Healing Potions in the healing macro.
+  - No new chat or addon messages, automatic purchases, saved-settings migrations or login windows.
+- Details 15473 review, no new guard rule needed: it follows the game's restriction event instead of checking combat every frame, adds a vertical gap between grouped windows (0 by default) and keeps one of its tooltips on screen. The parts not installed before (Details_RaidCheck, Streamer, Vanguard) stay out.
+- Guard 0.56.0, 101 rules (two new):
+  - `yui.battleground` (YUI, GearInsight_Forever, after login) switches the monitor off through YUI's own setter, once per character.
+  - `gi.whisperinv` (GearInsight_Forever, YUI, before login) writes `autoInv.on = false` and `autoInv.reply = false`.
+  - Tests, written first and failing before the rules, are in `yui_v384.lua` and the `gearinsight_v14.lua` rule table. They cover other choices kept, first run, revert, preferences that cannot be read yet, a refused switch, inactive without the owner, and source pins. Two older source pins follow moved upstream code (GearInsight's low-rank check, EllesmereUI's tooltip options).
+- Local patches: 45, all at their anchors; `tools/apply_addon_patches.py` is unchanged. GearInsight 1.15.16 still has the call that stops the group assignments window from opening, so that patch stays.
+- Backup: `WoW Addon Backups/_forever_/daily-20261230-130011`.
+- Verification:
+  - 3,534 Lua files under AddOns compile under Lua 5.1.
+  - 172 guard tests pass; the rule count is 101.
+  - 165 pytest tests, the 10 price feed tests and the patch check (45 patches) pass. The settings parser's speed test, whose limit is 5 seconds, failed three times at below-normal process priority and passed in the full run at normal priority. Neither the parser nor the test changed.
+  - The adoption suite, wizard (100), sync (250), helper (3) and watcher (43) checks pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-29 - Update two addon packages (EllesmereUI 10.2.7, GearInsight Forever 1.15.13)
 
 - Update EllesmereUI 10.2.6 to 10.2.7 (the eight installed modules, [file 10696506](https://www.curseforge.com/wow/addons/ellesmereui/files/10696506), 2026-12-29, stable) and GearInsight Forever 1.15.12 to 1.15.13 (beta channel, which counts for it, [file 10698529](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10698529), 2026-12-29). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001 and changes only its version, and no addon folder is added or removed.

@@ -264,9 +264,9 @@ PlayResource = function(resource, token)
         or resource.readyGeneration~=Runtime.engine.readyGeneration) then return false end
     local prefs = resource.preferences
     while resource do
-        if (resource.kind ~= 'tts' or resource.notificationFallback) and API.GetOutputIssue then
+        if (resource.kind ~= 'tts' or resource.notificationFallback or resource.raid) and API.GetOutputIssue then
             local issue = API.GetOutputIssue()
-            if issue then Runtime.lastIssue = issue; return false end
+            if issue then Runtime.lastIssue = issue; return false, issue end
         end
         if resource.kind == 'tts' then
             local voice = prefs.ttsVoice == 'system' and Runtime.tts:GetSystemVoice() or prefs.ttsVoice
@@ -282,7 +282,7 @@ PlayResource = function(resource, token)
                 return true
             end
             Runtime.lastIssue = code
-            if not UseNotificationFallback(resource) then return false end
+            if not UseNotificationFallback(resource) then return false, code end
         else
             local play = resource.kind == 'kit' and API.PlayKit or API.PlayFile
             local ok, handle = play(resource.value, prefs.channel)
@@ -308,7 +308,7 @@ PlayResource = function(resource, token)
                 resource.packId, resource.fallback = fallback.packId, true
             elseif not UseNotificationFallback(resource) then
                 Runtime.lastIssue = code or 'play-failed'
-                return false
+                return false, Runtime.lastIssue
             end
         end
     end
@@ -340,13 +340,14 @@ Runtime.forecast = S.Forecast.New(Monitor, {
     release = function(occurrence) Runtime.playback:ReleaseHold(occurrence) end,
 })
 
-function S:Submit(owner, key, sound, preview, readyReceipt)
+function S:Submit(owner, key, sound, preview, readyReceipt, raidTicket)
     local ready=not preview and Runtime.engine:IsReadyBinding(owner)
     if ready and (Runtime.engine:IsReadySuppressed() or not owner.active) then return nil,'ready-suppressed' end
     local prefs, code = self:GetPreferences()
     if not prefs then return nil, code end
     if not preview and not prefs.enabled then return nil, 'sound-disabled' end
-    if sound.kind ~= 'tts' and API.GetOutputIssue then
+    local raid = raidTicket ~= nil or S.RaidRules and owner == S.RaidRules.previewOwner
+    if (sound.kind ~= 'tts' or raid) and API.GetOutputIssue then
         local issue = API.GetOutputIssue()
         if issue then Runtime.lastIssue = issue; return nil, issue end
     end
@@ -355,6 +356,8 @@ function S:Submit(owner, key, sound, preview, readyReceipt)
     if not resource then Runtime.lastIssue = code; return nil, code end
     resource.preferences = prefs
     resource.preview = preview == true
+    -- 团本朗读也遵守游戏静音，包含排队后才关闭声音的情况。
+    if raid and resource.kind == 'tts' then resource.raid = true end
     if ready then
         resource.readyBinding,resource.readyGeneration=owner,Runtime.engine.readyGeneration
         resource.readyReceipt=readyReceipt
@@ -363,7 +366,7 @@ function S:Submit(owner, key, sound, preview, readyReceipt)
         Runtime.requestSerial = (Runtime.requestSerial or 0) + 1
         key = key .. ':' .. Runtime.requestSerial
     end
-    return Runtime.playback:Submit(owner, key, resource, GetTime() + prefs.expiry)
+    return Runtime.playback:Submit(owner, key, resource, GetTime() + prefs.expiry, raidTicket)
 end
 
 -- Optional public provider: independent of which product loaded shared Core.

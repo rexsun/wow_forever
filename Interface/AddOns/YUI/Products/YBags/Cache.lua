@@ -4,48 +4,129 @@ if not B then return end
 local Cache = {}
 B.Cache = Cache
 local unpack=unpack or table.unpack
+local S=YUI.API.Security
+-- 聊天链接可与鼠标主提示同时存在。原生重绘会复用 info，不能只凭 info 认定还是同一个物品。
+local hover=setmetatable({},{__mode="v"})
+local reference=setmetatable({},{__mode="v"})
+-- 到期索引只跟随内存中的快照，不写入存档和同步数据。
+local expiryBySnapshot=setmetatable({},{__mode="k"})
+local function ClearHover(state)
+    state.owner,state.info,state.itemID,state.expanded,state.refresh,state.overflow=nil,nil,nil,nil,nil,nil
+    state.recipeName,state.recipeLines=nil,nil
+end
 Cache.tooltipBags=setmetatable({},{__mode="k"})
 local function CanShowItemTooltip(tooltip)
-    return B.active and tooltip==GameTooltip and not B.View:ItemTooltipBlocked()
+    return B.active and not S.IsSecretValue(tooltip) and tooltip and (tooltip==GameTooltip or tooltip==ItemRefTooltip)
+        and not B.View:ItemTooltipBlocked() and not (tooltip.IsForbidden and tooltip:IsForbidden())
+        and not (tooltip.IsProtected and tooltip:IsProtected())
 end
 local function OnItemTooltip(tooltip,tooltipData)
     if not CanShowItemTooltip(tooltip) then return end
-    local info=tooltip.processingInfo
-    if not info then return end
-    local owner=tooltip:GetOwner()
-    local data=owner and B.View.buttonData[owner]
-    local item=data and data.item or Cache.tooltipBags[owner] and owner
+    local api=YUI.API.Bags
+    local owner,info,secondary=api.InventoryTooltipContext(tooltip,tooltipData)
+    if secondary then return end
+    local state=tooltip==GameTooltip and hover or reference
+    if not owner then ClearHover(state);return end
+    local data=tooltip==GameTooltip and B.View.buttonData[owner]
+    local item=data and data.item or tooltip==GameTooltip and Cache.tooltipBags[owner] and owner
     if item then
-        if not info.excludeLines and not item.empty then Cache:AppendTooltip(item,tooltip,true) end
-    elseif Cache.db then
-        local itemID=YUI.API.Bags.GetProfessionTooltipItemID(tooltip,owner,info,tooltipData)
-        if itemID then Cache:AppendCachedInventory(tooltip,itemID) end
+        if not info.excludeLines and not item.empty then return Cache:AppendTooltip(item,tooltip,true) end
+    elseif Cache.db and B:GetConfig().showInventoryTooltip~=false then
+        local itemID=api.GetInventoryTooltipItemID(tooltip,owner,info,tooltipData)
+        if itemID then return Cache:AppendCachedInventory(tooltip,itemID,nil,owner,info) end
     end
+    ClearHover(state)
 end
 function Cache:InstallTooltip()
     local api=YUI.API.Bags
-    if not self.tooltipHook and api and api.RegisterItemTooltip then self.tooltipHook=api.RegisterItemTooltip(OnItemTooltip) end
+    if not api then return end
+    if not self.tooltipHook and api.RegisterItemTooltip and api.InventoryTooltipContext and api.GetInventoryTooltipItemID then
+        self.tooltipHook=api.RegisterItemTooltip(OnItemTooltip)
+    end
+    if B.active and not self.recipeHook and api.WatchRecipeInventory and self.OnRecipeEnter then
+        self.recipeHook=api.WatchRecipeInventory(self,self.OnRecipeEnter)
+        if self.recipeHook then B.Stats.listeners=B.Stats.listeners+1 end
+    end
+end
+function Cache:StopTooltip()
+    if self.recipeHook then
+        YUI.API.Bags.WatchRecipeInventory(self,nil)
+        self.recipeHook=nil
+        B.Stats.listeners=math.max(0,B.Stats.listeners-1)
+    end
+    self:ClearInventoryHover()
+    self.professionTooltip=nil
+    -- 已保存的快照仍被数据库引用，停用时主动释放索引。
+    for snapshot in pairs(expiryBySnapshot) do expiryBySnapshot[snapshot]=nil end
 end
 -- Register the data phase before carrier features attach trailing metadata.
 Cache:InstallTooltip()
 local fields={"itemID","link","name","icon","quality","count","level","classID","subClassID","subType","equipLoc","price","maxStack","family","system","quest","bound","bindType","guid","isCraftingReagent","charges","maxCharges","chargeConsumable"}
 local locations={equipped=true,bankBags=true,mail=true,auctions=true,void=true}
 local tooltipLocations={"bags","bank","equipped","mail","auctions","void"}
-local function LocationTotals(snapshot)
-    local totals,nextExpiry={},nil
-    local now=time()
+
+-- 用提示行本身串起访问顺序，命中和淘汰都不用扫描或移动其他条目。
+local maxTooltipItems=64
+local function Unlink(cache,lines)
+    local older,newer=lines.older,lines.newer
+    if older then older.newer=newer else cache.oldest=newer end
+    if newer then newer.older=older else cache.newest=older end
+    lines.older,lines.newer=nil,nil
+end
+local function LinkNewest(cache,lines)
+    local newest=cache.newest
+    if newest then newest.newer=lines else cache.oldest=lines end
+    lines.older=newest
+    cache.newest=lines
+end
+local function Invalidate(cache,lines)
+    Unlink(cache,lines)
+    cache[lines.itemID]=nil
+    cache.count=cache.count-1
+end
+
+local function InvalidateLocation(cache,previous,after,newExpiry)
+    local before=previous and previous.totals
+    local oldExpiry=expiryBySnapshot[previous]
+    local lines=cache.oldest
+    while lines do
+        local id,newer=lines.itemID,lines.newer
+        if (before and before[id])~=after[id] or (oldExpiry and oldExpiry[id])~=(newExpiry and newExpiry[id]) then
+            Invalidate(cache,lines)
+        end
+        lines=newer
+    end
+end
+local function LocationTotals(snapshot,now,cache,previous)
+    local totals,nextExpiry,deadlines={}
+    now=now or time()
     for _,item in ipairs(snapshot.items or {}) do
         if not item.expires or item.expires>now then
             totals[item.itemID]=(totals[item.itemID] or 0)+item.count
-            if item.expires then nextExpiry=math.min(nextExpiry or item.expires,item.expires) end
+            if item.expires then
+                deadlines=deadlines or {}
+                deadlines[item.itemID]=math.min(deadlines[item.itemID] or item.expires,item.expires)
+                nextExpiry=math.min(nextExpiry or item.expires,item.expires)
+            end
         end
     end
+    -- 到期时会原地重算整份快照。覆盖旧汇总前，同时淘汰本批其他已到期物品。
+    if cache and cache.oldest then InvalidateLocation(cache,previous,totals,deadlines) end
+    expiryBySnapshot[snapshot]=deadlines
     snapshot.totals,snapshot.nextExpiry=totals,nextExpiry
+    return deadlines
 end
-function Cache:LocationCount(character,kind,id)
+function Cache:LocationCount(character,kind,id,lines,now)
     local snapshot=character.locations and character.locations[kind]
     if not snapshot then return 0 end
-    if not snapshot.totals or snapshot.nextExpiry and snapshot.nextExpiry<=time() then LocationTotals(snapshot) end
+    local deadlines=snapshot.nextExpiry and expiryBySnapshot[snapshot]
+    local expires=deadlines and deadlines[id]
+    -- 其他物品到期不影响本次查询。缺少运行时索引的旧快照仍需重建。
+    if not snapshot.totals or (snapshot.nextExpiry and not deadlines) or (expires and expires<=(now or time())) then
+        deadlines=LocationTotals(snapshot,now,self.professionTooltip,snapshot)
+        expires=deadlines and deadlines[id]
+    end
+    if lines and expires and (not lines.expires or expires<lines.expires) then lines.expires=expires end
     return snapshot.totals[id] or 0
 end
 function Cache:WriteLocation(kind,entries,complete)
@@ -53,9 +134,8 @@ function Cache:WriteLocation(kind,entries,complete)
     local previous=self.player.locations and self.player.locations[kind]
     if complete==false and previous and previous.complete then return end
     local snapshot={items=entries,updated=time(),revision=(previous and previous.revision or 0)+1,complete=complete~=false}
-    LocationTotals(snapshot)
+    LocationTotals(snapshot,snapshot.updated,self.professionTooltip,previous)
     self.player.locations=self.player.locations or {};self.player.locations[kind]=snapshot
-    self.professionTooltip=nil
 end
 function Cache:AddMail(key,entries)
     local character=self.db and self.db.characters[key]
@@ -64,10 +144,10 @@ function Cache:AddMail(key,entries)
     local previous=character.locations.mail
     local snapshot={items=B:Copy(previous and previous.items or {}),updated=time(),revision=(previous and previous.revision or 0)+1,complete=previous and previous.complete==true or false}
     for _,item in ipairs(entries) do
-        local copy=B:Copy(item);copy.expires=copy.expires or time()+30*86400;snapshot.items[#snapshot.items+1]=copy
+        local copy=B:Copy(item);copy.expires=copy.expires or snapshot.updated+30*86400;snapshot.items[#snapshot.items+1]=copy
     end
-    LocationTotals(snapshot);character.locations.mail=snapshot
-    self.professionTooltip=nil
+    LocationTotals(snapshot,snapshot.updated,self.professionTooltip,previous)
+    character.locations.mail=snapshot
 end
 local function AccountKey(character) return character.client..":account:"..character.source end
 local function RebuildTotals(container)
@@ -115,6 +195,7 @@ end
 function Cache:UpdateGuild()
     local guild=YUI.API.Bags.GuildIdentity()
     local key=guild and B.client..":guild:"..guild.key
+    if key~=self.guildKey then self.professionTooltip=nil end
     self.guildKey=key
     if self.player then self.player.guildKey=key end
     if key and not self.clearedForSession and not self.db.guilds[key] then
@@ -213,14 +294,26 @@ function Cache:WriteBag(kind,id,bag,complete)
     end
     local totals=container.totals or {};container.totals=totals
     local previous=container.bags[tostring(id)]
-    if previous then for _,item in pairs(previous.slots) do local n=(totals[item.itemID] or 0)-item.count;totals[item.itemID]=n~=0 and n or nil end end
+    local cache=self.professionTooltip
+    -- 在原有两次遍历中只累计缓存物品的净变化。换格、拆堆和合堆不影响同一包内的库存。
+    local delta=cache and cache.bagDelta
+    if previous then for _,item in pairs(previous.slots) do
+        local n=(totals[item.itemID] or 0)-item.count
+        totals[item.itemID]=n~=0 and n or nil
+        if cache and cache[item.itemID] then delta[item.itemID]=(delta[item.itemID] or 0)-item.count end
+    end end
     local target={id=id,capacity=bag.capacity,family=bag.family,space=bag.space or YUI.API.Bags.SpaceKey(id,bag.family,kind),updated=time(),slots={}}
     for slot,item in pairs(bag.slots) do
         local record={bag=id,slot=slot,uid=item.uid,revision=item.revision}
         for _,key in ipairs(fields) do record[key]=item[key] end
         target.slots[slot]=record
         totals[item.itemID]=(totals[item.itemID] or 0)+item.count
+        if cache and cache[item.itemID] then delta[item.itemID]=(delta[item.itemID] or 0)+item.count end
     end
+    if delta then for itemID,change in pairs(delta) do
+        if change~=0 then Invalidate(cache,cache[itemID]) end
+        delta[itemID]=nil
+    end end
     container.bags[tostring(id)]=target
     container.revision=container.updated==target.updated and (container.revision or 0)+1 or 1
     container.updated=target.updated
@@ -234,7 +327,6 @@ function Cache:WriteBag(kind,id,bag,complete)
         end
     end
     container.complete=complete==true and not pending
-    self.professionTooltip=nil
     B.Stats.snapshots=B.Stats.snapshots+1
 end
 local function SnapshotOwnerMatches(cache,batch)
@@ -367,33 +459,39 @@ local function VisibleGuildCount(container,itemID)
     return total
 end
 local guildLimit=4
-local function AppendInventoryTooltip(self,itemID,tooltip,limit,expanded)
+local storeKinds={"shared","guild"}
+local function AppendInventoryTooltip(self,itemID,tooltip,limit,expanded,lines,now)
+    -- 全部角色、邮件和拍卖使用同一时刻，避免跨秒时只扣除部分到期库存。
+    now=now or time()
     if not self.tooltipOrder then self.tooltipOrder=self:List() end
-    local rows,stores,total={},{shared={},guild={}},0
+    local rows,stores,total=nil,nil,0
     for _,entry in ipairs(self.tooltipOrder) do
         local containers=entry.data.containers
         local bags,bank=containers and containers.bags,containers and containers.bank
         local carried,stored=bags and bags.totals and bags.totals[itemID] or 0,bank and bank.totals and bank.totals[itemID] or 0
-        local equipped=self:LocationCount(entry.data,"equipped",itemID)+self:LocationCount(entry.data,"bankBags",itemID)
-        local mail=self:LocationCount(entry.data,"mail",itemID)
-        local auctions=self:LocationCount(entry.data,"auctions",itemID)
-        local void=self:LocationCount(entry.data,"void",itemID)
+        local equipped=self:LocationCount(entry.data,"equipped",itemID,lines,now)+self:LocationCount(entry.data,"bankBags",itemID,lines,now)
+        local mail=self:LocationCount(entry.data,"mail",itemID,lines,now)
+        local auctions=self:LocationCount(entry.data,"auctions",itemID,lines,now)
+        local void=self:LocationCount(entry.data,"void",itemID,lines,now)
         local count=carried+stored+equipped+mail+auctions+void
         if count>0 then
+            rows=rows or {}
             rows[#rows+1]={key=entry.key,character=entry.data,bags=carried,bank=stored,equipped=equipped,mail=mail,auctions=auctions,void=void,count=count};total=total+count
         end
     end
-    for _,kind in ipairs({"shared","guild"}) do for key,owner in pairs(kind=="shared" and self.db.shared or self.db.guilds) do
+    for _,kind in ipairs(storeKinds) do for key,owner in pairs(kind=="shared" and self.db.shared or self.db.guilds) do
         local container=owner.container
         local count=owner.client==B.client and container and container.totals and container.totals[itemID] or 0
         if count>0 and kind=="guild" and B.guildOpen and key==self.guildKey then count=VisibleGuildCount(container,itemID) end
         if count>0 then
+            stores=stores or {shared={},guild={}}
             local group=stores[kind]
             group[#group+1]={key=key,name=owner.name,count=count}
             total=total+count
         end
     end end
     if total==0 then return end
+    rows,stores=rows or {},stores or {shared={},guild={}}
     table.sort(rows,function(a,b)
         local aCurrent,bCurrent=a.key==self.playerKey,b.key==self.playerKey
         if aCurrent~=bCurrent then return aCurrent end
@@ -443,36 +541,79 @@ local function AppendInventoryTooltip(self,itemID,tooltip,limit,expanded)
     return #rows>limit
 end
 
--- 只跟踪当前主提示，避免复用同一个按钮时刷新已换掉的物品。
-local hover=setmetatable({},{__mode="v"})
-function Cache:ClearInventoryHover()
-    hover.owner,hover.info,hover.expanded,hover.refresh=nil,nil,nil,nil
+local function RecipeLinesMatch()
+    local count=GameTooltip:NumLines()
+    return not S.IsSecretValue(count) and count==hover.recipeLines
 end
-local function TrackHover(tooltip,overflow,expanded,refresh)
-    if tooltip~=GameTooltip then return end
-    if not overflow or not tooltip.GetPrimaryTooltipInfo then
-        if hover.owner then Cache:ClearInventoryHover() end
+local function ClearRecipeTooltip()
+    if not hover.recipeName then return end
+    if not GameTooltip:IsForbidden() and GameTooltip:IsShown() and hover.owner and GameTooltip:IsOwned(hover.owner) then
+        local info=GameTooltip:GetPrimaryTooltipInfo()
+        if not S.IsSecretValue(info) and not info and RecipeLinesMatch() then GameTooltip:Hide() end
+    end
+    ClearHover(hover)
+end
+function Cache:ClearInventoryHover()
+    ClearRecipeTooltip()
+    ClearHover(hover)
+    ClearHover(reference)
+end
+local function TrackHover(tooltip,itemID,overflow,expanded,refresh,owner,info)
+    if not tooltip.GetPrimaryTooltipInfo then return end
+    local state=tooltip==GameTooltip and hover or reference
+    if not owner then
+        owner,info=tooltip:GetOwner(),tooltip:GetPrimaryTooltipInfo()
+        if S.IsSecretValue(info) or S.IsSecretValue(owner) then ClearHover(state);return end
+    end
+    if not refresh and state.refresh and info and state.info==info and state.owner==owner and state.itemID==itemID then
+        -- 其他组件可能先按同一份原生数据重绘。保留购物说明的刷新入口和上次完整绘制时的按键状态。
+        refresh,expanded=state.refresh,state.expanded
+    end
+    state.owner,state.info,state.itemID=owner,info,itemID
+    state.expanded,state.refresh,state.overflow=expanded,refresh,overflow
+    state.recipeName,state.recipeLines=nil,nil
+end
+local function RefreshHover(self,state,tooltip)
+    local owner=state.owner
+    if not state.overflow or not owner or state.expanded==IsShiftKeyDown() then return end
+    if not CanShowItemTooltip(tooltip) or not tooltip:IsShown() or not tooltip:IsOwned(owner)
+        or (owner.IsForbidden and owner:IsForbidden()) or (owner.IsVisible and S.SafeBoolean(owner:IsVisible())~=true)
+        or B:GetConfig().showInventoryTooltip==false then
+        ClearHover(state);return
+    end
+    local info=tooltip:GetPrimaryTooltipInfo()
+    if S.IsSecretValue(info) or info~=state.info or not (info or state.recipeName) then ClearHover(state);return end
+    if state.recipeName and not RecipeLinesMatch() then ClearHover(state);return end
+    local refresh=state.refresh or self.tooltipBags[owner]
+    local outputID,recipeName=state.itemID,state.recipeName
+    ClearHover(state)
+    if recipeName then
+        if not self:ShowRecipeInventory(owner,outputID,recipeName) then tooltip:Hide() end
         return
     end
-    hover.owner,hover.expanded,hover.refresh=tooltip:GetOwner(),expanded,refresh
-    hover.info=tooltip:GetPrimaryTooltipInfo()
-end
-function Cache:RefreshInventoryHover(key)
-    if key~="LSHIFT" and key~="RSHIFT" then return end
-    local owner,tooltip=hover.owner,GameTooltip
-    if not owner or hover.expanded==IsShiftKeyDown() then return end
-    if not CanShowItemTooltip(tooltip) or tooltip:IsForbidden() or not tooltip:IsShown()
-        or not tooltip:IsOwned(owner) or not hover.info or tooltip:GetPrimaryTooltipInfo()~=hover.info
-        or B:GetConfig().showInventoryTooltip==false then
-        self:ClearInventoryHover();return
-    end
-    local refresh=hover.refresh or self.tooltipBags[owner]
-    self:ClearInventoryHover()
-    local data=B.View.buttonData[owner]
+    local data=tooltip==GameTooltip and B.View.buttonData[owner]
+    local assistant=YUI.ProfessionAssistantView
     if refresh then refresh(owner)
     elseif data and data.window.guildInventory then B.GuildInventory:Tooltip(data.window,data.item,owner)
     elseif data and owner.UpdateTooltip then owner:UpdateTooltip()
-    else tooltip:RefreshData() end
+    elseif tooltip==GameTooltip and assistant and assistant.RefreshItemTooltip and assistant.RefreshItemTooltip(tooltip) then return
+    elseif tooltip==GameTooltip and B.CrateView and B.CrateView.tip==owner then
+        local show=owner:GetScript("OnEnter")
+        if show then show(owner) end
+    elseif tooltip==GameTooltip and type(owner.UpdateTooltip)=="function" and not (owner.IsProtected and owner:IsProtected()) then
+        -- 拍卖行等会在物品提示后添加卖家信息，优先让当前按钮重绘完整内容。
+        pcall(owner.UpdateTooltip,owner)
+        if not state.owner and tooltip.RefreshData and tooltip:IsShown() and tooltip:IsOwned(owner) then
+            local current=tooltip:GetPrimaryTooltipInfo()
+            if not S.IsSecretValue(current) and current==info then tooltip:RefreshData() end
+        end
+    elseif tooltip.RefreshData then tooltip:RefreshData() end
+end
+function Cache:RefreshInventoryHover(key)
+    if key=="LSHIFT" or key=="RSHIFT" then
+        RefreshHover(self,hover,GameTooltip)
+        RefreshHover(self,reference,ItemRefTooltip)
+    end
 end
 function Cache:AppendTooltip(item,tooltip,processed)
     if self.tooltipHook and not processed then return end
@@ -490,7 +631,7 @@ function Cache:AppendTooltip(item,tooltip,processed)
         if config.showInventoryTooltip==false then return end
         local expanded=IsShiftKeyDown()
         local overflow=AppendInventoryTooltip(self,item.itemID,tooltip,config.inventoryCharacterLimit,expanded)
-        TrackHover(tooltip,overflow,expanded)
+        TrackHover(tooltip,item.itemID,overflow,expanded)
     end
 end
 
@@ -505,32 +646,97 @@ end
 
 -- 供自行构建物品提示的组件调用，背包停用后不再展示保留的快照。
 function B:AppendInventoryTooltip(tooltip,itemID,refresh)
-    if itemID and Cache.db and CanShowItemTooltip(tooltip) then Cache:AppendCachedInventory(tooltip,itemID,refresh) end
-end
-
-function Cache:AppendCachedInventory(tooltip,itemID,refresh)
-    local config=B:GetConfig()
-    if not config or config.showInventoryTooltip==false then return end
-    local limit,expanded=config.inventoryCharacterLimit,IsShiftKeyDown()
-    -- The native result tooltip can rebuild every frame while hovered.
-    -- Recheck clock-based mail and auction expiry on the next second.
-    if B.guildOpen then
-        local overflow=AppendInventoryTooltip(self,itemID,tooltip,limit,expanded)
-        TrackHover(tooltip,overflow,expanded,refresh)
+    if not Cache.db or not CanShowItemTooltip(tooltip) or S.IsSecretValue(itemID) or type(itemID)~="number"
+        or itemID<=0 or itemID%1~=0 or self:GetConfig().showInventoryTooltip==false then return end
+    local state=tooltip==GameTooltip and hover or reference
+    local info=tooltip.GetPrimaryTooltipInfo and tooltip:GetPrimaryTooltipInfo()
+    if S.IsSecretValue(info) then return end
+    -- 购物和配方助手会在业务说明之后再次请求库存，只接管 Shift 重绘。
+    if info and state.info==info and state.owner and tooltip:IsOwned(state.owner) then
+        if refresh and state.itemID==itemID then state.refresh,state.expanded=refresh,IsShiftKeyDown() end
         return
     end
-    local now=time()
-    local lines=self.professionTooltip
-    if not lines or lines.itemID~=itemID or lines.second~=now or lines.limit~=limit
-        or lines.overflow and lines.expanded~=expanded then
-        lines=setmetatable({itemID=itemID,second=now,limit=limit,expanded=expanded},professionTooltipLineBuffer)
-        lines.overflow=AppendInventoryTooltip(self,itemID,lines,limit,expanded)
-        self.professionTooltip=lines
+    -- 当前原生提示已由回调判定为不可用时，不用业务按钮上的 ID 绕过过滤。
+    if info and Cache.tooltipHook and (S.CanAccessTable(info)==false or S.IsSecretValue(info.tooltipData) or info.tooltipData) then return end
+    Cache:AppendCachedInventory(tooltip,itemID,refresh)
+end
+
+-- 两个主提示和专业配方共享缓存。仅在该物品到期时重算，公会开库时实时检查权限。
+local function InventoryLines(self,itemID,limit,expanded)
+    local cache,now
+    if not B.guildOpen then
+        cache=self.professionTooltip
+        local locale=YUI.Locale.Current and YUI.Locale:Current()
+        local tokens=YUI.GUI2.tokens
+        if not cache or cache.limit~=limit or cache.locale~=locale or cache.tokens~=tokens then
+            cache={limit=limit,locale=locale,tokens=tokens,count=0,bagDelta={}}
+            self.professionTooltip=cache
+        end
+        local cached=cache[itemID]
+        if cached then
+            if cached.expires then now=time() end
+            if (not cached.expires or cached.expires>now) and (not cached.overflow or cached.expanded==expanded) then
+                if cached~=cache.newest then Unlink(cache,cached);LinkNewest(cache,cached) end
+                return cached
+            end
+            Invalidate(cache,cached)
+        end
     end
-    TrackHover(tooltip,lines.overflow,expanded,refresh)
+    local lines=setmetatable({itemID=itemID,expanded=expanded},professionTooltipLineBuffer)
+    lines.overflow=AppendInventoryTooltip(self,itemID,lines,limit,expanded,cache and lines,now)
+    if cache then
+        if cache.count>=maxTooltipItems then Invalidate(cache,cache.oldest) end
+        cache[itemID]=lines
+        cache.count=cache.count+1
+        LinkNewest(cache,lines)
+    end
+    return lines
+end
+local function DrawInventoryLines(tooltip,lines)
     for _,line in ipairs(lines) do
         if line[1] then tooltip:AddDoubleLine(unpack(line,2)) else tooltip:AddLine(unpack(line,2)) end
     end
+end
+function Cache:AppendCachedInventory(tooltip,itemID,refresh,owner,info)
+    local config=B:GetConfig()
+    if not config or config.showInventoryTooltip==false then return end
+    local limit,expanded=config.inventoryCharacterLimit,IsShiftKeyDown()
+    if B.guildOpen then
+        local overflow=AppendInventoryTooltip(self,itemID,tooltip,limit,expanded)
+        TrackHover(tooltip,itemID,overflow,expanded,refresh,owner,info)
+        return
+    end
+    local lines=InventoryLines(self,itemID,limit,expanded)
+    TrackHover(tooltip,itemID,lines.overflow,expanded,refresh,owner,info)
+    DrawInventoryLines(tooltip,lines)
+end
+function Cache:ShowRecipeInventory(owner,itemID,name)
+    local expanded=IsShiftKeyDown()
+    local lines=InventoryLines(self,itemID,B:GetConfig().inventoryCharacterLimit,expanded)
+    if #lines==0 then return end
+    GameTooltip:SetOwner(owner,"ANCHOR_RIGHT")
+    GameTooltip:ClearLines()
+    GameTooltip:AddLine(name,1,1,1,true)
+    TrackHover(GameTooltip,itemID,lines.overflow,expanded,nil,owner,nil)
+    hover.recipeName=name
+    DrawInventoryLines(GameTooltip,lines)
+    GameTooltip:Show()
+    hover.recipeLines=S.SafeNumber(GameTooltip:NumLines())
+    return true
+end
+function Cache:OnRecipeEnter(row,element)
+    if not self.db or not CanShowItemTooltip(GameTooltip) or B:GetConfig().showInventoryTooltip==false then return end
+    ClearRecipeTooltip()
+    local itemID,name=YUI.API.Bags.RecipeInventoryItem(row,element)
+    if not itemID then return end
+    if S.IsSecretValue(row.Label) then return end
+    local label=row.Label or row
+    if label.IsForbidden and label:IsForbidden() then return end
+    if GameTooltip:IsShown() then
+        local info,count=GameTooltip:GetPrimaryTooltipInfo(),GameTooltip:NumLines()
+        if not GameTooltip:IsOwned(label) or S.IsSecretValue(info) or info or S.IsSecretValue(count) or count~=1 then return end
+    end
+    self:ShowRecipeInventory(label,itemID,name)
 end
 function Cache:Forget(key)
     if not self.db then return end
@@ -663,8 +869,9 @@ function Cache:Merge(payload)
             existing.locations=existing.locations or {}
             for kind,snapshot in pairs(character.locations) do
                 local previous=existing.locations[kind]
+                -- 已逐项构建独立的干净快照，保留本次汇总生成的到期索引。
                 if not previous or (snapshot.updated>previous.updated or snapshot.updated==previous.updated and snapshot.revision>(previous.revision or 0))
-                    and (snapshot.complete or not previous.complete) then existing.locations[kind]=B:Copy(snapshot) end
+                    and (snapshot.complete or not previous.complete) then existing.locations[kind]=snapshot end
             end
         end
     end

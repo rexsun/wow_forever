@@ -14,8 +14,7 @@ local WHITE = "Interface\\Buttons\\WHITE8X8"
 local function G(n) return _G[n] end
 local function secret(v) return M.Secret and M.Secret(v) end
 local function num(v) return type(v) == "number" and not secret(v) end
-local function now() return M.Now() end
-local function combat() return M.Combat() end
+local now, combat = M.Now, M.Combat
 
 local function fs(parent, tmpl)
     local s = parent:CreateFontString(nil, "OVERLAY", tmpl or "GameFontHighlightSmall")
@@ -34,51 +33,38 @@ local function mmss(s)
     return M.MMSS and M.MMSS(s) or string.format("%d:%02d", math.floor(math.max(0, s) / 60), math.floor(math.max(0, s)) % 60)
 end
 
+local function mkBar(name, w, h, y, strata, b1, b2, b3, b4, s1, s2, s3, s4, a1, a2, a3, mx, val)
+    local f = CreateFrame("Frame", name, UIParent)
+    f:SetSize(w, h); f:SetPoint("TOP", UIParent, "TOP", 0, y); f:SetFrameStrata(strata)
+    local bdr = tex(f, "BACKGROUND", b1, b2, b3, b4); bdr:SetAllPoints(f)
+    local bg = tex(f, "BORDER", 0.05, 0.06, 0.09, 0.94); bg:SetPoint("TOPLEFT", 1, -1); bg:SetPoint("BOTTOMRIGHT", -1, 1)
+    local bar = CreateFrame("StatusBar", nil, f)
+    bar:SetPoint("TOPLEFT", 4, -1); bar:SetPoint("BOTTOMRIGHT", -1, 1)
+    bar:SetStatusBarTexture(WHITE); bar:SetStatusBarColor(s1, s2, s3, s4); bar:SetMinMaxValues(0, mx); bar:SetValue(val)
+    local acc = tex(f, "ARTWORK", a1, a2, a3, 0.95); acc:SetPoint("TOPLEFT", 1, -1); acc:SetPoint("BOTTOMLEFT", 1, 1); acc:SetWidth(3)
+    local txt = fs(bar, "GameFontNormal"); txt:SetPoint("TOPLEFT", 8, -6); txt:SetPoint("TOPRIGHT", -8, -6); txt:SetHeight(16)
+    local sub = fs(bar); sub:SetPoint("BOTTOMLEFT", 8, 5); sub:SetPoint("BOTTOMRIGHT", -8, 5); sub:SetHeight(14)
+    f:Hide(); f.bar, f.txt, f.sub, f.bdr, f.acc = bar, txt, sub, bdr, acc
+    return f
+end
+
 -- ---------- 1. 排场守护器（SafeQueue 独立浮条：精确倒计时 + 防误退提醒，不碰暴雪框体）----------
 U.queuePlayed = {}
 local function ensureQueueBar()
     if U.qbar then return U.qbar end
-    local f = CreateFrame("Frame", "GIFvPvP_queue", UIParent)
-    f:SetSize(316, 46)
-    f:SetPoint("TOP", UIParent, "TOP", 0, -78)
-    f:SetFrameStrata("DIALOG")
+    local f = mkBar("GIFvPvP_queue", 316, 46, -78, "DIALOG", 0.95, 0.78, 0.22, 0.85, 0.14, 0.56, 0.28, 0.36, 0.25, 0.88, 0.42, 80, 80)
     f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", function(self) self:StartMoving() end)
-    f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-    local bdr = f:CreateTexture(nil, "BACKGROUND", nil, -1)
-    bdr:SetTexture(WHITE); bdr:SetAllPoints(f); bdr:SetVertexColor(0.95, 0.78, 0.22, 0.85)
-    local bg = f:CreateTexture(nil, "BACKGROUND", nil, 0)
-    bg:SetTexture(WHITE); bg:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1); bg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
-    bg:SetVertexColor(0.05, 0.06, 0.09, 0.94)
-    local bar = CreateFrame("StatusBar", nil, f)
-    bar:SetPoint("TOPLEFT", f, "TOPLEFT", 4, -1)
-    bar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
-    bar:SetStatusBarTexture(WHITE)
-    bar:SetStatusBarColor(0.14, 0.56, 0.28, 0.36)
-    bar:SetMinMaxValues(0, 80)
-    bar:SetValue(80)
-    local acc = tex(f, "ARTWORK", 0.25, 0.88, 0.42, 0.95)
-    acc:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1); acc:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 1, 1); acc:SetWidth(3)
-    local txt = fs(bar, "GameFontNormal")
-    txt:SetPoint("TOPLEFT", bar, "TOPLEFT", 8, -6)
-    txt:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -8, -6)
-    txt:SetHeight(16)
-    local sub = fs(bar, "GameFontHighlightSmall")
-    sub:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 8, 6)
-    sub:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -8, 6)
-    sub:SetHeight(14)
-    sub:SetText(L("防误点「离开队列」，请直接点「进入」", "Avoid Leave Queue by mistake - click Enter"))
-    sub:SetTextColor(0.95, 0.84, 0.45)
-    f:Hide()
-    f.bar, f.txt, f.sub, f.bdr, f.acc = bar, txt, sub, bdr, acc
+    f:SetScript("OnDragStart", f.StartMoving); f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f.sub:SetText(L("防误点「离开队列」，请直接点「进入」", "Avoid Leave Queue by mistake - click Enter"))
+    f.sub:SetTextColor(0.95, 0.84, 0.45)
     U.qbar = f
     return f
 end
-local qtick = CreateFrame("Frame")
+local qtick
 function U.CheckQueue()
     if not M.Get("safeQueue") then
         if U.qbar then U.qbar:Hide() end
-        qtick:SetScript("OnUpdate", nil)
+        if qtick then qtick:SetScript("OnUpdate", nil) end
         return false
     end
     local gbs = G("GetBattlefieldStatus")
@@ -126,6 +112,7 @@ function U.CheckQueue()
             U.queuePlayed[found] = true
             if M.Get("queueSound") then M.Sound() end
         end
+        qtick = qtick or CreateFrame("Frame")
         if not qtick:GetScript("OnUpdate") then
             local a = 0
             qtick:SetScript("OnUpdate", function(_, el) a = a + (el or 0); if a >= 0.25 then a = 0; pcall(U.CheckQueue) end end)
@@ -133,7 +120,7 @@ function U.CheckQueue()
         return true
     else
         if U.qbar then U.qbar:Hide() end
-        qtick:SetScript("OnUpdate", nil)
+        if qtick then qtick:SetScript("OnUpdate", nil) end
         return false
     end
 end
@@ -155,35 +142,8 @@ U.HasSelfRes = hasSelfRes
 
 local function ensureResBar()
     if U.rbar then return U.rbar end
-    local f = CreateFrame("Frame", "GIFvPvP_res", UIParent)
-    f:SetSize(284, 44)
-    f:SetPoint("TOP", UIParent, "TOP", 0, -155)
-    f:SetFrameStrata("MEDIUM")
-    local bdr = f:CreateTexture(nil, "BACKGROUND", nil, -1)
-    bdr:SetTexture(WHITE); bdr:SetAllPoints(f); bdr:SetVertexColor(0.35, 0.6, 1, 0.7)
-    local bg = f:CreateTexture(nil, "BACKGROUND", nil, 0)
-    bg:SetTexture(WHITE); bg:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1); bg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
-    bg:SetVertexColor(0.05, 0.05, 0.09, 0.92)
-    local bar = CreateFrame("StatusBar", nil, f)
-    bar:SetPoint("TOPLEFT", f, "TOPLEFT", 4, -1)
-    bar:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
-    bar:SetStatusBarTexture(WHITE)
-    bar:SetStatusBarColor(0.32, 0.55, 0.95, 0.38)
-    bar:SetMinMaxValues(0, 30)
-    bar:SetValue(0)
-    local acc = tex(f, "ARTWORK", 0.35, 0.65, 1, 0.95)
-    acc:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1); acc:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 1, 1); acc:SetWidth(3)
-    local txt = fs(bar, "GameFontNormal")
-    txt:SetPoint("TOPLEFT", bar, "TOPLEFT", 8, -6)
-    txt:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -8, -6)
-    txt:SetHeight(16)
-    local sub = fs(bar, "GameFontHighlightSmall")
-    sub:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 8, 5)
-    sub:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -8, 5)
-    sub:SetHeight(14)
-    sub:SetTextColor(1, 0.82, 0.28)
-    f:Hide()
-    f.bar, f.txt, f.sub = bar, txt, sub
+    local f = mkBar("GIFvPvP_res", 284, 44, -155, "MEDIUM", 0.35, 0.6, 1, 0.7, 0.32, 0.55, 0.95, 0.38, 0.35, 0.65, 1, 30, 0)
+    f.sub:SetTextColor(1, 0.82, 0.28)
     U.rbar = f
     return f
 end
@@ -267,11 +227,7 @@ function U.TickRes()
 end
 
 -- ---------- 3. 纯手动一键战术报点微条（绝不自动发言，绝不带插件名）----------
-local BG_WHOLE = { ["奥特兰克山谷"] = true, ["奧特蘭克山谷"] = true, ["Alterac Valley"] = true, ["阿拉希盆地"] = true, ["Arathi Basin"] = true, ["战歌峡谷"] = true, ["戰歌峽谷"] = true, ["Warsong Gulch"] = true }
-local CLASS_CN = {
-    WARRIOR = "战士", PALADIN = "圣骑士", HUNTER = "猎人", ROGUE = "盗贼",
-    PRIEST = "牧师", SHAMAN = "萨满", MAGE = "法师", WARLOCK = "术士", DRUID = "德鲁伊",
-}
+local BG_WHOLE = "|奥特兰克山谷|奧特蘭克山谷|Alterac Valley|阿拉希盆地|Arathi Basin|战歌峡谷|戰歌峽谷|Warsong Gulch|"
 function U.SubZone()
     local g = G("GetSubZoneText")
     if g then
@@ -297,7 +253,7 @@ function U.CurrentPlace()
     local g = G("GetSubZoneText")
     if g then
         local ok, s = pcall(g)
-        if ok and type(s) == "string" and not secret(s) and s ~= "" and not BG_WHOLE[s] then return s end
+        if ok and type(s) == "string" and not secret(s) and s ~= "" and not BG_WHOLE:find("|" .. s .. "|", 1, true) then return s end
     end
     if M.AV and M.AV.NearestBase then
         local nb = M.AV.NearestBase()
@@ -325,8 +281,9 @@ local function enemyTargetClass()
         if okP and not secret(isP) and isP and okE and not secret(isE) and isE then
             local okC, loc, tok = pcall(uc, u)
             if okC then
-                if not secret(tok) and type(tok) == "string" and CLASS_CN[tok] then
-                    return L(CLASS_CN[tok], (not secret(loc) and type(loc) == "string" and loc ~= "") and loc or tok)
+                local cn = not secret(tok) and type(tok) == "string" and ns.Data and ns.Data.classCn and ns.Data.classCn[tok:sub(1, 1) .. tok:sub(2):lower()]
+                if cn then
+                    return L(cn, (not secret(loc) and type(loc) == "string" and loc ~= "") and loc or tok)
                 elseif not secret(loc) and type(loc) == "string" and loc ~= "" then
                     return loc
                 end
@@ -449,8 +406,9 @@ function U.UpdateCalloutTitle()
     f.headText:SetText(string.format(L("报点 · %s", "Call · %s"), p))
 end
 
--- ---------- 4. 阿拉希盆地资源胜负预测（Capping 经典算法）----------
+-- ---------- 4. 通用资源战场胜负倒计时（实测滑动窗口速率 + 经典阿拉希速率兜底，适配阿拉希/深风/风暴/无限服新战场）----------
 local AB_RATE = { [0] = 0, [1] = 10 / 12, [2] = 10 / 9, [3] = 10 / 6, [4] = 10 / 3, [5] = 30 }
+local scoreHist = {}
 function U.ReadABScore()
     local W = C_UIWidgetManager
     if not (W and W.GetTopCenterWidgetSetID and W.GetAllWidgetsBySetID) then return nil end
@@ -458,83 +416,117 @@ function U.ReadABScore()
     if not ok or not set then return nil end
     local ok2, list = pcall(W.GetAllWidgetsBySetID, set)
     if not ok2 or type(list) ~= "table" then return nil end
-    local a, h, goal
+    local a, h, goal, wa, wh, unl = nil, nil, nil, nil, nil, {}
     for _, w in ipairs(list) do
-        for _, fn in ipairs({ "GetDoubleStatusBarWidgetVisualizationInfo", "GetIconAndTextWidgetVisualizationInfo", "GetTextWithStateWidgetVisualizationInfo" }) do
+        for _, fn in ipairs({ "GetDoubleStatusBarWidgetVisualizationInfo", "GetStatusBarWidgetVisualizationInfo", "GetIconAndTextWidgetVisualizationInfo", "GetTextWithStateWidgetVisualizationInfo" }) do
             local f = W[fn]
             if f then
                 local ok3, info = pcall(f, w.widgetID)
                 if ok3 and type(info) == "table" then
-                    if num(info.leftBarValue) and num(info.rightBarValue) and num(info.leftBarMax) and info.leftBarMax >= 1000 then
+                    if num(info.leftBarValue) and num(info.rightBarValue) and num(info.leftBarMax) and info.leftBarMax >= 500 then
                         a, h, goal = info.leftBarValue, info.rightBarValue, info.leftBarMax
+                    elseif num(info.barValue) and num(info.barMax) and info.barMax >= 500 then
+                        unl[#unl + 1] = { info.barValue, info.barMax }
                     elseif type(info.text) == "string" and not secret(info.text) then
-                        local v, mx = info.text:match("(%d+)%s*/%s*(%d+)")
-                        if v and mx and tonumber(mx) >= 1000 then
-                            local low = T.Low(T.Clean(info.text) or "")
-                            local fside = T.FactionIn(low)
+                        local v, mx = info.text:match("([0-9]+)[ \t]*/[ \t]*([0-9]+)")
+                        if v and mx and tonumber(mx) >= 500 then
+                            local fside = T.FactionIn(T.Low(T.Clean(info.text) or ""))
                             if fside == "Alliance" then a, goal = tonumber(v), tonumber(mx)
-                            elseif fside == "Horde" then h, goal = tonumber(v), tonumber(mx) end
+                            elseif fside == "Horde" then h, goal = tonumber(v), tonumber(mx)
+                            else unl[#unl + 1] = { tonumber(v), tonumber(mx) } end
                         end
                     end
                 end
             end
         end
+        if W.GetDoubleStateIconRowVisualizationInfo then
+            local ok4, di = pcall(W.GetDoubleStateIconRowVisualizationInfo, w.widgetID)
+            if ok4 and type(di) == "table" then
+                local la, lh = 0, 0
+                for _, ic in ipairs(type(di.leftIcons) == "table" and di.leftIcons or {}) do if ic and ic.iconState == 1 then la = la + 1 end end
+                for _, ic in ipairs(type(di.rightIcons) == "table" and di.rightIcons or {}) do if ic and ic.iconState == 1 then lh = lh + 1 end end
+                if la + lh > 0 then wa, wh = la, lh end
+            end
+        end
     end
-    if a and h then return a, h, goal or 2000 end
+    if not (a and h) and #unl >= 2 then a, h, goal = unl[1][1], unl[2][1], unl[1][2] end
+    if a and h then return a, h, goal or 2000, wa, wh end
     return nil
 end
 
-function U.ABPredict(aScore, hScore, aBases, hBases, goal)
+function U.ABPredict(aScore, hScore, aBases, hBases, goal, raIn, rhIn)
     goal = goal or 2000
-    local ra, rh = AB_RATE[aBases or 0] or 0, AB_RATE[hBases or 0] or 0
-    if ra == 0 and rh == 0 then return nil end
+    local ra = raIn or (AB_RATE[aBases or 0] or 0)
+    local rh = rhIn or (AB_RATE[hBases or 0] or 0)
+    if ra <= 0 and rh <= 0 then return nil end
     local ta = ra > 0 and math.max(0, goal - aScore) / ra or math.huge
     local th = rh > 0 and math.max(0, goal - hScore) / rh or math.huge
     if ta == math.huge and th == math.huge then return nil end
     local winner = ta <= th and "Alliance" or "Horde"
     local eta = math.min(ta, th)
-    -- 落后方需要至少占几个点才能在领先方之前到 goal
     local need
-    if winner == "Alliance" and hScore < goal then
-        for nb = 1, 5 do
-            local tTry = math.max(0, goal - hScore) / AB_RATE[nb]
-            local tOpp = AB_RATE[math.max(0, 5 - nb)] > 0 and (math.max(0, goal - aScore) / AB_RATE[math.max(0, 5 - nb)]) or math.huge
-            if tTry < tOpp then need = nb; break end
-        end
-    elseif winner == "Horde" and aScore < goal then
-        for nb = 1, 5 do
-            local tTry = math.max(0, goal - aScore) / AB_RATE[nb]
-            local tOpp = AB_RATE[math.max(0, 5 - nb)] > 0 and (math.max(0, goal - hScore) / AB_RATE[math.max(0, 5 - nb)]) or math.huge
-            if tTry < tOpp then need = nb; break end
+    if not raIn and not rhIn then
+        local losScore = winner == "Alliance" and hScore or aScore
+        local winScore = winner == "Alliance" and aScore or hScore
+        if losScore < goal then
+            for nb = 1, 5 do
+                local tTry = math.max(0, goal - losScore) / AB_RATE[nb]
+                local rOpp = AB_RATE[math.max(0, 5 - nb)]
+                local tOpp = rOpp > 0 and (math.max(0, goal - winScore) / rOpp) or math.huge
+                if tTry < tOpp then need = nb; break end
+            end
         end
     end
-    return winner, eta, need
+    return winner, eta, need, math.min(goal, math.floor(aScore + ra * eta + 0.5)), math.min(goal, math.floor(hScore + rh * eta + 0.5))
+end
+
+local function sampleScore(a, h, ca, ch)
+    local t = now()
+    local last = scoreHist[#scoreHist]
+    if last and (a < last.a or h < last.h or (ca + ch > 0 and (last.ca ~= ca or last.ch ~= ch))) then
+        scoreHist = {}
+        last = nil
+    end
+    if not last or last.a ~= a or last.h ~= h then
+        scoreHist[#scoreHist + 1] = { t = t, a = a, h = h, ca = ca, ch = ch }
+        while #scoreHist > 12 do table.remove(scoreHist, 1) end
+    end
+    while #scoreHist > 2 and (t - scoreHist[1].t) > 25 do table.remove(scoreHist, 1) end
+    if #scoreHist >= 2 then
+        local f, l = scoreHist[1], scoreHist[#scoreHist]
+        local dt = l.t - f.t
+        if dt >= 2 then
+            local ra, rh = (l.a - f.a) / dt, (l.h - f.h) / dt
+            if ra > 0 or rh > 0 then return ra, rh, math.max(0, t - l.t) end
+        end
+    end
+    return nil
 end
 
 function U.ABLine()
-    if M.map ~= "AB" or not M.Get("abPredict") then return nil end
-    local a, h, goal = U.ReadABScore()
+    if M.map == "AV" or M.map == "WSG" or not M.Get("abPredict") then return nil end
+    local a, h, goal, wa, wh = U.ReadABScore()
     if not a then return nil end
     local ca, ch = 0, 0
     for _, b in pairs(M.bases) do
         if b.st == "A" then ca = ca + 1 elseif b.st == "H" then ch = ch + 1 end
     end
-    local win, eta, need = U.ABPredict(a, h, ca, ch, goal)
+    if ca == 0 and ch == 0 and wa and wh then ca, ch = wa, wh end
+    local ra, rh, lag = sampleScore(a, h, ca, ch)
+    local win, eta, need, fa, fh = U.ABPredict(a, h, ca, ch, goal, ra, rh)
     if not win then return nil end
+    if lag then eta = math.max(0, eta - lag) end
     local mine = M.MyFaction()
     local r, g, bl = M.FRGB(win)
     local extra = (win ~= mine and need) and string.format(L("（需%d点翻盘）", " (need %d)"), need) or ""
-    local diff = (mine == "Alliance") and (a - h) or (h - a)
-    local bdiff = (mine == "Alliance") and (ca - ch) or (ch - ca)
-    local sc = (diff / 350) + (bdiff * 0.75) + (win == mine and 0.55 or -0.55)
-    local wp = math.max(5, math.min(95, math.floor(100 / (1 + math.exp(-sc)) + 0.5)))
-    return { string.format(L("AI战局：%s %s胜%s", "AI: %s wins in %s%s"), M.FName(win), mmss(eta), extra), string.format(L("胜率%d%%", "%d%%"), wp), r, g, bl, wp / 100 }
+    local prog = math.max(0.05, math.min(1, math.max(a, h) / (goal > 0 and goal or 2000)))
+    local right = (fa and fh) and string.format("%d:%d", fa, fh) or mmss(eta)
+    return { string.format(L("胜负倒计时：%s %s胜%s", "Win ETA: %s %s%s"), M.FName(win), mmss(eta), extra), right, r, g, bl, prog }
 end
 
 -- ---------- 5. 荣誉 & 战场声望效率追踪（奥山 / 战歌 / 阿拉希）+ 战后总结卡 ----------
 local BG_FID = { AVA = 730, AVH = 729, WSGA = 890, WSGH = 889, ABA = 509, ABH = 510 }
-local STANDINGS = { L("仇恨", "Hated"), L("敌对", "Hostile"), L("冷淡", "Unfriendly"), L("中立", "Neutral"),
-    L("友善", "Friendly"), L("尊敬", "Honored"), L("崇敬", "Revered"), L("崇拜", "Exalted") }
+local STANDINGS
 
 local function todayKey()
     return date and date("%Y-%m-%d") or "today"
@@ -577,6 +569,7 @@ end
 
 function U.ResetMatch()
     U.mStart = now()
+    scoreHist = {}
     U.mHonor, U.mRep, U.mHK = 0, 0, 0
     U.mEnded = nil
     local _, _, _, _, val = U.ReadAVRep()
@@ -630,47 +623,31 @@ end
 local function ensureSumCard()
     if U.sumCard then return U.sumCard end
     local f = CreateFrame("Frame", "GIFvPvP_sum", UIParent)
-    f:SetSize(316, 112)
-    f:SetPoint("TOP", UIParent, "TOP", 0, -210)
-    f:SetFrameStrata("DIALOG")
-    local bdr = f:CreateTexture(nil, "BACKGROUND", nil, -1)
-    bdr:SetTexture(WHITE); bdr:SetAllPoints(f); bdr:SetVertexColor(0.55, 0.48, 0.30, 0.9)
-    local bg = f:CreateTexture(nil, "BACKGROUND", nil, 0)
-    bg:SetTexture(WHITE); bg:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1); bg:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
-    bg:SetVertexColor(0.05, 0.06, 0.09, 0.95)
-    local top = tex(f, "ARTWORK", 1, 0.82, 0, 0.9)
-    top:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
-    top:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
-    top:SetHeight(2)
-    local title = fs(f, "GameFontNormal")
-    title:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -10)
-    title:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -10)
-    title:SetHeight(16)
-    local l1 = fs(f, "GameFontHighlightSmall")
-    l1:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
-    l1:SetPoint("TOPRIGHT", title, "BOTTOMRIGHT", 0, -6)
-    l1:SetHeight(14)
-    local l2 = fs(f, "GameFontHighlightSmall")
-    l2:SetPoint("TOPLEFT", l1, "BOTTOMLEFT", 0, -5)
-    l2:SetPoint("TOPRIGHT", l1, "BOTTOMRIGHT", 0, -5)
-    l2:SetHeight(14)
-    local l3 = fs(f, "GameFontHighlightSmall")
-    l3:SetPoint("TOPLEFT", l2, "BOTTOMLEFT", 0, -5)
-    l3:SetPoint("TOPRIGHT", l2, "BOTTOMRIGHT", 0, -5)
-    l3:SetHeight(14)
-    local l4 = fs(f, "GameFontDisableSmall")
-    l4:SetPoint("TOPLEFT", l3, "BOTTOMLEFT", 0, -7)
-    l4:SetPoint("TOPRIGHT", l3, "BOTTOMRIGHT", 0, -7)
-    l4:SetHeight(13)
+    f:SetSize(316, 112); f:SetPoint("TOP", 0, -210); f:SetFrameStrata("DIALOG")
+    tex(f, "BACKGROUND", 0.55, 0.48, 0.30, 0.9):SetAllPoints(f)
+    local bg = tex(f, "BORDER", 0.05, 0.06, 0.09, 0.95); bg:SetPoint("TOPLEFT", 1, -1); bg:SetPoint("BOTTOMRIGHT", -1, 1)
+    local top = tex(f, "ARTWORK", 1, 0.82, 0, 0.9); top:SetPoint("TOPLEFT", 1, -1); top:SetPoint("TOPRIGHT", -1, -1); top:SetHeight(2)
+    local title = fs(f, "GameFontNormal"); title:SetPoint("TOPLEFT", 10, -10); title:SetPoint("TOPRIGHT", -76, -10); title:SetHeight(16)
+    local po = CreateFrame("Button", nil, f); po:SetSize(62, 16); po:SetPoint("TOPRIGHT", -6, -8)
+    tex(po, "BACKGROUND", 0.2, 0.06, 0.06, 0.92):SetAllPoints()
+    local pot = fs(po); pot:SetPoint("CENTER"); pot:SetJustifyH("CENTER"); pot:SetText("|cffff8888" .. L("永久关闭", "Never") .. "|r")
+    po:SetScript("OnClick", function()
+        M.Opt().statsCard = false; f:Hide()
+        if ns.Print then ns.Print(L("已永久关闭战场战后总结卡（设置 → 战场 可重开）", "BG summary card disabled (Settings > Battlegrounds)")) end
+    end)
+    f.permOff, f.title = po, title
+    for i = 1, 4 do
+        local s = fs(f, i == 4 and "GameFontDisableSmall" or nil)
+        local y = i == 4 and -91 or (-13 - i * 19)
+        s:SetPoint("TOPLEFT", 10, y); s:SetPoint("TOPRIGHT", -10, y); s:SetHeight(i == 4 and 13 or 14)
+        f["l" .. i] = s
+    end
     f:EnableMouse(true)
     f:SetScript("OnMouseUp", function(self, btn)
         if btn == "LeftButton" and M.SendBG then M.SendBG(U.DailyRecapText()) end
         self:Hide()
     end)
-    f:Hide()
-    f.title, f.l1, f.l2, f.l3, f.l4 = title, l1, l2, l3, l4
-    U.sumCard = f
-    return f
+    f:Hide(); U.sumCard = f; return f
 end
 
 function U.ShowDailyCard(matchEnd)
@@ -734,7 +711,7 @@ function U.CheckWinner()
             d.rep = (d.rep or 0) + extra
         end
     end
-    if not M.Get("stats") then return end
+    if not (M.Get("stats") and M.Get("statsCard")) then return end
     U.ShowDailyCard({ won = won, dur = dur })
 end
 
@@ -758,6 +735,7 @@ function U.StatsLines()
             local isAV = (M.map == "AV")
             local gained = U.mRep0 and math.max(U.mRep or 0, val - U.mRep0) or (U.mRep or 0)
             local toEx = math.max(0, 42000 - val)
+            if not STANDINGS then STANDINGS = { L("仇恨", "Hated"), L("敌对", "Hostile"), L("冷淡", "Unfriendly"), L("中立", "Neutral"), L("友善", "Friendly"), L("尊敬", "Honored"), L("崇敬", "Revered"), L("崇拜", "Exalted") } end
             local stName = STANDINGS[stand] or ""
             local bagRep, bagDet = 0, nil
             if isAV and M.AV and M.AV.BagRepValue then bagRep, bagDet = M.AV.BagRepValue() end
@@ -815,6 +793,7 @@ function U.Enter()
 end
 function U.Leave()
     uev:UnregisterAllEvents()
+    scoreHist = {}
     if U.rbar then U.rbar:Hide() end
     if U.cbtns and M.boxes and M.boxes.callout then M.boxes.callout:Hide() end
 end

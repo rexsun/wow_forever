@@ -1373,8 +1373,8 @@ function ConfigSets:GetSavedGroupMonitorRanks(profile, groupId)
     return ranks
 end
 
-function ConfigSets:CaptureSealClaimOverrides(profile, specKey)
-    local root = YHUD:GetCanonicalProfile(profile)
+function ConfigSets:CaptureDraftOfficialOverrides(profile, specKey, root)
+    root = root or YHUD:GetCanonicalProfile(profile)
     local overrides = root.officialOverridesBySpec or {}
     root.officialOverridesBySpec = overrides
     overrides[specKey] = BuildSpecOverrides(root, {
@@ -1384,6 +1384,8 @@ function ConfigSets:CaptureSealClaimOverrides(profile, specKey)
         suppressedOfficial = profile.suppressedOfficial,
     }, overrides[specKey])
 end
+
+ConfigSets.CaptureSealClaimOverrides = ConfigSets.CaptureDraftOfficialOverrides
 
 function ConfigSets:RestoreSealClaimPlacement(profile, specKey, definition)
     local overrides = profile.officialOverridesBySpec
@@ -3154,24 +3156,37 @@ local function RecordApplyElapsed(startedAt)
     end
 end
 
-function ConfigSets:PlanNativeCategorySync(profile, specKey)
+local function NativeCategoryAssignments(profile, specKey, draft)
+    if type(profile) ~= "table" then return nil, "invalid-profile" end
+    local edits
+    if draft then
+        local baseline = draft.nativeCategoryBaselines and draft.nativeCategoryBaselines[specKey]
+        if not baseline or draft.viewSpecKey ~= specKey then return nil, "stale-native-category-plan" end
+        -- 只认草稿中改过的目标。保存期间重新读取原生列表可能带入其他差异。
+        edits = YHUD:SnapshotNativeCategoryTargets(draft.profile, baseline)
+        if not next(edits) then return {} end
+    end
+    local scoped, code = profile
+    if rawget(profile, "_yhudSpecKey") ~= specKey then
+        scoped, code = YHUD:GetScopedProfile(profile, specKey, true)
+    end
+    if not scoped then return nil, code or "native-category-content-not-found" end
+    return YHUD:GetOfficialNativeCategoryAssignments(scoped, edits)
+end
+
+function ConfigSets:PlanNativeCategorySync(profile, specKey, draft)
     if type(profile) ~= "table"
         or type(YHUD.GetOfficialNativeCategoryAssignments) ~= "function" then
         return nil, "native-category-profile-unavailable"
     end
     specKey = specKey or YHUD:GetCurrentSpecKey()
     if not YHUD:IsStableSpecKey(specKey) then return nil end
-    local scopedProfile, scopeCode = YHUD:GetScopedProfile(
-        profile,
-        specKey,
-        true
-    )
-    if not scopedProfile then
-        return nil, scopeCode or "native-category-content-not-found"
-    end
-    local assignments, code =
-        YHUD:GetOfficialNativeCategoryAssignments(scopedProfile)
+    local assignments, code = NativeCategoryAssignments(profile, specKey, draft)
     if not assignments then return nil, code end
+    if draft and #assignments == 0 then
+        return { kind = "cooldown-category-reload", requests = {} }, nil,
+            { changedCount = 0, requiresReload = false, activationMode = "none" }
+    end
     local adapter = YUI.API and YUI.API.CooldownViewer
     if not (adapter
         and type(adapter.PlanCategoryAssignments) == "function") then
@@ -3182,7 +3197,7 @@ function ConfigSets:PlanNativeCategorySync(profile, specKey)
     return plan, nil, report
 end
 
-function ConfigSets:ValidateNativeCategorySyncPlan(profile, specKey, plan)
+function ConfigSets:ValidateNativeCategorySyncPlan(profile, specKey, plan, draft)
     if type(plan) ~= "table"
         or plan.kind ~= "cooldown-category-reload"
         or type(plan.requests) ~= "table" then
@@ -3192,16 +3207,7 @@ function ConfigSets:ValidateNativeCategorySyncPlan(profile, specKey, plan)
     if not YHUD:IsStableSpecKey(specKey) then
         return nil, "invalid-spec-key"
     end
-    local scopedProfile, scopeCode = YHUD:GetScopedProfile(
-        profile,
-        specKey,
-        true
-    )
-    if not scopedProfile then
-        return nil, scopeCode or "native-category-content-not-found"
-    end
-    local assignments, code =
-        YHUD:GetOfficialNativeCategoryAssignments(scopedProfile)
+    local assignments, code = NativeCategoryAssignments(profile, specKey, draft)
     if not assignments then return nil, code end
 
     local requestsByCooldownID = {}
@@ -3401,20 +3407,25 @@ local function Apply(data, _, context)
         or options.nativeCategorySyncEligible ~= false
     if targetRuntime and not rollback and nativeCategorySyncEligible then
         local syncCode
+        -- 编辑器预检、实际应用和重载前复核必须使用同一份草稿基线。
+        -- 独立应用方案和导入没有草稿，仍按整套方案处理。
+        local specKey = YHUD:GetCurrentSpecKey()
+        local draft = prepared and prepared.session.nativeCategoryBaselines and prepared.session
         if options and options.nativeCategoryReloadApproved == true
             and type(options.nativeCategoryPlan) == "table" then
             local valid
             valid, syncCode = ConfigSets:ValidateNativeCategorySyncPlan(
                 targetRuntime,
-                YHUD:GetCurrentSpecKey(),
-                options.nativeCategoryPlan
+                specKey,
+                options.nativeCategoryPlan,
+                draft
             )
             if not valid then error(syncCode) end
             nativeCategoryPlan = options.nativeCategoryPlan
             nativeCategoryReport = options.nativeCategoryReport
         else
             nativeCategoryPlan, syncCode, nativeCategoryReport =
-                ConfigSets:PlanNativeCategorySync(targetRuntime)
+                ConfigSets:PlanNativeCategorySync(targetRuntime, specKey, draft)
             if syncCode then error(syncCode) end
         end
         if nativeCategoryReport
@@ -3566,7 +3577,12 @@ local function AssignmentReady()
     if YHUD.IsEnabled and not YHUD:IsEnabled() then
         return false, "product-disabled"
     end
-    if YHUD.View and YHUD.View.active ~= true then
+    -- 职业关闭时，独立模块仍需随专精应用方案。产品尚未启动时继续等待。
+    if YHUD.IsClassMonitorEnabled and YHUD:IsClassMonitorEnabled() == false then
+        if not YHUD.IsMonitorRuntimeActive or YHUD:IsMonitorRuntimeActive() ~= true then
+            return false, "runtime-inactive"
+        end
+    elseif YHUD.View and YHUD.View.active ~= true then
         return false, "runtime-inactive"
     end
     return true
@@ -3794,6 +3810,61 @@ function ConfigSets:PatchActiveGroupPlacement(
     end
 
     return YHUD:CopyValue(nextPlacement), result.changed == true, result
+end
+
+-- 全局位置编辑只提交用户移动的组件。旧方案未启用过该页时，首次提交才补齐该页。
+function ConfigSets:PatchActiveContentPlacement(profile, key, kind, patch)
+    if not profile or YHUD:GetConfigProfile() ~= profile or IsDesignerOpen()
+        or not self:RegisterProvider() or not Service.PatchActiveUserSet then
+        return false, "profile-placement-unavailable"
+    end
+    local raid = key == "raidMonitor"
+    if not raid and key ~= "battleground" then return false, "invalid-component" end
+    local previous = profile[key]
+    local settings = previous or (raid and YHUD:NormalizeRaidMonitorSettings()
+        or YHUD.BattlegroundSettings:Normalize())
+    local rows = raid and settings.layout or settings
+    if type(rows[kind]) ~= "table" then return false, "invalid-component" end
+
+    local row = YHUD:CopyValue(rows[kind])
+    row.x, row.y, row.placement = patch.x, patch.y, patch.placement
+    if raid then
+        row.x, row.y = math.max(0, math.min(100, row.x)), math.max(0, math.min(100, row.y))
+        row.placement = YHUD:NormalizeRaidPlacement(kind, patch.placement, rows)
+    else
+        local candidate = { info = rows.info, timers = rows.timers }
+        candidate[kind] = row
+        row.placement = YHUD.BattlegroundSettings:Normalize(candidate)[kind].placement
+        if math.abs(row.x) > 4096 or math.abs(row.y) > 4096 then return false, "invalid-placement" end
+    end
+    if patch.placement and not row.placement then return false, "invalid-placement" end
+
+    -- 新布局引用让运行时在退出编辑时只同步一次。保留其他行、逐机制覆盖和外观。
+    local nextSettings = {}
+    for k, v in pairs(settings) do nextSettings[k] = v end
+    if raid then
+        nextSettings.layout = {}
+        for k, v in pairs(rows) do nextSettings.layout[k] = v end
+        nextSettings.layout[kind] = row
+    else
+        nextSettings[kind] = row
+    end
+    local path = { "profile", key }
+    if previous then
+        if raid then path[3] = "layout" end
+        path[#path + 1] = kind
+    end
+    profile[key] = nextSettings
+    YHUD:InvalidateRuntimeProfile()
+    local result, code = Service:PatchActiveUserSet(self.PROVIDER_ID,
+        { { path = path, value = previous and row or nextSettings } },
+        { reason = "layout-content-placement", owner = YHUD })
+    if not result then
+        profile[key] = previous
+        YHUD:InvalidateRuntimeProfile()
+        return false, code
+    end
+    return true
 end
 
 function ConfigSets:Open(ownerFrame, options)

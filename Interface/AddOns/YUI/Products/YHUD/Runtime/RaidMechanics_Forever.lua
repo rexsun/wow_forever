@@ -111,6 +111,8 @@ do
         if not sizes then
             sizes,sources = {},{}
             c.inputSizes,c.inputSources = sizes,sources
+            -- 来源表的行键只存分区。深穴复用其正整数键存池内条号权重，不另建表。
+            if c.run.map == 3052 and c.run.boss > 0 then c.inputWeights = sources end
         end
         local source = lane(c,row)
         sources[row] = source
@@ -149,22 +151,28 @@ do
             victim = victim or 1
             local group
             if c.run.boss > 0 then
-                local rank = Context:InputPriority(c,rows[victim])
+                local priority = Context.InputPriority
+                local rank = priority(Context,c,rows[victim])
                 local incoming = chain(row)
                 if incoming and chain(rows[victim]) == incoming then rank = 5 end
                 if rank > 0 then
-                    for i=1,128 do
+                    -- 深穴次选留出最后 16 行（施法每秒上限），给新开读等复查和收尾的机会。
+                    -- 主选仍按来源滚动。若主选正是本条，继续找遍原有候选以免拆条。
+                    local limit = c.inputWeights and rank < 5 and 128-16 or 128
+                    for i=1,limit do
                         local old = rows[i]
-                    -- 只在超额来源之间挑更低优先级的行，不能挤掉守卫等稀少来源的保留份额。
-                    local from = sources[old]
-                    local weight = (from == donor or sizes[from] > reserve[from]) and Context:InputPriority(c,old)
-                    if weight and weight < rank and (not incoming or chain(old) ~= incoming) then
+                        -- 只在超额来源之间挑更低优先级的行，不能挤掉守卫等稀少来源的保留份额。
+                        local from = sources[old]
+                        local weight = (from == donor or sizes[from] > reserve[from]) and priority(Context,c,old)
+                        if weight and weight < rank and (not incoming or chain(old) ~= incoming) then
                             victim,rank = i,weight
                             if rank == 0 then break end
                         end
                     end
                 end
                 group = chain(rows[victim])
+                -- 失去一环就释放整条的加权，避免残留的复查长期挤掉新的完整观察。
+                if group and c.inputWeights and sources[group] then sources[group] = nil end
                 if group and not (c.protectedBars and c.protectedBars[group]) then group = nil end
             end
             -- 同条的开读、复查、别名和结束共同进退。一次压紧有序数组。
@@ -281,6 +289,16 @@ do
             end
         end
         keep(c,rows,row)
+        -- 仅按原事件条号加权，不改原始行，不触发海山的整组压紧。
+        local weights, bar = c.inputWeights, row[6]
+        if weights and bar > 0 then
+            if (edge == 4 or edge == 5 or edge == 7 and row[7] == 1)
+                and (weights[bar] or row[3] <= 5 or row[14] == 1 and row[15] == 1) then
+                weights[bar] = 4
+            elseif retry and not weights[bar] then
+                weights[bar] = 3
+            end
+        end
         -- 常规专项入口只接首领槽和骷髅首领。匿名敌对小怪的施法另留观察，
         -- 不补猜 NPC、法术或持续时间，也不将样本送入机制分流。
         local pull = Context.pull
@@ -303,6 +321,9 @@ do
         -- for secrecy but never persisted.
         row[8] = secret and secret(info.spellIDRaw) and -1 or field(info.spellID,-2)
         row[9] = Context:CaptureBar(c, info.castBarID, -2)
+        -- 只记录原条上的公开冲突，不能把回读到的另一条归入本次施法。
+        if c.inputWeights and row[6] > 0 and row[9] > 0 and row[6] ~= row[9]
+            and c.inputSources[row] then c.inputWeights[row[6]] = 4 end
         row[10], row[11] = span(info.startTimeMS,now,-1), span(info.endTimeMS,now,1)
         if secret and (secret(info.nameRaw) or secret(info.name)) then row[12] = -1
         elseif type(info.name) == "string" and info.name ~= "" then
@@ -513,7 +534,10 @@ local function RescuePriority(pull, item, now)
         CancelWakeVoice(pull)
         pull.rescueUntil = now + (rescue.duration or 3)
     elseif sound:WantsEvent(item) then
-        if pull.rescueUntil and now < pull.rescueUntil then return true end
+        if pull.rescueUntil and now < pull.rescueUntil then
+            if Context.capture and Context.Decision then Context:Decision(item, "rescueFirst", now) end
+            return true
+        end
         local monitor = YUI.Monitor
         if monitor and monitor.ScheduleTask and monitor.CancelTask
             and monitor:ScheduleTask(pull, "raid.wake-voice", now + .15, WakeDeadline) then
@@ -526,17 +550,34 @@ end
 local function Signal(pull, item, edge, seconds, now, visualOnly, evidence, soundOnly)
     if not item or pull ~= Context.pull then return end
     local last = pull.signals[item.key]
-    local dedupe = item.dedupe or (item.key == "breath" and item.boss == 1084 and 4)
+    local dedupe = item.dedupe or (item.key == "breath" and item.boss == 1084 and 5)
         or (UniqueChannel(item) and 12)
         -- 读条由 record.shown 去重，夺魂由实例去重。中断后立即重读仍要显示。
         or ((item.groupFirstOnly or item == pull.items.soul or MovementCast(item.id)) and 0)
         or (item.edge == "otherAuraAdded" and 1.5) or 0.2
     if last and now - last < dedupe then
+        if Context.capture and Context.Decision then Context:Decision(item, "repeatCue", now) end
         Context.duplicates = Context.duplicates + 1
         return
     end
     pull.signals[item.key] = now
     if pull.deep then
+        -- 预计音没有写入真实施法记录。只有同一项提交成功，才静音本次现场提醒。
+        local d = pull.deep
+        if d.pendingVoice == item then
+            YUI.Monitor:CancelTask(pull, "raid.opening")
+            d.pendingVoice = nil
+        end
+        if d.spokenItem == item then
+            -- 只合并该次出招。跨过本轮最晚读条后，下一轮仍可正常提醒。
+            local recent = now >= d.spokenAt and now - d.spokenAt <= 5
+            if recent and Deep.keepAdvance(d.advanceTicket) then
+                visualOnly = true
+            else
+                d.spokenItem = nil
+            end
+            d.advanceTicket = nil
+        end
         if item.key == "cocoon" and pull.deep.hints[item] then Context:Hide(item) end
         pull.deep.hints[item] = nil
         if item.id and item.source ~= "aura" then Deep.proof(pull, item.id, 2, evidence) end
@@ -544,8 +585,205 @@ local function Signal(pull, item, edge, seconds, now, visualOnly, evidence, soun
     if item.boss == 3348 and not pull.dead and not visualOnly and (item == pull.items.wake or item == pull.items.rescue) then
         visualOnly = RescuePriority(pull, item, now)
     end
-    Context:Emit(item, edge, seconds, visualOnly, soundOnly)
-    return true
+    local _, ticket = Context:Emit(item, edge, seconds, visualOnly, soundOnly)
+    if item.id == 18392 and pull.latest[18392] then pull.latest[18392].soundTicket = ticket end
+    return true, ticket
+end
+
+function Deep.withdrawSound(row)
+    local rules = YUI.Sound and YUI.Sound.RaidRules
+    if row and row.soundTicket and rules and rules.CancelPending then
+        rules:CancelPending(row.soundTicket)
+        row.soundTicket = nil
+    end
+end
+
+-- 腐烂和吐息必须来自同一只活着的古树。单位槽和同名技能都不能代替公开身份。
+local function RotActor(pull, unit, read, npc, guid)
+    local list = Timeline.pull == pull and Timeline.byID[1258572]
+    if not list or not list[1].spec.rotEnd then return end
+    if not read then npc, guid = API.NPC(unit) end
+    if npc == 250076 and guid and API.Hostile(unit) and not API.ConfirmedDead(unit) then return guid end
+end
+
+-- 开局至多保留一个待播任务。时间轴的推算不会自动续订下一次口令。
+do
+    function Deep.keepAdvance(ticket)
+        local rules = YUI.Sound and YUI.Sound.RaidRules
+        return not ticket or not (rules and rules.ConsumeAdvance) or rules:ConsumeAdvance(ticket)
+    end
+
+    -- 不靠条号跨单位拼成功。相邻入口出现反证时，本场放弃这一组预告。
+    function Deep.opposing(pull, unit, event, id, bar, token)
+        local d, now = pull.deep, API.Now()
+        local elapsed = now - pull.clockOrigin
+        local pulse = pull.boss.boss == 3484
+        if pulse and elapsed > 8.75 or not pulse and elapsed > 32.3 then d.checkOpening = nil; return end
+        if pulse and elapsed < 4.8 or not pulse and (elapsed < 9 or elapsed > 13.2 and elapsed < 27.5) then return end
+        local expected = pulse and 1305867 or 1295903
+        local row = d.open[unit]
+        local bad = id and id ~= expected or event == "UNIT_SPELLCAST_CHANNEL_START"
+            or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED"
+            or row and (bar and row.bar ~= bar or token and row.token and token ~= row.token
+                or event == "UNIT_SPELLCAST_STOP"
+                and now - row.at < (pulse and 1.75 or 1.35))
+        if bad then
+            local npc = API.NPC(unit)
+            if npc == pull.boss.npc or not npc and API.HostileBoss(unit) then d.contradicted = true end
+        end
+    end
+    local function ready(pull, item, ordinal)
+        if Context.pull ~= pull or pull.dead or pull.recovered or Timeline.pull ~= pull then return end
+        local d = pull.deep
+        if d.contradicted or d.lostOpening then return end
+        if d.advanceUnit then
+            local npc, guid = API.NPC(d.advanceUnit)
+            if guid ~= d.advanceGUID or npc ~= d.advanceNPC or API.ConfirmedDead(d.advanceUnit) then return end
+        elseif item == pull.items.pulse and API.ConfirmedDead("boss1") then return end
+        local list = Timeline.byID[item.id]
+        local r = list and list[1]
+        if not r or r.native or r.paused or r.canceled or r.adjusted or r.unboundDue
+            or not r.due or r.origin ~= pull.clockOrigin or r.index ~= ordinal then return end
+        if ordinal == 1 then
+            return not pull.signals[item.key] and not r.lastObservation and not r.estimateAt
+        end
+        return item == pull.items.pulse and Timeline.deep.phase == item.id
+            and r.lastDue and math.abs(r.lastDue - pull.deep.pulseEnd) <= .25
+            and math.abs(r.due - r.lastDue - r.spec.intervals[1]) <= .25
+    end
+
+    local function announce(pull, item, now, seconds)
+        local sent, ticket = Context:Emit(item, "estimate", seconds, false, true)
+        if sent then
+            pull.deep.spokenItem, pull.deep.spokenAt, pull.deep.advanceTicket = item, now, ticket
+        end
+    end
+
+    local function speak(pull)
+        local d = pull.deep
+        local item, at = d.pendingVoice, d.voiceAt
+        d.pendingVoice = nil
+        if not item then return end
+        local now = API.Now()
+        if now < at or now - at > .25 or not ready(pull, item, d.voiceRound) then return end
+        if d.prepareAt then
+            Context:Emit(item, "prepare", d.prepareAt - now, false, true)
+        else
+            announce(pull, item, now, at + (item == pull.items.rain and 1.3 or 1.5) - now)
+        end
+    end
+    local function wake(pull)
+        HUD:GuardRaidCall(speak, pull)
+    end
+    local function plan(pull, item, at, ordinal, previousEnd)
+        local d = pull.deep
+        local prep = Context.Preparation and Context:Preparation(item)
+        local row = prep and Timeline.byID[item.id] and Timeline.byID[item.id][1]
+        -- 完整成功回调可能先于时间轴续排，第二次从刚确认的结束时间起算。
+        local due = row and (previousEnd and previousEnd + row.spec.intervals[1] or row.due)
+        local start = due and due - (row.spec.offset or 0)
+        if start then at = start - prep.lead end
+        if item and not pull.dead and not d.pendingVoice and YUI.Monitor and YUI.Monitor.ScheduleTask and YUI.Monitor.CancelTask
+            and YUI.Monitor:ScheduleTask(pull, "raid.opening", at, wake) then
+            d.pendingVoice, d.voiceAt, d.voiceRound, d.prepareAt = item, at, ordinal, start
+        end
+    end
+    function Deep.opening(pull)
+        if not pull.clockOrigin or pull.recovered then return end
+        pull.deep.checkOpening = pull.boss.boss == 3484 or pull.boss.boss == 3488
+        if pull.boss.boss == 3489 then
+            plan(pull, pull.items.pierce, pull.clockOrigin + 9.25, 1)
+        elseif pull.boss.boss == 3484 then
+            plan(pull, pull.items.pulse, pull.clockOrigin + 4.3, 1)
+        end
+    end
+    function Deep.cancelOpening(pull)
+        local d = pull.deep
+        if not d then return end
+        if d.pendingVoice then YUI.Monitor:CancelTask(pull, "raid.opening") end
+        d.pendingVoice, d.checkOpening = nil, nil
+        local rules = YUI.Sound and YUI.Sound.RaidRules
+        if d.advanceTicket and rules and rules.CancelPending then rules:CancelPending(d.advanceTicket) end
+        d.lostOpening = true
+    end
+    function Deep.afterPulse(pull, row, at)
+        local d, origin = pull.deep, pull.clockOrigin
+        if not origin or pull.recovered or d.lostOpening or d.pulseEnd or row.changed
+            or row.at - origin < 5 or row.at - origin > 6.5 then return end
+        d.advanceUnit, d.advanceGUID, d.advanceNPC = row.unit, row.guid, row.npc
+        d.pulseEnd = at
+        plan(pull, pull.items.pulse, at + 8.8, 2, at)
+    end
+    -- 先分摊，后躲雨。首轮只有挥砍已经完成才给声音，不在预计挥砍期间催离人群。
+    function Deep.afterSlash(pull, row, at)
+        local d, item = pull.deep, pull.items.rain
+        if not pull.clockOrigin or d.lostOpening or d.rainChecked or row.changed or pull.recovered then return end
+        local offset = at - pull.clockOrigin
+        if offset >= 11 and offset <= 13 then
+            d.firstSplit = row.guid or true
+            return
+        end
+        if not d.firstSplit or d.firstSplit ~= (row.guid or true)
+            or offset < 29.5 or offset > 32
+            or not ready(pull, item, 1) then return end
+        d.rainChecked = true
+        for _, other in pairs(d.open) do
+            if other ~= row and other.at >= row.at - .2 and other.at < at
+                and (other.id and other.id ~= 1295903 or other.at > row.at + .2) then return end
+        end
+        -- 给同帧或紧随其后的中断、别名冲突留下撤回机会。
+        d.advanceUnit, d.advanceGUID, d.advanceNPC = row.unit, row.guid, row.npc
+        plan(pull, item, at + .1, 1)
+    end
+end
+
+-- 只用完整的上轮吸人预告紧接的一轮。计时条虽会继续外推，声音不跟着循环。
+do
+    -- 只在本轮完整引导后放行。别名的冲突不影响正常现场提示。
+    function Deep.checkSquall(pull, event, unit, id, token, bar)
+        local r = pull.latest[1302882]
+        if not r or not r.squallStart then return end
+        if API.Now() - r.at > 10.4 and (not pull.squallNext or not token or token ~= r.token) then return end
+        local cancel = event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED"
+        local replaced = (event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START")
+            and id and id ~= 1302882 and not r.done
+        if not (cancel and (id == 1302882 or bar and bar == r.bar or token and token == r.token) or replaced) then return end
+        local npc, guid = API.NPC(unit)
+        if r.squallActor and guid and guid ~= r.squallActor then return end
+        if npc == pull.boss.npc or not npc and API.HostileBoss(unit) then
+            r.squallStart = nil
+            Deep.cancelSquall(pull)
+        end
+    end
+    local function ahead(pull)
+        local r = pull.squallNext
+        pull.squallNext = nil
+        if not r or Context.pull ~= pull or pull.dead or pull.latest[1302882] ~= r then return end
+        local now = API.Now()
+        if not r.squallStart or now < r.at + 49.5 or now > r.at + 49.9 then return end
+        local npc, guid = API.NPC(r.squallUnit)
+        if API.ConfirmedDead(r.squallUnit) or npc and npc ~= pull.boss.npc
+            or r.squallActor and guid and r.squallActor ~= guid then return end
+        local sent, ticket = Context:Emit(pull.items.squall, "estimate", r.at + 51 - now, false, true)
+        if sent then
+            pull.squallSpoken, pull.squallTicket = now, ticket
+        end
+    end
+    local function deadline(pull)
+        HUD:GuardRaidCall(ahead, pull)
+    end
+    function Deep.cancelSquall(pull)
+        if pull.squallNext then
+            pull.squallNext = nil
+            YUI.Monitor:CancelTask(pull, "raid.squall")
+        end
+    end
+    function Deep.nextSquall(pull, r, now)
+        local monitor = YUI.Monitor
+        if pull.dead or not r.squallStart or math.abs(now - r.at - 10) > .35
+            or not (monitor and monitor.ScheduleTask and monitor.CancelTask) then return end
+        if monitor:ScheduleTask(pull, "raid.squall", r.at + 49.5, deadline) then pull.squallNext = r end
+    end
 end
 
 local function OnFinish(pull, unit, id, token, bar, now, canceled, channel)
@@ -564,6 +802,7 @@ local function OnFinish(pull, unit, id, token, bar, now, canceled, channel)
     if record.id == 1288388 and channel and record.channel and knownBar and knownBar == bar
         and record.ends and now < record.ends - .6 then canceled = true end
     record.done = true
+    if record.id == 18392 and canceled then Deep.withdrawSound(record) end
     if record.id == 1288388 and record.channel and knownBar and knownBar == bar and not canceled
         and record.ends and math.abs(now - record.ends) < .6 then
         local npc, guid = API.NPC(unit)
@@ -572,6 +811,16 @@ local function OnFinish(pull, unit, id, token, bar, now, canceled, channel)
         Timeline:Phase(pull, "cancel", record.id, now)
     end
     Trace(canceled and "cancel" or "stop", record.id, now - record.at, record.channel and 1 or 0)
+    if record.id == 1258974 and record.channel and knownBar and knownBar == bar
+        and record.rotActor and record.rotActor == RotActor(pull, unit) then
+        Timeline:RotReleased(pull, record.rotActor, record.at, now, record.ends)
+    end
+    if record.id == 1302882 and channel and not canceled and (bar and bar == knownBar or token and token == knownToken) then
+        local npc, guid = API.NPC(unit)
+        if record.squallActor == guid and (not npc or npc == pull.boss.npc) and not API.ConfirmedDead(unit) then
+            Deep.nextSquall(pull, record, now)
+        end
+    end
     if canceled then Timeline:Interrupted(record.id, now) end
     for _, item in ipairs(pull.casts[record.id]) do
         if record.shown[item.key] then
@@ -671,8 +920,60 @@ local function SameIconCast(bar, token, otherBar, otherToken)
     return bar and bar == otherBar or token and token == otherToken
 end
 
+-- 跨单位先核对上次保留的身份。一侧身份不可读时只接受客户端明确认同的别名。
+local function SameTargetActor(unit, guid, priorUnit, actor)
+    if guid and actor then return guid == actor end
+    if not priorUnit then return false end
+    if unit == priorUnit then return true end
+    if not API.SameUnit or not API.SameUnit(unit, priorUnit) then return false end
+    -- 两个入口现在都指向新单位，不能据此认领旧单位留下的条。
+    if actor then
+        local _, current = API.NPC(priorUnit)
+        if current and current ~= actor then return false end
+    end
+    return true
+end
+
+local function AliasConflict(guid, token, finish, actor, priorToken, priorFinish, unit, priorUnit)
+    return token and priorToken and token ~= priorToken
+        or finish and priorFinish and math.abs(finish - priorFinish) > .35
+        or not SameTargetActor(unit, guid, priorUnit, actor)
+end
+
+local function TargetConflict(pull, unit, id, bar, token, finish, guid, now)
+    if not bar then return end
+    local slot = id == 1292327 and pull.pierceLabel or id == 1308207 and pull.gazeLabel or pull
+    if slot.namedItem and slot.namedUnit ~= unit and slot.namedBar == bar and slot.namedUntil > now
+        and (slot.namedItem.id == id or slot.namedItem.targetSpans and slot.namedItem.targetSpans[id])
+        and (slot.namedSpell and slot.namedSpell ~= id
+            or AliasConflict(guid, token, finish, slot.namedActor, slot.namedToken, slot.namedFinish, unit, slot.namedUnit)) then return true end
+    local icon = HUD.RaidView and HUD.RaidView.targetIcon
+    local d = pull.deep or pull
+    if icon and icon.unit ~= unit and icon.bar == bar and icon.at > now
+        and (icon.item.id == id or icon.item.targetOwner and icon.item.targetOwner.targetDebuffs[id])
+        and (icon.item.id ~= id or AliasConflict(guid, token, finish, d.iconActor, icon.token, d.iconFinish, unit, icon.unit)) then return true end
+    -- 关闭点名行或减益图标不改变个人口令所需的证据。
+    local record = pull.iconItem and pull.iconItem.personal and pull.iconItem.id == id and pull.latest[id]
+    if record and not record.done and not record.success and record.bar == bar
+        and (record.ends or record.at + pull.iconItem.duration) > now then
+        if not record.bars[unit] then
+            return AliasConflict(guid, token, finish, record.actor, record.token, record.ends, unit, record.targetUnit)
+        end
+        -- 同一位置换人时，旧条号和令牌仍可能留在本帧的施法缓存。新令牌另行判定。
+        return guid and record.actor and guid ~= record.actor and token and token == record.token
+    end
+end
+
+local function EndedTarget(d, unit, guid, id, bar, token)
+    return SameIconCast(bar, token, d.endedIconBar, d.endedIconToken)
+        and (not d.endedIconSpell or d.endedIconSpell == id)
+        and SameTargetActor(unit, guid, d.endedIconUnit, d.endedIconActor)
+end
+
 function Deep.iconStart(pull, unit, id, channel, bar, token, now, finish, npc, guid, retry)
     local item, view = pull.iconItem, HUD.RaidView
+    -- 凝视图标只显示一秒，同条核对仍用引导本身的公开终点。
+    local castFinish = finish
     if (not item.targetDebuffs and id ~= item.id) or not pull.display[item] or pull.dead or not view or not view.ShowTargetIcon
         or guid and not npc or not API.Hostile(unit) or API.ConfirmedDead(unit) then return end
     if item.targetDebuffs then
@@ -684,7 +985,8 @@ function Deep.iconStart(pull, unit, id, channel, bar, token, now, finish, npc, g
     local d = pull.deep or pull
     -- 同条已交给真实减益、过期或被撤销，迟到的开读不能再点亮。
     if not view.targetIcon and (SameIconCast(bar, token, d.iconBar, d.iconToken)
-        or SameIconCast(bar, token, d.endedIconBar, d.endedIconToken)) then return end
+        and SameTargetActor(unit, guid, d.iconUnit, d.iconActor)
+        or EndedTarget(d, unit, guid, id, bar, token)) then return end
     if id == 1308207 then
         if not channel or d[259902] or npc and npc ~= 259902 or not npc and not API.HostileBoss(unit) then return end
         -- 追击是长引导。只提示起手，不能把整段引导当作本人减益。
@@ -698,8 +1000,8 @@ function Deep.iconStart(pull, unit, id, channel, bar, token, now, finish, npc, g
     local icon = view.targetIcon
     if icon then d.iconBar, d.iconToken = icon.bar, icon.token
     elseif taken then d.iconBar, d.iconToken = bar, token end
-    if item.targetOwner and (taken or icon and icon.item == item and icon.unit == unit) then
-        d.iconActor, d.iconSpell = guid, id
+    if taken or icon and icon.item == item and icon.unit == unit then
+        d.iconActor, d.iconSpell, d.iconFinish, d.iconUnit = guid, id, castFinish, unit
     end
 end
 
@@ -709,6 +1011,31 @@ function Deep.dropIcon(unit)
     local fire = pull and pull.items.fireball and pull.latest[18392]
     if fire and (not unit or fire.fireUnit == unit) then fire.fireUnit = nil end
     if view and view.targetIcon and (not unit or view.targetIcon.unit == unit) then view:HideTargetIcon() end
+end
+
+-- 姓名、待补的姓名和本人转向可能在不同单位上。条号缺失时允许令牌核对，
+-- 但不能用令牌推翻明确矛盾的条号。原单位仍由 targetEdge / OnFinish 收尾。
+local function StopTargetAlias(pull, unit, token, bar, id, event)
+    local slot = id == 1292327 and pull.pierceLabel or pull
+    local named = slot.namedItem and slot.namedUnit ~= unit
+        and SameIconCast(bar, token, slot.namedBar, slot.namedToken)
+    local check = slot.checkBar and slot.checkUnit ~= unit and slot.checkData
+    local pending = check and check.targetRecord and (not id or id == slot.checkID)
+        and SameIconCast(bar, token, slot.checkBar, check.token)
+    local item = pull.iconItem
+    local record = item and item.personal and (not id or id == item.id) and pull.latest[item.id]
+    local personal = record and not record.done and not record.success and pull.units[unit] ~= record
+        and SameIconCast(bar, token, record.bar, record.token)
+    if not (named or pending or personal) then return end
+    local _, guid = API.NPC(unit)
+    if named and SameTargetActor(unit, guid, slot.namedUnit, slot.namedActor) then
+        Deep.targetEdge(slot, event, token, bar, id)
+    end
+    if pending and SameTargetActor(unit, guid, slot.checkUnit, check.guid) then ClearCheck(pull, slot) end
+    if personal and SameTargetActor(unit, guid, record.targetUnit, record.actor) then
+        record.done = true
+        if event ~= "UNIT_SPELLCAST_STOP" and record.shown[item.key] then Context:Hide(item) end
+    end
 end
 
 function Deep.iconEdge(pull, event, unit, token, bar, id, fourth)
@@ -721,7 +1048,31 @@ function Deep.iconEdge(pull, event, unit, token, bar, id, fourth)
         local same = SameIconCast(bar, token, d.iconBar, d.iconToken)
         local known = id and (id == pull.iconItem.id or pull.iconItem.targetDebuffs and pull.iconItem.targetDebuffs[id])
         if (known or not id and same) and (bar or token) then
+            local _, guid = API.NPC(unit)
+            -- 收条事件可缺一项，沿用同条开读的公开信息，避免吞掉复用条号的新令牌。
+            if same and (not id or id == d.iconSpell) then
+                if not SameTargetActor(unit, guid, d.iconUnit, d.iconActor) then return end
+                bar, token, guid, id = bar or d.iconBar, token or d.iconToken, guid or d.iconActor, id or d.iconSpell
+            elseif pull.iconItem.personal and (not bar or not token) then
+                local record = pull.latest[pull.iconItem.id]
+                if record and SameIconCast(bar, token, record.bar, record.token)
+                    and SameTargetActor(unit, guid, record.targetUnit, record.actor) then
+                    bar, token = bar or record.bar, token or record.token
+                end
+            end
+            -- 图标已经交给首领框时，旧目标的普通收条可能只是丢失观察位置。
+            -- 只在交接的同条上复查一次，明确打断或失败仍立即撤销。
+            if same and icon and event == "UNIT_SPELLCAST_STOP" and bossUnits[icon.unit]
+                and not bossUnits[unit] and bar then
+                local spell, ends, current, _, _, active = API.Cast(icon.unit, false)
+                if active and current == bar and spell == icon.item.id and ends and ends > API.Now() then return end
+            end
             d.endedIconBar, d.endedIconToken = bar, token
+            d.endedIconUnit, d.endedIconActor, d.endedIconSpell = unit, guid, id
+            if same and icon and icon.unit ~= unit and (not id or id == icon.item.id)
+                and (cancel or event == "UNIT_SPELLCAST_STOP") then
+                return view:HideTargetIcon(not cancel)
+            end
             if cancel and same and not icon and view and view.CancelTargetHandoff and (not d.iconSpell or not id or d.iconSpell == id) then
                 view:CancelTargetHandoff(pull.iconItem)
             end
@@ -805,6 +1156,7 @@ function Deep.refreshName(pull, item, unit, name, id, spell, now)
     elseif pull.namedMissing then
         if view:ShowCastTarget(item, unit, pull.namedUntil - now, name, id, spell) then
             pull.namedMissing = nil
+            if item.id == 1308207 and Context.capture and Context.Witness then Context:Witness("gazeTarget", item.id) end
             if item.map == 2981 then Count("targetShown") end
         end
     elseif not view:RefreshCastTarget(item, unit, name, id, spell) then
@@ -812,24 +1164,73 @@ function Deep.refreshName(pull, item, unit, name, id, spell, now)
     end
 end
 
+-- 同一条可能同时从目标、首领框和姓名板到达。只在准备喊本人时复核已有的同条入口。
+-- 另一个入口已经换人、换条或目标不可读时不否定本次命中，也不用它替本次确认。
+function Deep.targetResult(item, mine, known, now)
+    if Context.capture and Context.Decision then
+        Context:Decision(item, mine and "targetMine" or known and "targetOther" or "targetUnknown", now)
+    end
+end
+function Deep.disputedTarget(pull, unit, id, bar, token, guid, now)
+    if not pull.deep or not (bar or token) then return end
+    for other, r in pairs(pull.deep.open) do
+        -- 两个单位的条号可能不同。相同施法令牌只用于复核反证，不能据此认领目标。
+        if other ~= unit and not r.channel and (bar and r.bar == bar or token and token == r.token)
+            and not (r.token and token and r.token ~= token)
+            and (not r.ends or r.ends > now) and not (guid and r.guid and guid ~= r.guid) then
+            local _, current = API.NPC(other)
+            if not (current and r.guid and current ~= r.guid) and SameTargetActor(unit, guid, other, current)
+                and not API.ConfirmedDead(other) then
+                local spell, finish, activeBar, name = API.Cast(other, false)
+                if activeBar and activeBar == r.bar and (not finish or finish > now) then
+                    local named = name and pull.castNames[name]
+                    if spell and spell ~= id or named and named ~= id then return true end
+                    -- 首领框可以接管临时单位。匿名入口或低优先级入口的旧目标不能否定新转向。
+                    if (spell == id or named == id) and (not bossUnits[unit] or bossUnits[other]) then
+                        -- 第二个入口只能否定，短名相同无需再次遍历团队做同名确认。
+                        local target = API.Public(API.SpellTargetName(other))
+                        if target and not target:find("-", 1, true) then
+                            local me = API.Name("player")
+                            -- 已确认本人的入口有时仅有全名。只用公开的角色部分排除异名。
+                            if not me then
+                                local full = API.Public(API.SpellTargetName(unit))
+                                if type(full) == "string" then me = full:match("^([^-]+)%-") end
+                            end
+                            if me and target ~= me then return true end
+                        elseif target then
+                            local mine, known = API.TargetsPlayer(other)
+                            if known and not mine then return true end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- 个人行动跟随真实施法，不依赖减益组件是否开启。只对仍在读同条的黑龙核对公开目标。
-function Deep.fireTurn(pull, record, now, bar)
+function Deep.fireTurn(pull, record, now, bar, npc, guid)
     local unit, item = record.fireUnit, pull.items.fireball
-    local npc, guid = API.NPC(unit)
     if guid and npc ~= 10184 or record.actor and record.actor ~= guid
-        or not guid and not API.HostileBoss(unit) or API.ConfirmedDead(unit) or pull.deep.flying == false
+        or not guid and not API.HostileBoss(unit) or pull.deep.flying == false
         or not Context:Observes(item) then return end
     local mine, known, name = API.TargetsPlayer(unit)
+    if Context.capture then Deep.targetResult(item, mine, known, now) end
+    if mine and not record.shown[item.key] and Deep.disputedTarget(pull, unit, item.id, bar, record.token, guid, now) then
+        if Context.capture and Context.Decision then Context:Decision(item, "targetDispute", now) end
+        return true
+    end
     if Context.capture and Context.Witness and mine then Context:Witness("mine", item.id) end
     local left = record.fireUntil - now
     if record.shown[item.key] and not record.away then
         if mine then return true end
         record.away = true
+        Deep.withdrawSound(record)
         if pull.namedItem == item then Deep.clearTarget(pull) end
         Context:Hide(item)
     end
     if not mine and not pull.namedItem then
-        Deep.target(pull, item, unit, bar, record.token, now, left, name, true)
+        Deep.target(pull, item, unit, bar, record.token, now, left, name, true, nil, nil, nil, guid, record.ends)
         return true
     end
     if not known or not mine or left <= .2 then return end
@@ -882,24 +1283,31 @@ function Deep.iconTurn(pull, event, raw)
     if Deep.deferTurn(pull, turnIcon, now, Deep.iconTurn, fire, slot or icon and pull.gazeLabel) then return end
     local id, finish, bar, castName, _, casting, spell = API.Cast(unit, (icon and icon.item or named or pull.items.fireball).id == 1308207)
     local live = casting and (bar or id) and (not finish or finish > now) and API.Hostile(unit)
-    if live and pull.boss.map == 2981 then
-        local npc, guid = API.NPC(unit)
-        if not id and castName and castName ~= "" then id = pull.castNames[castName] or false end
-        if id == false or named and guid ~= slot.namedActor or icon and guid ~= pull.iconActor or API.ConfirmedDead(unit)
-            or not npc and not bossUnits[unit] and not API.HostileBoss(unit)
-            or icon and finish and math.abs(finish - icon.at) > .35
-            or named and finish and slot.namedFinish and math.abs(finish - slot.namedFinish) > .35 then
+    local npc, guid, readID = nil, nil, id
+    if live then
+        local hyjal = pull.boss.map == 2981
+        local d = pull.deep or pull
+        if hyjal or fire or icon and d.iconActor or named and slot.namedActor then npc, guid = API.NPC(unit) end
+        local known = castName and castName ~= "" and pull.castNames[castName]
+        -- 公开异名可以否定旧点名。只有本次回读的明确编号才能让火球走本人复核。
+        if known and id and known ~= id or not id and castName and castName ~= "" and not known
+            or API.ConfirmedDead(unit) or hyjal and not npc and not bossUnits[unit] and not API.HostileBoss(unit)
+            or fire and (fire.actor and fire.actor ~= guid or finish and math.abs(finish - fire.fireUntil) > .35) then
             live = false
-        elseif named and finish then
-            slot.namedUntil = math.min(slot.namedUntil, finish)
         end
+        id = id or known
+        if icon and ((hyjal or d.iconActor) and guid ~= d.iconActor
+            or finish and d.iconFinish and math.abs(finish - d.iconFinish) > .35) then live = false end
+        if named and ((hyjal or slot.namedActor) and guid ~= slot.namedActor
+            or finish and slot.namedFinish and math.abs(finish - slot.namedFinish) > .35) then live = false end
+        if named and hyjal and finish then slot.namedUntil = math.min(slot.namedUntil, finish) end
     end
     if icon then
         if not live or icon.bar and bar ~= icon.bar or id and id ~= icon.item.id then view:HideTargetIcon()
         else view:RefreshTargetIcon() end
     end
-    if fire and live and id == 18392 and bar and fire.bars[unit] == bar
-        and Deep.fireTurn(pull, fire, now, bar) then return end
+    if fire and live and readID == 18392 and bar and fire.bars[unit] == bar
+        and Deep.fireTurn(pull, fire, now, bar, npc, guid) then return end
     if named and (view.RefreshCastTarget or slot.namedMissing) then
         if not live or slot.namedBar and bar ~= slot.namedBar or id and id ~= (slot.namedSpell or named.id)
             and not (not slot.namedSpell and named.targetSpans and named.targetSpans[id]) then
@@ -911,8 +1319,13 @@ function Deep.iconTurn(pull, event, raw)
     end
 end
 
-function Deep.clearTarget(slot)
+function Deep.clearTarget(slot, stopped)
     local item = slot.namedItem
+    -- 只记最后一条已收的姓名到原截止点。切走、失去姓名和切换设置仍可正常接回。
+    if stopped and item then
+        slot.stoppedUnit, slot.stoppedActor, slot.stoppedUntil = slot.namedUnit, slot.namedActor, slot.namedUntil
+        slot.stoppedBar, slot.stoppedToken, slot.stoppedSpell = slot.namedBar, slot.namedToken, slot.namedSpell or item.id
+    end
     slot.namedPeer = nil
     slot.namedActor, slot.namedFinish = nil, nil
     slot.namedSpell, slot.namedMissing, slot.namedNative = nil, nil, nil
@@ -927,14 +1340,18 @@ function Deep.target(pull, item, unit, bar, token, now, left, name, read, rawID,
         and view and view.ShowCastTarget) then return end
     local slot = item == pull.items.pierce and pull.pierceLabel or pull
     local hyjal = item.map == 2981 and item.targetSpans
+    if slot.stoppedUntil and now < slot.stoppedUntil and SameIconCast(bar, token, slot.stoppedBar, slot.stoppedToken)
+        and slot.stoppedSpell == (API.Number(rawID) or item.id)
+        and SameTargetActor(unit, actor, slot.stoppedUnit, slot.stoppedActor) then return end
+    if slot.namedItem == item and slot.namedUnit ~= unit and slot.namedUntil > now and bar and bar == slot.namedBar
+        and AliasConflict(actor, token, finish, slot.namedActor, slot.namedToken, slot.namedFinish, unit, slot.namedUnit) then return end
     -- 直接事件优先。同一施法接管现有文字，保留原截止时间和动画。
     if slot.namedPeer and not peer then
         if slot.namedItem == item and slot.namedUntil > now and bar and bar == slot.namedBar
-            and (actor and actor == slot.namedActor or not actor and not slot.namedActor and API.SameUnit(unit, slot.namedUnit))
-            and (not finish or not slot.namedFinish or math.abs(finish-slot.namedFinish) <= .35) then
+            and (actor and actor == slot.namedActor or not actor and not slot.namedActor and API.SameUnit(unit, slot.namedUnit)) then
             if not read then name = API.SpellTargetName(unit) end
             if not (_G.issecretvalue and _G.issecretvalue(name)) and not name then return true end
-            slot.namedPeer, slot.namedUnit, slot.namedToken = nil, unit, token
+            slot.namedPeer, slot.namedUnit, slot.namedToken = nil, unit, token or slot.namedToken
             slot.namedNative = _G.issecretvalue and (_G.issecretvalue(rawID) or _G.issecretvalue(rawSpell))
             slot.namedSpell = API.Number(rawID)
             if personal then
@@ -957,7 +1374,10 @@ function Deep.target(pull, item, unit, bar, token, now, left, name, read, rawID,
             and not (token and slot.namedToken and token ~= slot.namedToken)
             and not (finish and slot.namedFinish and math.abs(finish - slot.namedFinish) > .35)
         if hyjal and bar and bar == slot.namedBar then
-            if actor ~= slot.namedActor or token and slot.namedToken and token ~= slot.namedToken
+            -- 跨位置已由上面的 AliasConflict 确认同源。仅移交已显示的姓名，
+            -- 同一位置换人或首次补字仍要求原身份不变。
+            if actor ~= slot.namedActor and (unit == slot.namedUnit or slot.namedMissing)
+                or token and slot.namedToken and token ~= slot.namedToken
                 or finish and slot.namedFinish and math.abs(finish - slot.namedFinish) > .35 then return end
             if plate or (slot.namedMissing and unit == slot.namedUnit) or (bossUnits[unit] and not bossUnits[slot.namedUnit]) then
                 local id = API.Number(rawID)
@@ -965,7 +1385,8 @@ function Deep.target(pull, item, unit, bar, token, now, left, name, read, rawID,
                 if slot.checkBar == bar and slot.checkData.labelUntil and slot.checkUnit == slot.namedUnit then
                     slot.checkUnit, slot.checkData.token = unit, token
                 end
-                slot.namedUnit, slot.namedToken = unit, token
+                slot.namedUnit, slot.namedToken = unit, token or slot.namedToken
+                slot.namedActor = actor
                 slot.namedSpell = id or slot.namedSpell
                 if slot.namedMissing or view.RefreshCastTarget then
                     Deep.refreshName(slot, item, unit, API.SpellTargetName(unit), slot.namedSpell or rawID, rawSpell, now)
@@ -974,7 +1395,7 @@ function Deep.target(pull, item, unit, bar, token, now, left, name, read, rawID,
             return not slot.namedMissing
         end
         if plate or bar and bar == slot.namedBar and bossUnits[unit] and not bossUnits[slot.namedUnit] then
-            slot.namedUnit, slot.namedToken = unit, token
+            slot.namedUnit, slot.namedToken = unit, token or slot.namedToken
             -- 同条转由首领单位接管，重新核对姓名，保留原截止时间和入场动画。
             if not personal and view.RefreshCastTarget then
                 if not read then name = API.SpellTargetName(unit) end
@@ -998,8 +1419,16 @@ function Deep.target(pull, item, unit, bar, token, now, left, name, read, rawID,
     -- 第二返回值只表示缺姓名。关闭、避重或画面冲突均不值得单独复查。
     local missing = not (_G.issecretvalue and _G.issecretvalue(name)) and not name
     -- 海山只保留公开条号、施法者与截止点。初次缺姓名，仍可由原条的转目标事件补字。
+    if Context.capture and Context.Decision then
+        if missing then Context:Decision(item, "targetMissing", now)
+        elseif personal then Context:Decision(item, "targetSelf", now) end
+    end
     if missing and not hyjal then return nil, left end
     local shown = not missing and view:ShowCastTarget(item, unit, left, name, rawID, rawSpell, personal)
+    if Context.capture and Context.Decision and not missing then
+        Context:Decision(item, not shown and "targetBlocked" or peer and "targetPeer"
+            or _G.issecretvalue and _G.issecretvalue(name) and "targetPrivate" or "targetShown", now)
+    end
     if hyjal then Count(shown and "targetShown" or "targetMissing") end
     if shown or missing and bar then
         slot.namedItem, slot.namedUnit, slot.namedBar, slot.namedToken = item, unit, bar, token
@@ -1017,6 +1446,8 @@ end
 
 function Deep.targetEdge(slot, event, token, bar, id)
     local item = slot.namedItem
+    -- 凝视引导中途可能重发开读并换号。等通过双蛛校验后再交接原行，不能先撤再画。
+    if item.id == 1308207 and event == "UNIT_SPELLCAST_CHANNEL_START" and (not id or id == item.id) then return end
     local conflict = bar and slot.namedBar and bar ~= slot.namedBar
         or token and slot.namedToken and token ~= slot.namedToken
         or id and id ~= item.id and not (item.targetSpans and item.targetSpans[id]
@@ -1025,7 +1456,7 @@ function Deep.targetEdge(slot, event, token, bar, id)
         if conflict then Deep.clearTarget(slot) end
     elseif not conflict and (bar and bar == slot.namedBar or token and token == slot.namedToken
         or id and not slot.namedBar and not slot.namedToken) then
-        Deep.clearTarget(slot)
+        Deep.clearTarget(slot, true)
     end
 end
 
@@ -1054,6 +1485,7 @@ function Deep.castLabel(pull, unit, id, bar, token, now, finish, length, npc, gu
         if d[item == items.pierce and 271308 or 259902] then return end
     elseif pull.boss.map == 2981 then
         if b == 3347 then
+            if npc and npc ~= 250083 then return end
             if not bossUnits[unit] and not API.HostileBoss(unit) then return end
         elseif npc and npc ~= pull.boss.npc or not npc and not API.HostileBoss(unit) then return end
         if not id then
@@ -1095,6 +1527,7 @@ end
 function Deep.resumeLabel(pull, unit, npc, guid, checked)
     if pull.dead or not (pull.targetItems or pull.items.fireball) then return end
     local now = API.Now()
+    if pull.gazeLabel and pull.gazeLabel.detached then Deep.resumeGaze(pull, unit, now) end
     if pull.namedItem and pull.namedUntil > now and not pull.namedPeer
         and not (pull.peerSpec and observedUnits[unit] == "inPlate" and pull.namedActor and pull.namedBar
             and (pull.namedUnit == "target" or pull.namedUnit == "focus")) then return end
@@ -1162,10 +1595,11 @@ do
         -- 失去最后一个观察位置时立即停查。原条到期前仍可用公开身份接收迟到的中断。
         if s.bar and s.ends then
             s.lostBar, s.lostActor, s.lostUntil = s.bar, s.actors[s.member], s.ends
+            s.lostToken = s.token
             s.lostStopped = s.bar == s.blocked and s.lostActor == s.blockedActor
         end
         if pull.namedPeer then Deep.clearTarget(pull) end
-        s.member, s.bar, s.at, s.ends, s.last = nil, nil, nil, nil, nil
+        s.member, s.bar, s.token, s.at, s.ends, s.last = nil, nil, nil, nil, nil, nil
     end
 
     local function block(pull, s, bar, guid, now)
@@ -1204,7 +1638,7 @@ do
         if pull.namedMissing and pull.namedItem == s.item and pull.namedUntil > now then transfer = true end
         if not allowed(pull, now) or not transfer and pull.namedItem and not pull.namedPeer and pull.namedUntil > now then
             if pull.namedPeer then Deep.clearTarget(pull) end
-            s.bar, s.last = nil, nil
+            s.bar, s.token, s.last = nil, nil, nil
             return
         end
         local unit = targets[member]
@@ -1223,14 +1657,15 @@ do
             or finish and (finish <= now+.05 or finish > now+spec.span+.2)
             or native and (spec.id == 1292387 or spec.id == 1295752 and not length) then
             if pull.namedPeer then Deep.clearTarget(pull) end
-            s.bar = nil
+            s.bar, s.token = nil, nil
             if active then s.last = nil end
             return
         end
         if transfer then
             if not guid or guid ~= pull.namedActor or bar ~= pull.namedBar or id ~= spec.id
                 or finish and math.abs(finish-pull.namedUntil) > .35 then return end
-            s.bar, s.at, s.ends = bar, now, pull.namedUntil
+            -- 队员回读没有施法令牌。已由直接开读确认的令牌仍能排除其他条的中断。
+            s.bar, s.token, s.at, s.ends = bar, pull.namedToken, now, pull.namedUntil
         end
         -- 新选中的单位可能已经在读。没有截止时间时必须亲眼见到起点，
         -- 且不允许换条、换人、长帧后把旧观察续给新条。
@@ -1241,6 +1676,7 @@ do
                 and finish and length and math.abs(length-spec.span) <= .05
                 and finish-now <= .25 and finish-length >= previous-.01
             s.bar, s.at = bar, now
+            s.token = bar == s.lostBar and guid and guid == s.lostActor and now < s.lostUntil and s.lostToken or nil
             s.ends = finish or previous and now-previous < .4 and previous+spec.span or nil
             if not urgent then return end
         end
@@ -1261,17 +1697,18 @@ do
         end
         if id then spell = nil end
         if transfer then
-            pull.namedPeer, pull.namedUnit, pull.namedToken = true, unit, nil
+            pull.namedPeer, pull.namedUnit = true, unit
             pull.namedNative, pull.namedSpell = nil, id
         end
         if pull.namedPeer then
             Deep.refreshName(pull, s.item, unit, target, id, spell, now)
         else
-            Deep.target(pull, s.item, unit, bar, nil, now, s.ends-now, target, true, id, spell, nil, guid, finish, true)
+            Deep.target(pull, s.item, unit, bar, s.token, now, s.ends-now, target, true, id, spell, nil, guid, finish, true)
         end
         -- 新行和原位交接共用成功回执。每场只跟一个技能，匿名原生绘制不反推编号。
         if id == spec.id and pull.namedPeer and not pull.namedMissing and pull.peerWitness ~= id
             and Context.capture and Context.Witness then
+            if Context.Decision then Context:Decision(s.item, "targetPeer", now) end
             Context:Witness("peerTarget", id)
             pull.peerWitness = id
         end
@@ -1289,6 +1726,14 @@ do
     end
 
     -- 切走当前目标时原位交接，只允许已核实的同一个施法者、同一条、同一法术。
+    local function rememberDirect(pull, s)
+        if s and pull.namedItem == s.item and not pull.namedPeer and pull.namedActor and pull.namedBar
+            and pull.namedUntil > API.Now() then
+            s.lostBar, s.lostActor, s.lostUntil = pull.namedBar, pull.namedActor, pull.namedUntil
+            s.lostToken, s.lostStopped = pull.namedToken, false
+        end
+    end
+
     function Deep.lostTarget(pull)
         local s = pull.peerTargets
         if s and s.member and pull.namedItem == s.item and pull.namedActor and pull.namedBar
@@ -1297,22 +1742,73 @@ do
             arm(pull, s)
             if pull.namedPeer then return end
         end
+        rememberDirect(pull, s)
         Deep.clearTarget(pull)
     end
 
-    function Deep.peerStop(pull, unit, bar, id)
-        local s = pull.peerTargets
+    function Deep.peerStop(pull, unit, bar, id, token)
+        local s = pull.peerTargets or pull.peerStops
         if id and id ~= pull.peerSpec.id then return end
-        local current = s.member and (bar == s.bar or bar == pull.namedBar)
+        if not bar then
+            bar = token and (token == pull.namedToken and pull.namedBar
+                or token == s.token and s.bar or token == s.lostToken and s.lostBar)
+            if not bar then return end
+        end
+        local label = bar == pull.namedBar and pull.namedItem == s.item
+        local named = label and not (token and pull.namedToken and token ~= pull.namedToken)
+        local current = s.member and (bar == s.bar or named and pull.namedPeer)
+            and not (label and not named or token and s.token and token ~= s.token)
         local lost = bar == s.lostBar and s.lostActor and not s.lostStopped and API.Now() < s.lostUntil
-        if not current and not lost then return end
+            and not (token and s.lostToken and token ~= s.lostToken)
+        if not current and not lost and not named then return end
         local _, guid = API.NPC(unit)
         -- 旧条的迟到收条不能覆盖另一条已经确认的中断。
         if lost and guid == s.lostActor then s.lostStopped = true end
-        if current and (guid and guid == s.actors[s.member]
+        if named and guid and guid == pull.namedActor or current and (guid and guid == s.actors[s.member]
             or not guid and not s.actors[s.member] and API.SameUnit(unit, targets[s.member])) then
             block(pull, s, bar, guid, API.Now())
-            if pull.namedPeer and pull.namedBar == bar then Deep.clearTarget(pull) end
+            -- 同单位的收尾仍由 targetEdge 处理，避免同一次派发清两次。
+            if named and unit ~= pull.namedUnit and guid == pull.namedActor then Deep.clearTarget(pull, true) end
+        end
+    end
+
+    local function resetTarget(pull, slot)
+        if slot.namedItem then Deep.clearTarget(slot) end
+        if slot.pendingTurn then
+            YUI.Monitor:CancelTask(pull, slot.turnKey or "raid.icon-turn")
+            slot.pendingTurn = nil
+        end
+        slot.turnFrame = nil
+        local check = slot.checkData
+        if slot.checkBar and check and (check.targetRecord or check.labelUntil) then ClearCheck(pull, slot) end
+    end
+
+    function Deep.resetGaze(pull)
+        local slot = pull.gazeLabel
+        resetTarget(pull, slot)
+        slot.chaseAt, slot.chaseFinish, slot.chaseToken, slot.chaseActor = nil, nil, nil, nil
+        slot.alias, slot.detached = nil, nil
+        for unit in pairs(slot.leads) do slot.leads[unit] = nil end
+    end
+
+    function Context:ResetRaidTargets(pull)
+        Deep.cancelOpening(pull)
+        if pull.items.squall and pull.latest[1302882] then pull.latest[1302882].squallStart = nil end
+        Deep.cancelSquall(pull)
+        local rules = YUI.Sound and YUI.Sound.RaidRules
+        if pull.squallTicket and rules and rules.CancelPending then rules:CancelPending(pull.squallTicket) end
+        rememberDirect(pull, pull.peerTargets)
+        resetTarget(pull, pull)
+        -- 匿名雪球尚无点名记录，通用回查与专项回查都不能跨过倒地。保留已确认的活跃条供新转向复核。
+        if pull.items.snowball and pull.deep then
+            if pull.checkBar and not pull.checkID and pull.checkEvent == "UNIT_SPELLCAST_START" then ClearCheck(pull) end
+            for _, row in pairs(pull.deep.open) do
+                if not row.id and not row.channel then Deep.retire(pull, row) end
+            end
+        end
+        if pull.gazeLabel then
+            Deep.resetGaze(pull)
+            resetTarget(pull, pull.pierceLabel)
         end
     end
 
@@ -1357,11 +1853,16 @@ do
                 if s.queued then YUI.Monitor:CancelTask(pull, task) end
                 YUI.Event:Off(s.listener)
                 pull.peerTargets = nil
+                -- 倒地期间不保留名单和监听，只让迟到的打断否定同一条。重启仍要重新核对成员。
+                s.members, s.actors, s.listener, s.queued = nil, nil, nil, nil
+                if s.blocked or s.lostActor then pull.peerStops = s end
             end
             return
         end
         if not s then
-            s = {item=item, members={}, actors={}, size=0}
+            s = pull.peerStops or {item=item}
+            pull.peerStops = nil
+            s.members, s.actors, s.size = {}, {}, 0
             pull.peerTargets, pull.RaidPeerTurn = s, turn
             s.listener = YUI.Event:On("UNIT_TARGET", "RaidPeerTurn", pull, options)
         elseif not roster then return end
@@ -1397,7 +1898,7 @@ function Deep.recheckLabel(pull, unit, id, bar, check)
     if slot.namedItem and slot.namedUntil > now then return end
     local observed, finish, currentBar, name = API.Cast(unit, false)
     if currentBar ~= bar or observed and observed ~= id
-        or not observed and name and name ~= "" and pull.castNames[name] ~= id
+        or name and name ~= "" and (not observed or pull.castNames[name]) and pull.castNames[name] ~= id
         or finish and check.finish and math.abs(finish - check.finish) > .35 then return end
     local npc, guid = API.NPC(unit)
     if guid ~= check.guid or not API.Hostile(unit) then return end
@@ -1706,21 +2207,35 @@ local function CancelTether(pull)
     YUI.Monitor:CancelTask(pull, "raid.souls")
     Timeline:Souls(pull, "cancel")
     pull.soulDue, pull.tetherAt, pull.tetherUnit, pull.tetherBar = nil, nil, nil, nil
-    pull.tetherEstimated = nil
+    pull.tetherEstimated, pull.tetherAliases, pull.tetherConfirmed = nil, nil, nil
 end
 
-local function Tether(pull, unit, bar, at, estimated)
+local function Tether(pull, unit, bar, at, estimated, token, confirmed)
     if pull.dead or not pull.items.souls then return end
-    if pull.tetherAt and math.abs(at - pull.tetherAt) < 20 then
-        if not estimated and math.abs(at - pull.tetherAt) < 1 then
-            pull.tetherUnit, pull.tetherBar = unit, bar
-            pull.tetherEstimated = nil
+    local same = pull.tetherAt and math.abs(at - pull.tetherAt) < 20
+    if same and (estimated or math.abs(at - pull.tetherAt) >= 1) then return end
+    local _, guid = API.NPC(unit)
+    local first = same and pull.tetherAliases and pull.tetherAliases[pull.tetherUnit]
+    local wasEstimated = pull.tetherEstimated
+    if first and (guid and first.guid and guid ~= first.guid
+        or not wasEstimated and token and first.token and token ~= first.token) then return end
+    if not same or wasEstimated then
+        pull.tetherAliases = {}
+        pull.tetherUnit, pull.tetherBar, pull.tetherEstimated = unit, bar, estimated
+    end
+    if pull.tetherAliases then pull.tetherAliases[unit] = {bar=bar, token=token, guid=guid} end
+    local actor = confirmed and guid or nil
+    if same then
+        -- 前摇与引导的条号可以不同。引导已经建立时，后到的确认还须对应原条或令牌。
+        if actor and first and actor == first.guid and not pull.tetherConfirmed
+            and (wasEstimated or bar and bar == first.bar or token and token == first.token) then
+            pull.tetherConfirmed = true
+            Timeline:Souls(pull, "confirm", pull.tetherAt, actor)
         end
         return
     end
-    pull.tetherAt, pull.tetherUnit, pull.tetherBar = at, unit, bar
-    pull.tetherEstimated = estimated
-    Timeline:Souls(pull, "begin", at)
+    pull.tetherAt, pull.tetherConfirmed = at, actor ~= nil
+    Timeline:Souls(pull, "begin", at, actor)
     local monitor = YUI.Monitor
     if pull.display[pull.items.souls] and monitor and monitor.ScheduleTask and monitor.CancelTask
         and monitor:ScheduleTask(pull, "raid.souls", at + 5, SoulWake) then pull.soulDue = at + 5 end
@@ -1781,8 +2296,8 @@ local function HyjalUnitChanged(pull, event, raw)
     if pull.boss.boss == 3348 then
         -- 匿名单位只在连续绑定期间有效。切回同一槽也不能拼接开场两口和短入梦。
         local s = pull.sample
-        if pull.dreamOpener ~= unit and not (s and s.unit == unit and not s.guid
-            and s.id == 1315237 and s.phase == pull.clockOrigin) then return end
+        if pull.dreamOpener ~= unit and pull.dreamSource ~= unit and not (s and s.unit == unit and not s.guid) then return end
+        if pull.dreamSource == unit then pull.dreamSource = nil end
         if pull.dreamOpener == unit then pull.dreamOpener, pull.dreamPairAt = nil, nil end
         if s and s.unit == unit and not s.guid then ClearSample(pull) end
         if Context.capture then Deep.change(event, unit) end
@@ -1802,6 +2317,7 @@ local function HyjalUnitChanged(pull, event, raw)
     if pull.checkUnit == unit then ClearCheck(pull) end
     if pull.wild then
         pull.units[unit] = nil
+        if pull.wild.plateUnit == unit then pull.wild.crowded = true end
         if pull.wild.unit == unit then Deep.cancelWild(pull, API.Now()) end
     end
     if pull.throwActor == unit then pull.throwActor = nil end
@@ -1858,6 +2374,98 @@ do
     local formAura = { FORM }
     local beast = { [1268774]=true, [1268815]=true, [1268826]=true }
     Deep.beast = beast
+    -- 不读取聊天正文或发送者。喊话只是一个时间参照，不能据此判定召唤成功。
+    function Deep.spiritYell(pull)
+        if Context.pull ~= pull or pull.dead or pull.recovered then return end
+        local s, now = pull.wild, API.Now()
+        if s.yell and now - s.yell < .2 then return end
+        s.priorYell, s.yell = s.yell, now
+        if Context.capture then Context:WildInput(22, "player", 0, now) end
+    end
+    local function oneWave(at, previous, period)
+        return previous and math.abs(at - previous - period) <= .5
+    end
+    local function singlePlate(pull)
+        if Context.pull ~= pull then return end
+        local s = pull.wild
+        local at, unit, actor = s.plateAt, s.plateUnit, s.plateActor
+        s.plateAt, s.plateUnit, s.plateActor = nil, nil, nil
+        if not at or pull.dead or pull.recovered or s.crowded then return end
+        local period = s.platePeriod
+        local paired = oneWave(at, s.yell, period) or oneWave(at, s.priorYell, period)
+        if actor then
+            paired = paired or oneWave(at, s.knownAt, period)
+            s.knownAt = at
+        else
+            -- 不同匿名单位也可能刚好隔八秒出现。只采样，不能校时或指认点名。
+            paired = paired or unit ~= s.anonUnit and oneWave(at, s.anonAt, period)
+            s.anonUnit, s.anonAt = unit, at
+        end
+        local due = actor and Timeline:SpiritPlate(pull, at, actor, paired)
+        if Context.capture and (paired or due) then
+            Context:WildInput(24, unit, 0, API.Now(), nil, due, actor and SPIRIT, actor, due ~= nil)
+        end
+    end
+    function Deep.spiritPlate(pull, _, rawUnit)
+        if Context.pull ~= pull or pull.dead or pull.recovered then return end
+        local unit = API.Public(rawUnit)
+        if observedUnits[unit] ~= "inPlate" or not API.Hostile(unit) then return end
+        local npc, guid = API.NPC(unit)
+        local s = pull.wild
+        if guid then
+            if npc ~= SPIRIT or s.plates[guid] or s.plateCount >= 128 then return end
+            s.plateCount = s.plateCount + 1
+            s.plates[guid] = true
+        elseif npc or API.Level(unit) ~= 60 or not API.UsesRage(unit) then return end
+        if API.ConfirmedDead(unit) or not API.IdleAdd(unit) then return end
+        local now = API.Now()
+        if Context.capture then Context:WildInput(23, unit, 0, now, nil, nil, npc, guid) end
+        if s.plateAt then
+            s.crowded = true
+            return
+        end
+        s.plateAt, s.plateUnit, s.plateActor, s.crowded = now, unit, guid, nil
+        YUI.Monitor:ScheduleTask(pull, "raid.spirit", now + .2, singlePlate)
+    end
+    -- 普通变形和猛击都只接受 boss1 的同一根读条。目标、焦点和姓名板不持有这条预测。
+    function Deep.beastBinding(pull, _, unit)
+        local chain = pull.wild.chain
+        local r = chain and chain.formDue and chain or pull.wild.forms
+        if not r or not r.formDue or unit and API.Public(unit) ~= "boss1" then return end
+        local npc, guid = API.NPC("boss1")
+        if pull.dead or guid ~= r.formActor or npc ~= pull.boss.npc
+            or not API.Hostile("boss1") or API.ConfirmedDead("boss1") then
+            Timeline:BeastCancel(pull, API.Now(), nil, nil, r)
+        end
+    end
+
+    function Deep.beastEdge(pull, event, id, bar, token)
+        local chain = pull.wild.chain
+        local r = chain and chain.formDue and chain or pull.wild.forms
+        if token and token == pull.wild.forms.rejectedFormToken and (not id or beast[id]) then return true end
+        if not r.formDue then return end
+        Deep.beastBinding(pull)
+        if not r.formDue then return r ~= chain and event == "UNIT_SPELLCAST_SUCCEEDED" and beast[id] end
+        local conflict = bar and bar ~= r.formBar or token and token ~= r.formToken
+        if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+            if conflict or id and id ~= r.formSpell or event == "UNIT_SPELLCAST_CHANNEL_START" then
+                -- 迟到的旧开读不能撤掉当前条。只有回读也换条或同条编号冲突才撤。
+                local current, _, currentBar = API.Cast("boss1", false)
+                if currentBar ~= r.formBar or current and current ~= r.formSpell then
+                    Timeline:BeastCancel(pull, API.Now(), nil, nil, r)
+                end
+            end
+        elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+            if r ~= chain and beast[id] and (conflict or id ~= r.formSpell) then return true end
+        elseif not conflict and (bar or token) and (not id or id == r.formSpell) then
+            local now = API.Now()
+            if event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED"
+                or event == "UNIT_SPELLCAST_STOP" and now < (r.formCastEnd or r.formDue) - .2 then
+                Timeline:BeastCancel(pull, now, bar, token, r)
+            end
+        end
+    end
+
     local function king(pull, unit, npc, guid)
         if npc then
             if npc == pull.boss.npc or npc == 256466 then return guid or unit end
@@ -1868,7 +2476,10 @@ do
     end
     function Deep.wildSource(pull, unit, id, npc, guid)
         if guid and not npc or not API.Hostile(unit) or API.ConfirmedDead(unit) then return end
-        if id == 1327369 and (npc == SPIRIT or not npc and not bossUnits[unit]) then return guid or unit end
+        if id == 1327369 then
+            if npc == SPIRIT or not npc and not bossUnits[unit] then return guid or unit end
+            return
+        end
         local actor = king(pull, unit, npc, guid)
         -- 明确编号可来自未绑定首领槽的敌对骷髅。匿名读条不能靠这个分支认形态。
         if actor then return actor end
@@ -2061,17 +2672,24 @@ do
     end
 
     -- 同轮多个单位的命中、本人新增与施法成功合并。形态光环也只作一次成功校时。
-    function Deep.wildHit(pull, id, now, edge, ends)
+    function Deep.wildHit(pull, id, now, edge, ends, actor)
         local last = pull.wild[id]
+        if id == 1327369 then
+            -- 同一波先到的可能是无来源的光环。明确成功仍交给时间轴登记灵魂身份。
+            if actor or not last or now - last > 3 then
+                if Timeline:Observe(id, now, edge, ends, actor) then pull.wild[id] = now end
+            end
+            return
+        end
         if last and now - last <= 3 then return end
         pull.wild[id] = now
         if beast[id] then pull.wild.beastAt = now end
-        Timeline:Observe(id, now, edge, ends)
+        Timeline:Observe(id, now, edge, ends, actor)
     end
 
     -- 只消费客户端明确给出的新增列表。不扫团员，不把补扫、刷新、受限值和当前图标当作新增。
     -- 凝视和重度撕裂的获得与施法完成已逐轮对齐。恶毒缺少此项依据，只收施法。
-    local function readable(v)
+    function Deep.readable(v)
         v = API.Public(v)
         if type(v) ~= "table" then return end
         local security = YUI.API and YUI.API.Security
@@ -2079,24 +2697,39 @@ do
         return v
     end
     function Deep.wildAdded(pull, unit, update)
-        update = readable(update)
+        update = Deep.readable(update)
         if not update or API.Public(update.isFullUpdate) ~= false then return end
-        local added = readable(update.addedAuras)
+        local added = Deep.readable(update.addedAuras)
         if not added then return end
         for i = 1, #added do
-            local aura = readable(added[i])
+            local aura = Deep.readable(added[i])
             local id = aura and API.Number(aura.spellId)
             if unit == "boss1" then
-                if (id == FORM or beast[id]) and not pull.wild.closed and API.Hostile(unit) and not API.ConfirmedDead(unit) then
+                if (id == FORM or beast[id] or id == 1269047) and not pull.wild.closed and API.Hostile(unit) and not API.ConfirmedDead(unit) then
                     local npc, guid = API.NPC(unit)
                     local actor = king(pull, unit, npc, guid)
+                    local r = pull.wild.forms
+                    if beast[id] and r and r.formDue and guid ~= r.formActor then
+                        Timeline:BeastCancel(pull, API.Now())
+                        actor = nil
+                    end
+                    local now = API.Now()
+                    if id == 1269047 then
+                        -- 换绑时刚读到的旧光环不能当作刚召唤。与队友新增减益沿用同一时间核对。
+                        local span, expiry = API.Number(aura.duration), API.Number(aura.expirationTime)
+                        if npc ~= 250079 or not guid or pull.dead or API.Public(aura.isFromPlayerOrPlayerPet) == true
+                            or API.Public(aura.isHarmful) == true or expiry and expiry > 0
+                            and (expiry <= now or span and span > 0 and math.abs(expiry - span - now) >= .5) then
+                            actor = nil
+                        end
+                    end
                     if actor then
-                        local now = API.Now()
                         if Context.capture and Context.WildInput then
                             Context:WildInput(20, unit, id, now, API.Number(aura.duration), API.Number(aura.expirationTime), npc, guid)
                         end
-                        if id == FORM then finish(pull, now, actor)
-                        else Deep.wildHit(pull, id, now, "auraAdded") end
+                        if id == 1269047 then Timeline:Observe(id, now, "auraAdded", nil, guid)
+                        elseif id == FORM then finish(pull, now, actor)
+                        else Deep.wildHit(pull, id, now, "auraAdded", nil, npc == pull.boss.npc and guid) end
                     end
                 end
             elseif (id == 1327369 or id == 1269603) and API.Public(aura.isFromPlayerOrPlayerPet) ~= true
@@ -2203,8 +2836,12 @@ function Deep.legionConflict(pull, row, id, name, length)
     local named = name and pull.castNames[name]
     local tolerance = span == 2 and .12 or .2
     local other = id == 1291080 and pull.items.avalanche or pull.items.boulder
-    return named and named ~= id or name and name ~= "" and name == other.name
-        or length and math.abs(length - span) > tolerance
+    if named and named ~= id or name and name ~= "" and name == other.name then return true end
+    -- 首次已有公开编号时，只有吻合另一招的时长才是反证。匿名条补认仍需符合自身时长。
+    if not row then
+        return length and math.abs(length - (span == 2 and 4 or 2)) <= (span == 2 and .2 or .12)
+    end
+    return length and math.abs(length - span) > tolerance
         or row.length and math.abs(row.length - span) > tolerance
 end
 
@@ -2733,6 +3370,17 @@ local function MistWave(pull, now)
     end
 end
 
+-- 同一施法可以从多个单位收到。条号可能只在各自的单位上有效，不能独自推翻另一根条。
+local function DreamAlias(s, unit, token, bar, read, npc, guid)
+    local sameToken = token and token == s.token
+    if token and s.token and not sameToken or not sameToken and not (s.guid and bar and bar == s.bar) then
+        return false
+    end
+    if not read then npc, guid = API.NPC(unit) end
+    if guid and s.guid and guid ~= s.guid then return false end
+    return sameToken or guid and guid == s.guid
+end
+
 local function SampleEvent(pull, unit, token, bar, id, event, read, npc, guid)
     if pull.hyjalBars then
         if pull.throwSeed and pull.throwSeed.unit == unit and starts[event]
@@ -2773,6 +3421,14 @@ local function SampleEvent(pull, unit, token, bar, id, event, read, npc, guid)
         return
     end
     if s.unit ~= unit then
+        if pull.boss.boss == 3348 and (s.id == 1270643 or s.id == 1315237 or s.wakeShort) then
+            if now - s.at > s.span + .4 or (id or event == "UNIT_SPELLCAST_FAILED"
+                or event == "UNIT_SPELLCAST_INTERRUPTED")
+                and DreamAlias(s, unit, token, bar, read, npc, guid) then
+                ClearSample(pull)
+            end
+            return
+        end
         if s.peer == unit and (id or token and s.peerToken and token ~= s.peerToken
             or starts[event] and bar ~= s.bar or bar == s.bar and (event == "UNIT_SPELLCAST_FAILED"
                 or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_STOP")) then
@@ -2817,7 +3473,7 @@ local function SampleEvent(pull, unit, token, bar, id, event, read, npc, guid)
         local elapsed = now - s.at
         if pull.items.souls and math.abs(elapsed - 3) <= .2 then
             if event == "UNIT_SPELLCAST_CHANNEL_START" and (not id or id == 1270498) then
-                Tether(pull, unit, bar, now)
+                Tether(pull, unit, bar, now, false, token, id == 1270498)
                 Trace("castShape", 1270498, elapsed, 5)
             elseif bar == s.bar and (not token or not s.token or token == s.token)
                 and (event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_STOP")
@@ -2880,7 +3536,7 @@ local function SampleEvent(pull, unit, token, bar, id, event, read, npc, guid)
     local r = index and index[1]
     if not r or r.origin ~= s.phase or r.native or r.canceled or r.adjusted then return end
     if s.id == 1315237 or s.id == 1270643 then
-        -- 仅已核验的同条成功到达这里。受限时取本次连续绑定的单位，只给静默时间轴校时。
+        -- 仅已核验的同条成功到达这里。受限时只关联连续绑定的单位，目标的目标不跨条关联。
         return Timeline:Calibrate(pull, s.id, s.at, now, s.guid or unit ~= "targettarget" and unit)
     end
     if s.id == 1285990 and not r.anchor then
@@ -3013,15 +3669,19 @@ do
         sample(pull, id or 0, "edge", code, ms(span), source)
     end
     Deep.edge = edge
-    local function clock(pull, id, started, at, kind, previousPierce)
+    local function clock(pull, id, started, at, kind, previousPierce, pairedAttune, actor)
         if not Timeline.DeepEvidence then return end
-        local applied, resolved = Timeline:DeepEvidence(pull, id, started, at, kind, previousPierce)
+        local applied, resolved, recovered, shifted = Timeline:DeepEvidence(pull, id, started, at, kind, previousPierce, pairedAttune, actor)
         if applied then
             proof(pull, resolved or id, 5, nil, at - started)
+            if recovered then proof(pull, id, 18, 7, at - started) end
+            if shifted then proof(pull, 1292328, 18, 8, at - started) end
             if kind == "batch" and Timeline.deep and Timeline.deep.earlyBatch == at then
                 proof(pull, id, 13, 1)
             end
-            return true, resolved
+            return true, resolved, recovered
+        elseif id == 1292327 or id == 1308207 then
+            proof(pull, id, 18, 6, at - started)
         end
     end
 
@@ -3068,11 +3728,24 @@ do
             or ends and math.abs(ends - r.ends) > .25 then return false end
         return not r.guard or API.GuardRange(unit) ~= 2
     end
+    local function passionContinues(pull, r)
+        local unit = r.unit
+        local npc, guid = API.NPC(unit)
+        if r.guid and guid ~= r.guid or npc and npc ~= pull.boss.npc and npc ~= 259906
+            or not API.Hostile(unit) or API.ConfirmedDead(unit) then return false end
+        local id, ends, bar, name, _, active = API.Cast(unit, false)
+        -- 已经延迟复查过的匿名长条可能始终没有编号。仍在读且没有矛盾时沿用原截止时刻。
+        return active and (not r.bar or bar == r.bar) and (r.bar or id == 1293180 or r.sustained or r.id == 1293180)
+            and (not id or id == 1293180)
+            and (not name or name == "" or pull.castNames[name] == 1293180)
+            and (not ends or math.abs(ends - r.expires) <= .25)
+    end
     local function resumeNova(pull, row, item)
         local d, now, nextRow = pull.deep, API.Now()
         for _, other in pairs(d.open) do
             if other.hint == item and other.expires > now + .2 and (not nextRow or other.expires < nextRow.expires) then
-                if item == pull.items.nova and not Deep.guardContinues(pull, other) then
+                if item == pull.items.nova and not Deep.guardContinues(pull, other)
+                    or item == pull.items.passion and not passionContinues(pull, other) then
                     other.hint = nil
                 else
                     nextRow = other
@@ -3081,6 +3754,11 @@ do
         end
         if not nextRow then return end
         d.hints[item], nextRow.novaOverlap = nextRow, true
+        -- 两只守卫共用本波口令。只交接原来的播报，不能让未确认的候选继承语音。
+        if item == pull.items.nova and row.novaConfirmed and nextRow.novaConfirmed
+            and row.soundTicket and not nextRow.soundTicket then
+            nextRow.soundTicket, row.soundTicket = row.soundTicket, nil
+        end
         if math.abs(nextRow.expires - row.expires) > .05 or nextRow.novaConfirmed ~= row.novaConfirmed then
             local left = nextRow.expires - now
             if not nextRow.novaConfirmed then proof(pull, item.id, 1, nil, left) end
@@ -3091,9 +3769,11 @@ do
     local function withdraw(pull, row)
         local d = pull.deep
         local item = row and row.hint
-        if item and d.hints[item] == row then
-            if row.novaOverlap and not pull.dead
-                and d.flying ~= false and resumeNova(pull, row, item) then return end
+        local owner = item and d.hints[item] == row
+        local resumed = owner and row.novaOverlap and not pull.dead
+            and d.flying ~= false and resumeNova(pull, row, item)
+        Deep.withdrawSound(row)
+        if owner and not resumed then
             d.hints[item] = nil
             Context:Hide(item)
             proof(pull, item.id or 267197, 3)
@@ -3234,7 +3914,7 @@ do
         elseif id then
             if id == 18392 or id == 18435 or id == 22686 or id == 1297517 then
                 dragonCast(pull, id, now)
-                if id == 18435 then Timeline:Observe(id, r.at, "start", ends) end
+                if id == 18435 then Timeline:Observe(id, r.at, "start", ends, r.npc == 10184 and r.guid) end
             end
             return
         end
@@ -3351,9 +4031,14 @@ do
         -- 这五秒只限制声音。打断后的新读条立即恢复画面，不推迟下次可播时间。
         if item == pull.items.nova and novaMuted(pull, now) then
             Context:Emit(item, "cast", left, true)
-        elseif not Signal(pull, item, "cast", left, now) then
-            if item ~= pull.items.passion then return end
-            Context:Emit(item, "cast", left, true)
+        else
+            local sent, ticket = Signal(pull, item, "cast", left, now)
+            if not sent then
+                if item ~= pull.items.passion then return end
+                Context:Emit(item, "cast", left, true)
+            else
+                r.soundTicket = ticket
+            end
         end
         r.hint, r.expires, r.novaConfirmed, d.hints[item] = item, now + left, true, r
     end
@@ -3375,15 +4060,15 @@ do
         local chime = range == 1 and not d.novaChimed and not novaMuted(pull, now)
         local queued = queueNova(pull, r, item, now, left)
         if queued and not chime then return end
-        if chime then d.novaChimed = true end
-        proof(pull, item.id, 17, chime and 2 or 3, left)
-        if queued then
-            Context:Emit(item, "novaTone", left, false, true)
-            return
+        if not queued then
+            r.hint, r.expires, d.hints[item] = item, now + left, r
+            proof(pull, item.id, 1, nil, left)
         end
-        r.hint, r.expires, d.hints[item] = item, now + left, r
-        proof(pull, item.id, 1, nil, left)
-        Context:Emit(item, chime and "novaTone" or "candidate", left, not chime)
+        local sent, ticket = Context:Emit(item, chime and "novaTone" or "candidate", left, not chime, queued)
+        if chime and sent then
+            d.novaChimed, r.soundTicket = true, ticket
+        end
+        proof(pull, item.id, 17, chime and sent and 2 or 3, left)
     end
 
     -- Only one delayed read per anonymous guard or cocoon cast. Bind the
@@ -3431,7 +4116,8 @@ do
             return guardCue(pull, r, left, now, range)
         end
         r.checkedCocoon = true
-        if Deep.target(pull, item, r.unit, bar, r.token, now, left, nil, false, nil, rawSpell) then return end
+        if r.cocoonClockOnly then return end
+        if Deep.target(pull, item, r.unit, bar, r.token, now, left, nil, false, nil, rawSpell, nil, guid, finish) then return end
         suggest(pull, r, item, now, left)
     end
     local function delayed(pull, key)
@@ -3490,6 +4176,7 @@ do
 
     local function retire(pull, r)
         local d = pull.deep
+        if r.blockDue then Timeline:SpiderBlock(pull, r, true) end
         if r.checked and r.flight == false then Timeline:Dragon(pull, "stopFlame", API.Now(), r.at) end
         if r.veilCast then Timeline:SonyaCast(pull, r, API.Now(), true) end
         if r.key and d.pending[r.key] == r then
@@ -3501,6 +4188,25 @@ do
         withdraw(pull, r)
     end
     Deep.retire = retire
+
+    -- 寒嚎的匿名条还没有 latest 记录。只核对本场仍在读的其他入口，
+    -- 同条中断或明确的白霜猛击都应取消雪球复查，不用预计时刻认人。
+    function Deep.snowAlias(pull, unit, guid, token, bar, id, stopping)
+        local open = pull.deep.open
+        for other, r in pairs(open) do
+            local reject = not stopping and not id and r.id == 1302623 and (not r.ends or r.ends > API.Now())
+            local retireAlias = not r.id and (stopping or id == 1302623)
+                or stopping and r.id == 1302770 and (not id or id == r.id)
+            if (reject or retireAlias) and other ~= unit and not r.channel and SameIconCast(bar, token, r.bar, r.token) then
+                if stopping and not guid then guid = select(2, API.NPC(unit)) end
+                if SameTargetActor(unit, guid, other, r.guid) then
+                    if reject then return true end
+                    if pull.checkUnit == other and pull.checkBar == r.bar then ClearCheck(pull) end
+                    retire(pull, r)
+                end
+            end
+        end
+    end
 
     -- 丢失观察位置与施法中断分开处理。只有同一守卫的同一条仍可见时才原样移交。
     function Deep.forgetGuard(pull, unit)
@@ -3525,6 +4231,7 @@ do
                     elseif Deep.guardContinues(pull, other) then
                         other.hint, other.expires = item, r.expires
                         other.novaConfirmed, other.novaOverlap = r.novaConfirmed, r.novaOverlap
+                        other.soundTicket, r.soundTicket = r.soundTicket, nil
                         if d.hints[item] == r then d.hints[item] = other end
                         successor = other
                         break
@@ -3564,6 +4271,7 @@ do
         local slots = pull.deep.sonya
         local s = slots[unit]
         if not s then s = {}; slots[unit] = s end
+        s.opener = nil
         if s.bar == bar and s.guid == guid and not (token and s.token and s.token ~= token) then return end
         s.stoppedVeil = nil
         if s.guid ~= guid then s.firstFanAt = nil end
@@ -3577,6 +4285,10 @@ do
         local gap = s.completed and s.guid == guid and now - s.completed
         local lead = gap and gap >= .45 and gap <= (s.second and 14 or 8)
             and (s.second and "strike" or "short")
+        if lead == "strike" and not id and not blink and s.firstFanAt and bar ~= s.bar
+            and (not length or length > 1) and (not finish or finish - now > 1) then
+            Timeline:SonyaConflict(pull, s.firstFanAt, now)
+        end
         -- 刀扇后约 0.21 或 0.62 秒可能是踢击。打击实测 0.684 至 0.737 秒，低帧时可延至 0.767 秒。
         local paired = gap and not s.second and not s.fan and not id
             and (math.abs(gap - .3) <= .04 or gap >= .66 and gap <= .78 or math.abs(gap - 1.11) <= .1)
@@ -3628,6 +4340,43 @@ do
 
     function Deep.sonyaEnd(pull, unit, id, bar, token, event)
         local s = pull.deep.sonya[unit]
+        -- 在 finish 释放原条前核对。普通收条可先到，但本身不算成功，不能借用匿名补全。
+        local opener = s and s.opener
+        if opener and Timeline.pull == pull then
+            -- 冲突的结束通知也使本次配对失效，迟到的成功不能复用原条。
+            s.opener = nil
+            if pull.deep.stoppedVeilUnit == unit then pull.deep.stoppedVeilUnit = nil end
+            local now = API.Now()
+            if id == 1292989 and bar == opener.bar and token == opener.token and unit == opener.unit
+                and s.bar == bar and s.token == token and s.guid == opener.guid and s.id == id
+                and not pull.dead and math.abs(now - opener.ends) <= .15 and math.abs(now - opener.at - 3) <= .15
+                and (event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_STOP") then
+                local npc, guid = API.NPC(unit)
+                if npc == 259912 and guid == opener.guid and not API.ConfirmedDead(unit)
+                    and (bossUnits[unit] or API.Hostile(unit)) then
+                    if event == "UNIT_SPELLCAST_STOP" and pull.deep.open[unit] == opener then
+                        s.opener, opener.stopped = opener, true
+                        pull.deep.stoppedVeilUnit = unit
+                    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+                        Timeline:SonyaWave(pull, now, false, nil, opener)
+                    end
+                end
+            end
+        elseif token and (event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED") then
+            -- 同一次施法也能从目标或姓名板收到打断。不同单位的条号不能单独证明同条。
+            local veil = deepsTimer(pull, 1292989)
+            local r = veil and veil.pendingCast
+            -- 正常收条后排程器可能已释放读条，仍须撤销等待成功的同一次施法。
+            local stopped = pull.deep.stoppedVeilUnit
+            local slot = stopped and pull.deep.sonya[stopped]
+            if slot and slot.opener and slot.opener.stopped and slot.opener.token == token then
+                slot.opener, pull.deep.stoppedVeilUnit = nil, nil
+            end
+            if r and r.confirmedOpener and r.token == token and r.unit ~= unit then
+                local source = pull.deep.sonya[r.unit]
+                if source and source.opener == r then source.opener = nil end
+            end
+        end
         if event == "UNIT_SPELLCAST_SUCCEEDED" and Timeline.pull == pull then
             if id == 1292467 then
                 if API.NPC(unit) == 259912 and not API.ConfirmedDead(unit) then
@@ -3648,11 +4397,11 @@ do
             end
         end
         -- 不从雕像、同名化身、匿名三秒条或普通收条续排。化身只认本体召唤成功。
-        if event == "UNIT_SPELLCAST_SUCCEEDED" and (id == 1295565 or id == 1305053) and Timeline.pull == pull then
+        if event == "UNIT_SPELLCAST_SUCCEEDED" and (id == 1295565 or id == 1305053 or id == 1292753) and Timeline.pull == pull then
             local npc, guid = API.NPC(unit)
             if (npc == 259912 or id == 1305053 and not guid and deepsActor(pull, unit, npc))
                 and not API.ConfirmedDead(unit) then
-                Timeline:SonyaSuccess(pull, id, API.Now())
+                Timeline:SonyaSuccess(pull, id, API.Now(), guid)
             end
         end
         if s and s.stoppedVeil and (not bar or s.bar == bar) then
@@ -3707,6 +4456,7 @@ do
     function Context:ClearSonyaCasts(pull)
         local d = pull.deep
         for _, row in pairs(d.open) do retire(pull, row) end
+        d.stoppedVeilUnit = nil
         for unit in pairs(d.sonya) do d.sonya[unit] = nil end
         d.sonyaAt, d.sonyaActor, d.sonyaStep, d.sonyaUntil = nil, nil, nil, nil
         ClearCheck(pull)
@@ -3790,7 +4540,21 @@ do
                 or prior.id and prior.id ~= 1295719 or math.abs(now - prior.at - .5) > .13
                 or prior.length and math.abs(prior.length - .5) > .13
                 or r.length and math.abs(r.length - 6) > .25 then return end
+            -- 同次施法在另一入口已经明确是别招时，既不校时也不发声。
+            if r.token and r.guid then
+                for other, seen in pairs(pull.units) do
+                    if other ~= r.unit and seen.token == r.token and seen.actor == r.guid
+                        and seen.id ~= 1295719 and not seen.done and not seen.success
+                        and (not seen.ends or seen.ends > now) then return end
+                end
+            end
             Timeline:Umbrinoth(1295719, now, "estimate")
+            -- 仅同一单位的半秒短读明确成功，且新引导也核对过当前条号。普通停条仅保留候选。
+            if prior.completedAt and now >= prior.completedAt and now - prior.completedAt <= .13
+                and not pull.recovered and (not r.ends or r.ends - now > .2) then
+                deepCue(pull, r, pull.items.rain, now, r.ends and r.ends - now or 6)
+                return
+            end
             suggest(pull, r, pull.items.rain, now, r.ends and r.ends - now or 6)
         elseif r.length and r.ends and math.abs(r.ends - now - r.length) < .25 then
             local item = math.abs(r.length - 1.5) <= .12 and pull.items.slash
@@ -3800,9 +4564,78 @@ do
         end
     end
 
+    -- 井的匿名证据只校下一格。到成功时本格可能刚走完，仍按开读对槽。
+    -- 不写 powerAt、powerBar、floodAt 或 floodPeriod，也不把整波小怪当作召唤成功。
+    local function wellSlot(pull, id, start, margin)
+        if pull.recovered or not pull.clockOrigin or start < pull.clockOrigin then return end
+        local timer = deepsTimer(pull, id)
+        if not timer or timer.native or timer.adjusted or not timer.observedPeriod or timer.alert
+            or timer.lastObservation and start <= timer.lastObservation + 2 then return end
+        local early, late = margin, margin
+        if not margin then
+            local spec = timer.spec
+            local first = timer.origin == pull.clockOrigin and not timer.lastObservation
+            early = first and spec.firstEarly or spec.repeatEarly
+            late = first and spec.firstLate or spec.repeatLate
+        end
+        local due = timer.due
+        if not due or start < due - early then
+            due = timer.lastDue
+            if due and timer.lastObservation and timer.lastObservation >= due - early then return end
+        end
+        if due and start >= due - early and start <= due + late then return timer, due end
+    end
+
+    -- 旧提示仍按原表判断。静音条既不能放开旧排除窗，也不能挡住原本可报的洪流。
+    local function wellCueSlot(d, timer, at, margin)
+        if not timer then return false end
+        if timer.spec.id == 1311134 and timer.markPlan and timer.due == d.wellPowerDue then
+            return math.abs(at - timer.markPlan) <= margin
+                or timer.lastDue and math.abs(at - timer.lastDue) <= margin
+                    and not (timer.lastObservation and timer.lastObservation >= timer.lastDue - margin)
+        end
+        if timer.spec.id == 1293400 and d.wellTearsDue and not timer.lastObservation
+            and (timer.due == d.wellTearsDue or timer.lastDue == d.wellTearsDue) then
+            return math.abs(at - d.wellTearsPlan) <= margin
+        end
+        return nearSlot(timer, at, margin)
+    end
+
+    local function wellSuccess(pull, r, at, elapsed)
+        local start, d = r.at, pull.deep
+        if math.abs(elapsed - 2) <= .12 then
+            if not wellSlot(pull, 1293569, start) then return end
+            local power = deepsTimer(pull, 1311134)
+            if power and power.lastObservation and power.lastObservation >= start - .2 then return end
+            Timeline:HintNext(pull, 1293569, start, at)
+        elseif math.abs(elapsed - 3) <= .12 then
+            local power = wellSlot(pull, 1311134, start, 1.5)
+            local plan = power and power.due
+            if not plan or plan <= at or d.wellPowerDue == plan then return end
+            local flood = deepsTimer(pull, 1293569)
+            if flood and flood.lastObservation and flood.lastObservation >= start - .2 then return end
+            if Timeline:WellPower(pull, start, at) then
+                d.wellPowerDue = power.due
+            end
+        end
+    end
+
     function Deep.finish(pull, unit, id, token, bar, canceled, success, normalStop)
         local d = pull.deep
         local r = d.open[unit]
+        -- 两个观察位置可以指向同一只怪。仅在明确同一施法者、同一条且令牌不冲突时撤下别名。
+        if not success and (id == 1293180 or id == 1298428) and (token or bar) then
+            local _, guid = API.NPC(unit)
+            if guid then
+                for _, other in pairs(d.open) do
+                    if other ~= r and other.guid == guid and (other.id == id or other.candidate == id)
+                        and (bar and other.bar == bar or not bar and token == other.token)
+                        and not (token and other.token and token ~= other.token) then
+                        retire(pull, other)
+                    end
+                end
+            end
+        end
         if r and (r.id == 1293180 or r.id == 1298428 or r.candidate == 1298428) then
             if token and r.token and token ~= r.token or id and r.id and id ~= r.id then return end
             if not bar and (id and id == r.id or token and token == r.token or canceled or not success and not r.bar) then
@@ -3827,6 +4660,7 @@ do
             return
         end
         if not r or not bar or r.bar ~= bar then
+            if r and r.clock == 1292327 and (success or canceled) then proof(pull, 1292327, 18, 1) end
             if r and canceled and not bar then retire(pull, r) end
             if id and not success then edge(pull, unit, id, canceled and 5 or 4) end
             return
@@ -3839,18 +4673,32 @@ do
         -- 短读有时先报成功和收条，再开始引导。只留这条的起点供紧邻的引导配对。
         if pull.boss.boss == 3488 and not known and not canceled and not pull.dead and not r.channel
             and not r.hint and math.abs(elapsed - .5) <= .13 then
+            local npc, guid = API.NPC(unit)
+            if npc ~= r.npc or guid ~= r.guid or not deepsActor(pull, unit, npc) or API.ConfirmedDead(unit) then
+                retire(pull, r)
+                return
+            end
             r.windup = true
+            if success and not r.completedAt then r.completedAt = at end
             return
         end
         retire(pull, r)
         if pull.dead or r.windup or id and r.id and id ~= r.id or token and r.token and r.token ~= token then return end
         if pull.boss.boss == 3488 then
-            if not known and success and not canceled and not r.channel and (not r.length or math.abs(r.length - 1.5) <= .14)
+            if (not known or known == 1295903) and success and not canceled and not r.channel
+                and (not r.length or math.abs(r.length - 1.5) <= .14)
                 and (math.abs(elapsed - 1.5) <= .14
                 or r.opened and math.abs(at - r.opened - 1.5) <= .14) then
                 local npc, guid = API.NPC(unit)
                 if npc == r.npc and guid == r.guid and deepsActor(pull, unit, npc) and not API.ConfirmedDead(unit) then
-                    Timeline:Umbrinoth(1295903, at, "estimate")
+                    if not known then
+                        local matched = bar and bar == r.bar and not r.opened
+                            and (not r.ends or math.abs(at - r.ends) <= .15)
+                        Timeline:Umbrinoth(1295903, at, "estimate", nil, matched)
+                    end
+                    if not r.opened and (not r.ends or math.abs(at - r.ends) <= .15) then
+                        Deep.afterSlash(pull, r, at)
+                    end
                 end
             end
             return
@@ -3861,6 +4709,9 @@ do
             local s = r.spider
             if s and d.spiders[unit] == s and s.gazeAt == r.at then
                 s.gazeAt = nil
+                if canceled or elapsed < 19.5 and (not r.ends or at < r.ends - .35) then
+                    Timeline:ChaseLost(pull, s)
+                end
                 if elapsed >= 0 and elapsed <= 20.5 and (not id or id == 1308207) then
                     s.ended = at
                     s.direct = not canceled and elapsed > 0
@@ -3870,25 +4721,47 @@ do
             end
             return
         end
+        if r.clock == 1292327 and (canceled or not known and success and math.abs(elapsed - 2) > .17) then
+            proof(pull, 1292327, 18, canceled and 4 or 5, elapsed)
+        end
         if canceled or elapsed <= 0 or elapsed > 15 or r.ends and math.abs(at - r.ends) > .36 then return end
         if r.key == "raid.dragon" and not known then
             return dragonEnd(pull, r, at, elapsed, success, normalStop)
+        end
+        if known == 1308194 and success and r.spider and r.spider.small and d.spiders[unit] == r.spider then
+            r.spider.cocoonAt = at
+        end
+        if r.waitPair then
+            -- 只留同一敌对首领姓名板的同条成功。收条、打断或仅时长相近都不能启动计时。
+            if success and not known and not d[271308] and not d[259902] and not pull.recovered
+                and math.abs(elapsed - 2) <= .17 and d.spiders[unit] == r.spider
+                and not r.spider.small and API.HostileBoss(unit) and not API.ConfirmedDead(unit) then
+                local currentNPC, currentGUID = API.NPC(unit)
+                if not currentNPC and not currentGUID then
+                    r.done, d.waitPair = at, r
+                end
+            end
+            return
         end
         if not r.clock and not r.directCocoon then return end
         local npc, guid = API.NPC(unit)
         if guid ~= r.guid or npc ~= r.npc or API.ConfirmedDead(unit)
             or not npc and not API.HostileBoss(unit)
-            or r.paired and not r.spider.large and not sameChaser(d, r.paired) then return end
+            or r.paired and not r.spider.large and not sameChaser(d, r.paired) then
+            if r.clock == 1292327 then proof(pull, 1292327, 18, 3, elapsed) end
+            return
+        end
         if r.directCocoon then
             if not known and not d[259902] and d.spiders[unit] == r.spider and r.spider.small
                 and (r.checkedCocoon or r.checkedCocoon == nil and r.length) and math.abs(elapsed - 4) <= .17 then
                 Timeline:Observe(1308194, at, "success")
-                deepCue(pull, r, pull.items.cocoon, at)
+                r.spider.cocoonAt = at
+                if not r.cocoonClockOnly then deepCue(pull, r, pull.items.cocoon, at) end
             end
             return
         end
         if r.clock == "well" then
-            if at < r.at + .4 then return end
+            if at < r.at + .4 or r.wellRestart and not known then return end
             if known == 1311134 then
                 d.powerAt = r.at
             elseif known == 1293569 or not known and r.floodWindow and math.abs(elapsed - 2) <= .15
@@ -3897,11 +4770,20 @@ do
                 if gap and gap < 2 then return end
                 d.floodPeriod = gap and gap >= 22 and gap <= 32 and gap or nil
                 d.floodAt = r.at
-            elseif not known and nearSlot(deepsTimer(pull, 1311134), r.at, 1.5) then
+            elseif not known and wellCueSlot(d, deepsTimer(pull, 1311134), r.at, 1.5) then
                 -- An observed opener in the empower window is context only.
                 d.powerBar = r.at
             end
+            -- 先完整保留旧版的同条语音上下文，再独立判断是否只校下一格。
+            if not known and success and not r.length and not r.ends and not r.wellConflict then
+                wellSuccess(pull, r, at, elapsed)
+            end
             return
+        end
+        if r.clock == "crystal" and success and not r.channel and (not known or known == 1305867)
+            and math.abs(elapsed - 1.9) <= .15 and (not r.length or math.abs(r.length - 1.9) <= .15)
+            and (not r.ends or math.abs(at - r.ends) <= .15) and deepsActor(pull, unit, npc) then
+            Deep.afterPulse(pull, r, at)
         end
         if r.clock == 1292327 and known == 1292327 and math.abs(elapsed - 2) <= .17 then
             r.spider.pierceAt = at
@@ -3925,8 +4807,39 @@ do
             -- 迟到的短条只能由同一只已识别大蜘蛛的同条成功接回。普通收条仍走原来的时间窗。
             local previousPierce = candidate == 1292327 and success and bar and bar == r.bar
                 and r.spider and r.spider.large and d.spiders[unit] == r.spider and r.spider.pierceAt
-            local applied, resolved = clock(pull, candidate, r.at, at, "measured", previousPierce)
-            if applied and r.spider then
+            local source
+            if r.crystalBar and success and not pull.recovered and (candidate == 1305867 or candidate == 0) then
+                local npc, guid = API.NPC(unit)
+                if npc == r.npc and guid == r.guid and deepsActor(pull, unit, npc) and not API.ConfirmedDead(unit) then
+                    source = unit
+                end
+            end
+            local pairedAttune = source and source == d.pulseUnit and r.guid == d.pulseGUID
+                and (candidate == 1305867 or candidate == 0 and d.pulsePair) and d.pulseAt
+            local actor = candidate == 1292327 and success and bar and bar == r.bar
+                and not d[271308] and r.spider and not r.spider.small and d.spiders[unit] == r.spider
+                and (npc == 271308 or previousPierce or r.opposite and r.paired and not d[259902]) and r.spider or nil
+            if candidate == 1302131 and r.chainBar and success and bar and bar == r.bar then
+                local currentNPC, currentGUID = API.NPC(unit)
+                actor = currentNPC == r.npc and currentGUID == r.guid and deepsActor(pull, unit, currentNPC)
+                    and not API.ConfirmedDead(unit)
+            end
+            local applied, resolved, recovered = clock(pull, candidate, r.at, at, "measured", previousPierce, pairedAttune, actor)
+            -- 只给实际参与校时且已留样的同条成功升权，不分配条号，也不补录已丢失的事件。
+            local c = applied and success and (r.crystalBar or candidate == 1302131) and Context.capture
+            if c and c.inputWeights and c.bars and bar then
+                local key = c.bars.byKey[bar]
+                local rows = c.run.visibility.rows
+                local last = rows[#rows]
+                if key and last and last[2] == 3 and last[6] == key then c.inputWeights[key] = 4 end
+            end
+            if applied and resolved == 1305867 then
+                local pulse = deepsTimer(pull, 1305867)
+                d.pulsePair = source and source == d.pulseUnit and r.guid == d.pulseGUID and d.pulseAt
+                    and pulse and math.abs(at - d.pulseAt - pulse.spec.intervals[1]) <= 2
+                d.pulseUnit, d.pulseGUID, d.pulseAt = source, r.guid, at
+            end
+            if applied and r.spider and not recovered then
                 r.spider.large, r.spider.pierceAt = true, at
             elseif applied and resolved == 1304518 and success and (not d.moveAt or at - d.moveAt >= 3) then
                 -- 有前序脉冲、同条成功、时长与调谐窗口四项依据才补静音小字。
@@ -3944,8 +4857,7 @@ do
         local d = pull.deep
         local power = deepsTimer(pull, 1311134)
         local tears = deepsTimer(pull, 1293400)
-        -- Exclude the two other scheduled casts, even if their IDs are hidden.
-        if nearSlot(power, at, 1.6) or nearSlot(tears, at, 2)
+        if wellCueSlot(d, power, at, 1.6) or wellCueSlot(d, tears, at, 2)
             or power and power.lastObservation and math.abs(at - power.lastObservation) <= 1.6
             or tears and tears.lastObservation and math.abs(at - tears.lastObservation) <= 2 then return false end
         if d.floodAt then
@@ -4028,6 +4940,10 @@ do
 
     local function snowMine(pull, row, now, left, length, id, name)
         local item = pull.items.snowball
+        if Deep.disputedTarget(pull, row.unit, item.id, row.bar, row.token, row.guid, now) then
+            if Context.capture and Context.Decision then Context:Decision(item, "targetDispute", now) end
+            return
+        end
         -- 匿名条即使目标是本人，也不能证明这次读的是雪球。只认同条复查到的明确技能。
         if Context.capture and Context.Witness and row.bar
             and (id == item.id or name and pull.castNames[name] == item.id) then
@@ -4047,7 +4963,7 @@ do
         if item == pull.items.barrage and pull.items.veil and Context:Observes(pull.items.veil) then return true end
         return pull.display[item] or (item == pull.items.orb or item == pull.items.barrage)
             and pull.display[pull.items.timeline] or (item == pull.items.pierce or item == pull.items.snowball
-            or item == pull.items.flood or item == pull.items.pulse or item == pull.items.breaker)
+            or item == pull.items.flood or item == pull.items.pulse or item == pull.items.breaker or item == pull.items.passion)
             and Context:Observes(item)
     end
 
@@ -4098,7 +5014,7 @@ do
         if r.verifyOnly and not r.readSpell and not r.sonyaLead then return end
         if item == pull.items.pierce or item == pull.items.orb then
             if id or length or finish or r.length or r.ends or _G.issecretvalue and _G.issecretvalue(rawSpell) then
-                Deep.target(pull, item, unit, bar, r.token, now, left, nil, false, nil, rawSpell)
+                Deep.target(pull, item, unit, bar, r.token, now, left, nil, false, nil, rawSpell, nil, guid, finish)
             end
             -- 实测 126 秒已有五秒传送门。只限制完全匿名的估计，仍允许回读真实身份和时长。
             if item == pull.items.orb and not (r.readSpell or length or finish or r.length or r.ends)
@@ -4130,10 +5046,11 @@ do
         if item == pull.items.snowball then
             if r.channel or r.delay < 1 and not snowWindow(pull, r.at) then return end
             local mine, known, targetName = API.TargetsPlayer(unit)
+            if Context.capture then Deep.targetResult(item, mine, known, now) end
             if snapshot and known then snapshot[7] = mine and 1 or 0 end
             sample(pull, item.id, "target", mine and 1 or known and 0 or -1, 1, 0)
             if not mine and (id or length or elapsed >= 1.12 or r.at == d.tossAt)
-                and Deep.target(pull, item, unit, bar, r.token, now, left, targetName, true, nil, rawSpell) then return end
+                and Deep.target(pull, item, unit, bar, r.token, now, left, targetName, true, nil, rawSpell, nil, guid, finish) then return end
             if known and not mine then return withdraw(pull, r) end
             if mine then
                 snowMine(pull, r, now, left, length, id, name)
@@ -4153,6 +5070,13 @@ do
                 return
             end
             return checkLater(pull, r, item, 1.12)
+        end
+        if item == pull.items.passion and r.bar and r.sustained and not r.channel and not pull.recovered
+            and pull.clockOrigin and r.at >= pull.clockOrigin + 14 and left >= .85
+            and (npc or not guid and API.HostileBoss(unit)) and pull.cueLast then
+            -- 本场两名首领的迷醉是瞬发。敌对首领同条普通施法在 0.7 秒后仍持续，
+            -- 且时长、名字和身份均无冲突时才报准备。与已识别开读共用同一波的去重。
+            Deep.cueCall(pull, item, now, pull.cueRules[item.id].gap, 3)
         end
         suggest(pull, r, item, now, left)
     end
@@ -4177,8 +5101,8 @@ do
         local span = row.length
         if boss == 3483 then
             row.floodWindow = floodWindow(pull, row.at)
-            if span and not row.floodWindow and (nearSlot(deepsTimer(pull, 1311134), row.at, 1.6)
-                or nearSlot(deepsTimer(pull, 1293400), row.at, 2)) then return end
+            if span and not row.floodWindow and (wellCueSlot(pull.deep, deepsTimer(pull, 1311134), row.at, 1.6)
+                or wellCueSlot(pull.deep, deepsTimer(pull, 1293400), row.at, 2)) then return end
         end
         if not span or not row.ends then
             if boss == 3484 then
@@ -4209,12 +5133,14 @@ do
             suggest(pull, row, pull.items.flood, now, left)
         elseif boss == 3491 and math.abs(span - 1.5) <= .12 and Context:Observes(pull.items.snowball) then
             local mine, known, targetName = API.TargetsPlayer(row.unit)
+            if Context.capture then Deep.targetResult(pull.items.snowball, mine, known, now) end
             if snapshot and known then snapshot[7] = mine and 1 or 0 end
             sample(pull, 1302770, "target", mine and 1 or known and 0 or -1, row.targetPending and 1 or 0, 0)
             row.targetPending = not known and not row.targetPending
             if mine then
                 snowMine(pull, row, now, left, span)
-            elseif not Deep.target(pull, pull.items.snowball, row.unit, row.bar, row.token, now, left, targetName, true)
+            elseif not Deep.target(pull, pull.items.snowball, row.unit, row.bar, row.token, now, left, targetName, true,
+                nil, nil, nil, row.guid, row.ends)
                 and not known and (row.targetPending == false or pull.deep.tossAt and math.abs(row.at - pull.deep.tossAt) <= .35) then
                 local d, snow = pull.deep, pull.items.snowball
                 local previous = d.snowHintAt
@@ -4231,22 +5157,96 @@ do
         end
     end
 
-    local function gazeTarget(pull, unit, now, bar, token)
+    -- 只给目标小字保留同一观察位置的前摇。另一只蜘蛛的开读、换绑或失败不能给引导续时。
+    local function gazeLead(slot, r, currentBar)
+        if not slot.chaseAt or r.channel then return end
+        local match = not r.spider.large and (r.id == 1308207 or not r.id and r.bar == currentBar)
+            and (not r.length or math.abs(r.length - 1) <= .2)
+            and (not r.ends or math.abs(r.ends - r.at - 1) <= .2)
+        slot.leads[r.unit] = match and r or nil
+    end
+
+    local function gazeEnabled(item)
+        local settings = HUD.RaidSettings
+        local visual = settings:Visual(item, false)
+        local layout = settings:Read(false).layout
+        return visual.targetMode ~= "off" and layout.alert.show and layout[visual.view or item.kind].show
+    end
+
+    local function gazeTarget(pull, unit, now, bar, token, guid, finish, resume)
         local slot, view, item = pull.gazeLabel, HUD.RaidView, pull.items.fixate
-        if slot.namedItem then
-            if SameIconCast(bar, token, slot.namedBar, slot.namedToken) then
-                if bossUnits[unit] and not bossUnits[slot.namedUnit] then
-                    slot.namedUnit, slot.namedBar, slot.namedToken = unit, bar, token
+        if not pull.display[item] or not view or not view.ShowGazeTarget then return end
+        local at, lead = slot.chaseAt, slot.leads[unit]
+        slot.leads[unit] = nil
+        if finish and slot.chaseFinish and finish < slot.chaseFinish - .35 then return end
+        -- 引导约二十秒，文字只有开头三秒。条号按单位分配，换号、换板都不能单独证明新一轮。
+        local recast = lead and lead.at > at and lead.guid == guid and lead.spider == pull.deep.spiders[unit]
+            and math.abs(now - lead.at - 1) <= .2
+        local newToken = token and slot.chaseToken and token ~= slot.chaseToken
+            and (not slot.namedItem or not finish or not slot.chaseFinish or finish > slot.chaseFinish + .35)
+        local fresh = not resume and (not at or newToken or (not token or token ~= slot.chaseToken)
+            and (recast or now >= (slot.chaseFinish or at + 20)))
+        local missing
+        if fresh then
+            if slot.namedItem then Deep.clearTarget(slot) end
+            if not view:ShowGazeTarget(item, unit) then
+                -- 目标可能晚于开读。仅借已有转向事件补字，不给关闭的点名安排回读。
+                if not gazeEnabled(item) then return end
+                missing = true
+            end
+            slot.chaseAt, slot.chaseFinish, slot.chaseToken, slot.chaseActor = now, finish, token, guid
+            slot.alias = nil
+        else
+            if now >= at + 3 or guid and slot.chaseActor and guid ~= slot.chaseActor
+                or finish and slot.chaseFinish and math.abs(finish - slot.chaseFinish) > .35 then return end
+            if slot.namedItem then
+                local old = slot.namedUnit
+                if not resume and old ~= unit and not slot.namedMissing and (bossUnits[old]
+                    or not bossUnits[unit] and observedUnits[unit] ~= "inPlate") then
+                    slot.alias = unit
+                    return
+                end
+                if old == unit and slot.namedBar == bar and not slot.namedMissing then return end
+                if not gazeEnabled(item) then return end
+                local name = API.SpellTargetName(unit)
+                if old ~= unit and not slot.namedMissing and not (_G.issecretvalue and _G.issecretvalue(name)) and not name then return end
+                if old ~= unit then slot.alias = not resume and old or nil end
+                slot.namedUnit, slot.namedBar, slot.namedToken = unit, bar, token
+                slot.namedActor, slot.namedFinish = guid, finish
+                if view.RefreshCastTarget then
+                    Deep.refreshName(slot, item, unit, name, item.id, nil, now)
                 end
                 return
             end
-            if slot.namedUntil > now then return end
+            -- 失去观察位置只允许补回原行的余时。收条、打断和切换机制不走此路径。
+            if not slot.detached or not view.ShowCastTarget or not gazeEnabled(item) then return end
+            if not view:ShowCastTarget(item, unit, at + 3 - now, API.SpellTargetName(unit)) then missing = true end
         end
-        if pull.display[item] and view and view.ShowGazeTarget and view:ShowGazeTarget(item, unit) then
-            slot.namedItem, slot.namedUnit, slot.namedBar, slot.namedToken = item, unit, bar, token
-            slot.namedUntil, slot.namedMissing = now + 3, nil
-            if Context.capture and Context.Witness then Context:Witness("gazeTarget", item.id) end
+        slot.namedItem, slot.namedUnit, slot.namedBar, slot.namedToken = item, unit, bar, token
+        slot.namedUntil, slot.namedMissing, slot.detached = slot.chaseAt + 3, missing, nil
+        slot.namedActor, slot.namedFinish = guid, finish
+        if not missing and Context.capture and Context.Witness then Context:Witness("gazeTarget", item.id) end
+    end
+
+    -- 换板未必重发引导。只在失去原入口后的余时内核对当前引导，不合成开读事件。
+    function Deep.resumeGaze(pull, unit, now)
+        local slot, d = pull.gazeLabel, pull.deep
+        if now >= slot.chaseAt + 3 - .05 or slot.chaseFinish and slot.chaseFinish <= now then
+            slot.detached = nil
+            return
         end
+        if d[259902] or not pull.display[pull.items.fixate]
+            or slot.leads[unit] or d.spiders[unit] and d.spiders[unit].large then return end
+        local prior = d.open[unit]
+        if slot.namedItem and (not prior or not prior.gaze or prior.at < slot.chaseAt) then return end
+        local npc, guid = API.NPC(unit)
+        if guid and npc ~= 259902 or not API.HostileBoss(unit) or API.ConfirmedDead(unit) then return end
+        local id, finish, bar, name, length, active = API.Cast(unit, true)
+        if not active or not bar or id and id ~= 1308207 or not id and name and name ~= ""
+            or prior and (not prior.gaze or prior.bar ~= bar or prior.guid ~= guid)
+            or length and math.abs(length - 20) > .35
+            or finish and (finish <= now or math.abs(finish - (slot.chaseFinish or slot.chaseAt + 20)) > .35) then return end
+        gazeTarget(pull, unit, now, bar, prior and prior.token, guid, finish, true)
     end
 
     -- Keep behavior on a single unit for this pull. Only two distinct
@@ -4256,23 +5256,45 @@ do
         local npc = r.npc
         local group = observedUnits[unit]
         local s = d.spiders[unit]
+        local pending = d.waitPair
+        if pending and (pending.unit == unit or now - pending.done >= 9) then
+            d.waitPair, pending = nil, nil
+        end
         if not s or s.guid ~= r.guid then
+            if s then Timeline:ChaseLost(pull, s) end
             s = { guid = r.guid, unit = unit }
             d.spiders[unit] = s
         end
         r.spider = s
         if npc == 271308 or id == 1292327 or id == 1292328 then
+            if s.small then Timeline:ChaseLost(pull, s) end
+            s.cocoonAt = nil
             s.large, s.small, s.gazeAt, s.ended = true, nil, nil, nil
             if id == 1292327 and not r.channel then r.clock = 1292327 end
         elseif npc == 259902 or id == 1308207 or id == 1308194 then
             s.large, s.small, s.pierceAt = nil, true, nil
         end
+        gazeLead(pull.gazeLabel, r, currentBar)
         if r.channel then
             if d[259902] or s.large or id and id ~= 1308207 or not id and currentBar ~= r.bar then return end
+            local actor = not id and s.small and r.bar and currentBar == r.bar
+                and (not r.length or math.abs(r.length - 20) <= .35) and not API.ConfirmedDead(unit) and s or nil
             r.gaze, s.small, s.gazeAt, s.ended = true, true, now, nil
             if group == "inBoss" or group == "inPlate" then d.smallByGroup[group] = unit end
-            if not id then clock(pull, 1308207, now, now, "gaze") end
-            gazeTarget(pull, unit, now, r.bar, r.token)
+            if not id then clock(pull, 1308207, now, now, "gaze", nil, nil, actor) end
+            if pending and group == "inPlate" and r.bar and r.bar == currentBar and not d[271308]
+                and (not r.length or math.abs(r.length - 20) <= .35) then
+                d.waitPair = nil
+                local prior = pending.spider
+                if d.spiders[pending.unit] == prior and not prior.small and sameChaser(d, s)
+                    and API.HostileBoss(pending.unit) and not API.ConfirmedDead(pending.unit) then
+                    local oldNPC, oldGUID = API.NPC(pending.unit)
+                    if not oldNPC and not oldGUID and Timeline:PairPierce(pull, pending, now) then
+                        proof(pull, 1292327, 18, 7, pending.done - pending.at)
+                    end
+                end
+            end
+            gazeTarget(pull, unit, now, r.bar, r.token, r.guid, r.ends)
             return
         end
         if s.small then
@@ -4280,7 +5302,13 @@ do
             local stoppedEarly = s.ended and s.endedEarly
             local direct = s.gazeAt and now > s.gazeAt or s.ended and s.direct and now - s.ended <= .5
             s.gazeAt, s.ended, s.direct, s.endedEarly = nil, nil, nil, nil
-            if d[259902] or not Context:Observes(pull.items.cocoon) then return end
+            if d[259902] then return end
+            -- 救人受职责和开关限制。只开时间轴时沿用同一次复查，不能发候选、点名或救人提醒。
+            if not Context:Observes(pull.items.cocoon) then
+                if id or not direct or not r.bar or currentBar ~= r.bar or pull.recovered or pull.dead
+                    or not pull.display[pull.items.timeline] or r.length and math.abs(r.length - 4) > .17 then return end
+                r.cocoonClockOnly = true
+            end
             if id == 1308194 then
                 if not (pull.namedItem == pull.items.cocoon and pull.namedUntil > now) then
                     suggest(pull, r, pull.items.cocoon, now, r.ends and r.ends - now or 4)
@@ -4299,9 +5327,19 @@ do
         local other = d.smallByGroup[group]
         local paired = not d[259902] and other and other ~= unit and d.spiders[other] and d.spiders[other].small
         if r.length and math.abs(r.length - 2) > .17 then return end
-        if not (s.large or paired or r.length) then return end
+        if not (s.large or paired or r.length) then
+            r.waitPair = not d[259902] and group == "inPlate" and not pull.recovered and r.bar ~= nil
+            if d.collect and not r.channel then proof(pull, 1292327, 18, 2) end
+            return
+        end
         if paired and not s.pierceAt then r.paired = d.spiders[other] end
         r.clock = 1292327
+        local chase = r.paired and d.open[other]
+        r.opposite = chase and chase.gaze and chase.spider == r.paired and now - chase.at <= 20.5
+            and (not chase.ends or chase.ends > now) and sameChaser(d, r.paired)
+        if (s.large and (s.pierceAt or npc == 271308) or r.opposite) and not API.ConfirmedDead(unit) then
+            Timeline:SpiderBlock(pull, r)
+        end
         if r.ends and r.length then
             castHint(pull, r, 3489, true, now)
         elseif (s.large or paired) and Timeline.DeepDue and Timeline:DeepDue(pull, 1292327, r.ends or now + 2) then
@@ -4311,11 +5349,30 @@ do
         end
     end
 
-    function Deep.start(pull, unit, id, token, bar, currentBar, channel, now, finish, length, name, npc, guid, retry, snapshot)
+    function Deep.start(pull, unit, id, token, bar, currentBar, channel, now, finish, length, name, npc, guid, retry, snapshot, replacedAt)
         local d, boss = pull.deep, pull.boss.boss
         local existing = d.open[unit]
+        if d.pendingVoice and not channel and (not id or id == d.pendingVoice.id)
+            and d.voiceAt - now <= 1 and (npc == pull.boss.npc or not npc and API.HostileBoss(unit))
+            and (id or length and math.abs(length - d.pendingVoice.duration) <= .15) then
+            -- 已经在读这一轮，取消尚未提交的预告，仍等真正的现场识别。
+            YUI.Monitor:CancelTask(pull, "raid.opening")
+            d.pendingVoice = nil
+        end
+        if d.checkOpening and length and (npc == pull.boss.npc or not npc and API.HostileBoss(unit)) then
+            local t = now - pull.clockOrigin
+            if boss == 3484 and t >= 5 and t <= 6.5 and math.abs(length - 1.9) > .15
+                or boss == 3488 and (t >= 9.5 and t <= 11.5 or t >= 28 and t <= 30.5) and math.abs(length - 1.5) > .14 then
+                d.contradicted = true
+            end
+        end
+        if boss == 3491 and not channel and (not id or id == 1302623) and bar and bar == currentBar
+            and Deep.snowAlias(pull, unit, guid, token, bar, id, false) then
+            if pull.checkUnit == unit and pull.checkBar == bar then ClearCheck(pull) end
+            return
+        end
         if boss == 3488 then
-            if retry or not bar or currentBar ~= bar or id and id ~= 1295719 or not id and name and name ~= ""
+            if retry or not bar or currentBar ~= bar or id and id ~= 1295719 and id ~= 1295903 or not id and name and name ~= ""
                 or guid and not npc or not deepsActor(pull, unit, npc) or API.ConfirmedDead(unit) then
                 if existing and (not retry or id or currentBar and currentBar ~= existing.bar) then retire(pull, existing) end
                 return
@@ -4324,6 +5381,7 @@ do
             if existing then retire(pull, existing) end
             local row = { unit=unit, bar=bar, token=token, id=id, npc=npc, guid=guid, at=now, ends=finish,
                 length=length, channel=channel }
+            row.changed = replacedAt ~= nil or existing and existing.bar ~= bar
             -- 首刀可能在开读后换条号。只接续开场窗口内同一单位的一次重开，仍须新条成功。
             if existing and not id and not channel and not existing.channel and not existing.id and not existing.opened and not existing.windup
                 and existing.guid == guid and existing.npc == npc and now - existing.at <= .45
@@ -4343,6 +5401,10 @@ do
         if existing and existing.bar == bar and existing.guid == guid and (not id or existing.id == id)
             and not (not bar and (id == 1293180 or id == 1298428) and existing.ends and existing.ends <= now)
             and not (existing.sustained and not bar and now - existing.at >= existing.followItem.duration) then
+            if existing.clock == "well" and not existing.id and (channel or currentBar and currentBar ~= bar
+                or name and name ~= "" or length and not existing.length or finish and not existing.ends) then
+                existing.wellConflict = true
+            end
             -- Reuse the normal delayed cast read for a late spell target.
             if retry and existing.targetPending and not id and bar == currentBar and not pull.dead
                 and existing.npc == npc and (not name or name == "") then
@@ -4379,9 +5441,14 @@ do
         if guard and not retry and unit ~= "targettarget" then Deep.guard(pull, unit, npc, guid, guard, true) end
         if boss == 1084 and main and id and not channel and not API.ConfirmedDead(unit) then dragonCast(pull, id, now) end
         if spiders then
-            if channel and id == 1308207 and not bar and not d[259902] then gazeTarget(pull, unit, now, nil, token) end
-            if unit == "softenemy" or unit == "targettarget" or not npc and not id
-                and (not bar or currentBar ~= bar or not API.HostileBoss(unit)) then return end
+            if channel and id == 1308207 and not bar and not d[259902] then gazeTarget(pull, unit, now, nil, token, guid, finish) end
+            if unit == "softenemy" or unit == "targettarget" then return end
+            if not npc and not id and (not bar or currentBar ~= bar or not API.HostileBoss(unit)) then
+                if d.collect and not retry and (not bar or currentBar ~= bar) and API.HostileBoss(unit) then
+                    proof(pull, channel and 1308207 or 1292327, 18, 1)
+                end
+                return
+            end
         end
         local sonyaLead
         if d.sonya and not retry then
@@ -4455,21 +5522,39 @@ do
             r.at, r.ends, r.priorCall = snow.at, snow.calledUntil, snow
             r.turned, r.snowAway = snow.turned, snow.snowAway
         end
+        if replacedAt and main and not id and now >= replacedAt and now - replacedAt <= 3.5 then
+            if boss == 3483 and not (finish and length and math.abs(finish - now - length) <= .12) then
+                r.wellRestart = true
+            end
+            if d.collect and Context.capture and observedUnits[unit] == "inPlate" and bar == currentBar then
+                edge(pull, unit, nil, 10, now - replacedAt)
+                if snapshot then Deep.retainInput(snapshot, true) end
+            end
+        end
         r.guard = guard
         d.open[unit] = r
         if main and boss == 3490 and id == 1292989 and not channel then
             r.veilCast = true
-            Timeline:SonyaCast(pull, r, now)
+            return r
         end
         if spiders then return spiderCast(pull, r, currentBar) end
         if main and boss == 3483 and not channel and (not id or id == 1293569 or id == 1311134) then r.clock = "well" end
-        if main and boss == 3484 and not channel and (id == 1305867 or id == 1322304) then r.clock = "crystal" end
-        if channel or id or retry then return end
+        if main and boss == 3484 and not channel then
+            r.changed = retry or replacedAt ~= nil or not bar or bar ~= currentBar
+            if id == 1305867 or id == 1322304 then r.clock = "crystal" end
+        end
+        if channel or id or retry or r.wellRestart then return end
         if main and bar == currentBar and (pull.boss.map == 3052 or finish and length) then
             castHint(pull, r, boss, false, now, snapshot)
         end
-        if main and boss == 3486 and pull.clockOrigin and now - pull.clockOrigin <= 7 then r.clock = 1302131
-        elseif main and boss == 3484 then r.clock = "crystal"
+        if main and boss == 3486 and pull.clockOrigin and not channel then
+            if now - pull.clockOrigin <= 7 then
+                r.clock = 1302131
+            elseif bar and bar == currentBar and not retry and not pull.recovered and not replacedAt then
+                r.clock, r.chainBar = 1302131, true
+            end
+        elseif main and boss == 3484 then
+            r.clock, r.crystalBar = "crystal", bar and currentBar == bar
         elseif guard and d.flying ~= false and (not length or math.abs(length - 5) <= .35) then
             if not pull.items.nova or not Context:Observes(pull.items.nova) then return end
             r.ends, r.candidate = finish or now + 5, 1298428
@@ -4538,22 +5623,85 @@ do
         return true
     end
 
-    -- 仅长者战斗订阅十人团队槽位。不要读取伤害量，身份只用于本场槽位核对。
+    -- 小队别名没有独立的去重窗口。仅在长者战斗、纯冰霜受击时核实对应的十人团位置。
     local waterUnits = { moduleId=HUD.PRODUCT_ID, traceName="YHUD.Raid",
-        units={"raid1","raid2","raid3","raid4","raid5","raid6","raid7","raid8","raid9","raid10"} }
-    function Deep.rescue(pull, unit, frost)
+        units={"raid1","raid2","raid3","raid4","raid5","raid6","raid7","raid8","raid9","raid10",
+            "party1","party2","party3","party4"} }
+    local function waterMember(alias)
+        local member
+        for i=1,10 do
+            local unit = waterUnits.units[i]
+            if API.SameUnit(alias, unit) then
+                if member then return end
+                member = unit
+            end
+        end
+        return member
+    end
+
+    -- 查询不可读时，只接受公开的新获怒涛碾压。不要从水泡姓名板、施法或受限字段猜测被困者。
+    function Deep.waterAdded(update)
+        update = Deep.readable(update)
+        local added = update and API.Public(update.isFullUpdate) == false and Deep.readable(update.addedAuras)
+        if not added then return end
+        for i=1,#added do
+            local aura = Deep.readable(added[i])
+            if aura and API.Number(aura.spellId) == 1301177 and API.Public(aura.isHarmful) ~= false
+                and API.Public(aura.isHelpful) ~= true and API.Public(aura.isFromPlayerOrPlayerPet) ~= true then
+                local source = API.Public(aura.sourceUnit)
+                if source then
+                    local npc, guid = API.NPC(source)
+                    if source == "player" or peers[source] or guid and npc ~= 267488 then return end
+                end
+                local expiry, span = API.Number(aura.expirationTime), API.Number(aura.duration)
+                if expiry and expiry > 0 then
+                    local now = API.Now()
+                    if expiry <= now or span and span > 0 and math.abs(expiry - span - now) >= .5 then return end
+                end
+                return aura
+            end
+        end
+    end
+
+    function Deep.rescue(pull, unit, frost, actor, partyHit)
         local d, item, now = pull.deep, pull.items.rescue, API.Now()
         local obs = pull.rescueObserver
         if frost and obs and API.PeerIdentity then
             local current = API.PeerIdentity(unit)
-            Deep.resetRescuePeer(pull, obs, unit, current)
-            if current then obs.actors[unit] = current end
+            if actor and current and current ~= actor then return end
+            actor = current or actor
+            if actor and actor == API.PeerIdentity("player") then return end
+            Deep.resetRescuePeer(pull, obs, unit, actor)
+            if actor then obs.actors[unit] = actor end
+        end
+        if frost and not d.frostSeen then
+            d.frostSeen = true
+            proof(pull, 1301177, 7, 16)
         end
         local prior = d.water[unit]
+        -- 同一队员换团位时，原槽可能先清空。十人本只保留最近十位公开身份，匿名时仍按原槽合并。
+        if actor then
+            local recent = d.waterPeers
+            local at = recent[actor]
+            if not at then
+                local slot = (d.waterSlot or 0) % 10 + 1
+                if recent[slot] then recent[recent[slot]] = nil end
+                recent[slot], d.waterSlot = actor, slot
+            elseif not prior or at > prior then
+                prior = at
+            end
+            recent[actor] = now
+        end
         -- 每 1.5 秒一跳，实测吸收后相邻伤害最多隔约 4.5 秒。与光环共用本次受困。
         d.water[unit] = now
-        if prior and now - prior < 7 then return end
+        if prior and now - prior < 7 then
+            if Context.capture and Context.Decision then Context:Decision(item, "repeatCue", now) end
+            return
+        end
         if Context:Observes(item) then
+            -- 只记录实际采用过的受击来源。沿用队友步骤，每场每种来源最多一条，不保存队员身份。
+            if frost and Context.capture and Context.Witness then Context:Witness("peer", item.id, partyHit and 3 or 4) end
+            if Context.capture and Context.Decision then Context:Decision(item, frost and "waterFrost" or "waterAura", now) end
             Signal(pull, item, "derived", item.duration, now, false, frost and 2 or 1)
         end
     end
@@ -4566,12 +5714,15 @@ do
         end
         if API.Number(school) ~= 16 or API.Public(action) ~= "WOUND" then return end
         unit = API.Public(unit)
-        if not peers[unit] or not API.IsPeer(unit) then return end
-        if not d.frostSeen then
-            d.frostSeen = true
-            proof(pull, 1301177, 7, 16)
+        if not unit or not API.IsPeer(unit) or API.ConfirmedDead(unit) then return end
+        local actor, partyHit = nil, not peers[unit]
+        if partyHit then
+            -- 只会收到上述四个小队别名。不要缓存换人前的槽位，也不接收未能认领的受击。
+            local member = waterMember(unit)
+            if not member or not API.IsPeer(member) or API.ConfirmedDead(member) then return end
+            actor, unit = API.PeerIdentity(unit), member
         end
-        Deep.rescue(pull, unit, true)
+        Deep.rescue(pull, unit, true, actor, partyHit)
     end
 
     local totemNPC = { [267484]=true, [267487]=true, [267488]=true, [267489]=true }
@@ -4650,6 +5801,20 @@ do
         end
     end
 
+    local function wellPlate(unit)
+        if not unit or API.Level(unit) ~= 62 or not API.Hostile(unit) or API.ConfirmedDead(unit) then return false end
+        local npc, guid = API.NPC(unit)
+        return not npc and not guid
+    end
+
+    local function wellDeath(pull)
+        local d = pull.deep
+        for _, row in pairs(d.open) do
+            if row.clock == "well" and not row.id then retire(pull, row) end
+        end
+        d.batch, d.firstPlate, d.secondPlate, d.cluster = nil, nil, nil, nil
+    end
+
     -- Never promote a level or even a cluster of plates to a summon
     -- success. The exact event can still notify the tank and reset the clock.
     local function tearPlate(pull, unit, now)
@@ -4665,8 +5830,15 @@ do
             d.cluster = now
         end
         proof(pull, 1293400, 6, nil, now - d.batch)
-        if d.cluster and nearSlot(deepsTimer(pull, 1293400), now, 3) then
-            suggest(pull, {}, pull.items.tears, now, 2)
+        if not d.cluster then return end
+        local timer = deepsTimer(pull, 1293400)
+        if wellCueSlot(d, timer, now, 3) then suggest(pull, {}, pull.items.tears, now, 2) end
+        -- 仅第三块不同的活敌板到齐才回查前两块。用首块的时刻，不能用晚到的第三块拖后整轮。
+        local slot, plan = wellSlot(pull, 1293400, d.batch, 3)
+        if slot and wellPlate(d.firstPlate) and wellPlate(d.secondPlate) then
+            local original = plan == d.wellTearsDue and d.wellTearsPlan or plan
+            Timeline:HintNext(pull, 1293400, d.batch, now)
+            if slot.projection and slot.due then d.wellTearsPlan, d.wellTearsDue = original, slot.due end
         end
     end
 
@@ -4758,6 +5930,10 @@ do
         local unit, d = API.Public(raw), pull.deep
         local r = unit and d.open[unit]
         if not r or r.channel or r.id and r.id ~= 1302770 then return Deep.iconTurn(pull, nil, raw) end
+        local record = pull.latest[1302770]
+        if record and record.done and r.guid == record.actor and SameIconCast(r.bar, r.token, record.bars[unit], record.token) then
+            return retire(pull, r)
+        end
         local now, item = API.Now(), pull.items.snowball
         local elapsed = now - r.at
         if not item or elapsed < .05 or elapsed > 1.25 or not Context:Observes(item)
@@ -4780,8 +5956,13 @@ do
         local snapshot = Context.capture and Deep.change("UNIT_TARGET", unit)
         local id, finish, bar, name, length = API.Cast(unit, false, CaptureRead, snapshot)
         finish = finish or r.ends or r.at + 1.5
-        if not bar or bar ~= r.bar or finish - now <= .2 or math.abs(finish - r.at - 1.5) > .2
-            or id and id ~= item.id or name and name ~= "" and not id and pull.castNames[name] ~= item.id
+        if bar and bar ~= r.bar or id and id ~= item.id
+            or name and name ~= "" and (not id or pull.castNames[name]) and pull.castNames[name] ~= item.id then
+            if icon and icon.bar == r.bar then view:HideTargetIcon() end
+            if pull.namedUnit == unit and pull.namedBar == r.bar then Deep.clearTarget(pull) end
+            return
+        end
+        if not bar or finish - now <= .2 or math.abs(finish - r.at - 1.5) > .2
             or length and not (r.priorCall or r.id and r.calledUntil) and math.abs(length - 1.5) > .12
             or r.ends and math.abs(finish-r.ends) > .2 then return end
         local left = finish - now
@@ -4789,6 +5970,7 @@ do
             view:RefreshTargetIcon()
         end
         local mine, known, targetName = API.TargetsPlayer(unit)
+        if Context.capture then Deep.targetResult(item, mine, known, now) end
         if snapshot and known then snapshot[7] = mine and 1 or 0 end
         if not known and not r.turned and pull.signals.snowball and pull.signals.snowball >= r.at then
             r.turned, d.turnAt, r.targetPending = true, now, nil
@@ -4800,7 +5982,7 @@ do
                 Deep.refreshName(pull, item, unit, targetName, item.id, nil, now)
             elseif pull.signals.snowball and pull.signals.snowball >= r.at then
                 Deep.snowAway(pull, r, item)
-                Deep.target(pull, item, unit, bar, r.token, now, left, targetName, true)
+                Deep.target(pull, item, unit, bar, r.token, now, left, targetName, true, nil, nil, nil, guid, finish)
             elseif view and view.RefreshSnowballTarget and d.hints[item] == r then
                 view:RefreshSnowballTarget(unit)
             end
@@ -4814,7 +5996,7 @@ do
         if pull.namedItem == item then Deep.clearTarget(pull) end
         if known and not mine then
             Deep.snowAway(pull, r, item)
-            return Deep.target(pull, item, unit, bar, r.token, now, left, targetName, true)
+            return Deep.target(pull, item, unit, bar, r.token, now, left, targetName, true, nil, nil, nil, guid, finish)
         end
         local returning = r.snowAway and mine
         if mine then r.snowAway = nil end
@@ -4826,12 +6008,16 @@ do
             return
         end
         if mine and (r.id or id) then
+            if Deep.disputedTarget(pull, unit, item.id, bar, r.token, guid, now) then
+                if Context.capture and Context.Decision then Context:Decision(item, "targetDispute", now) end
+                return
+            end
             if Context.capture and Context.Witness then Context:Witness("mine", item.id) end
             Signal(pull, item, "cast", left, now)
         elseif mine then
             snowMine(pull, r, now, left, length or r.length, id, name)
         elseif not known and pull.display[item] and not (d.hints[item] and d.hints[item].expires > now) then
-            if Deep.target(pull, item, unit, bar, r.token, now, left, targetName, true) then return end
+            if Deep.target(pull, item, unit, bar, r.token, now, left, targetName, true, nil, nil, nil, guid, finish) then return end
             local ok, painted = false, false
             if view and view.ShowSnowballTarget then
                 ok, painted = pcall(view.ShowSnowballTarget, view, item, unit, left)
@@ -4860,6 +6046,13 @@ do
             or event == "INSTANCE_ENCOUNTER_ENGAGE_UNIT" and "boss1" or API.Public(raw)
         if not observedUnits[unit] then return end
         local r = pull.latest[1302882]
+        if r and r.squallStart and unit == r.squallUnit and r.squallActor then
+            local _, actor = API.NPC(unit)
+            if actor ~= r.squallActor then
+                r.squallStart = nil
+                Deep.cancelSquall(pull)
+            end
+        end
         if r and r.channel and now - r.at < 12 then return end
         if d.nextProbe and now < d.nextProbe then return end
         local npc, guid = API.NPC(unit)
@@ -4895,6 +6088,15 @@ do
     local function forgetTarget(pull, unit)
         Deep.dropIcon(unit)
         local slot = TargetUnit(pull, unit)
+        if pull.gazeLabel then
+            local gaze = pull.gazeLabel
+            gaze.leads[unit] = nil
+            if gaze.alias == unit then gaze.alias = nil end
+            if slot == gaze then
+                if gaze.alias then Deep.resumeGaze(pull, gaze.alias, API.Now()) end
+                if gaze.namedUnit == unit then gaze.detached = true else slot = nil end
+            end
+        end
         if slot then Deep.lostTarget(slot) end
         if pull.pierceLabel and pull.pierceLabel.checkUnit == unit then ClearCheck(pull, pull.pierceLabel) end
     end
@@ -4907,6 +6109,8 @@ do
         if unit then forgetTarget(pull, unit) end
         if unit and pull.deep.spiders then
             if pull.checkUnit == unit then ClearCheck(pull) end
+            if pull.deep.waitPair and pull.deep.waitPair.unit == unit then pull.deep.waitPair = nil end
+            Timeline:ChaseLost(pull, pull.deep.spiders[unit])
             pull.deep.spiders[unit] = nil
         end
         local r = pull.deep.open[unit]
@@ -4919,6 +6123,7 @@ do
         forgetTarget(pull, unit)
         local r = pull.deep.open[unit]
         if pull.checkUnit == unit then ClearCheck(pull) end
+        Timeline:ChaseLost(pull, pull.deep.spiders[unit])
         pull.deep.spiders[unit] = nil
         if r then retire(pull, r) end
         Deep.resumeLabel(pull, unit)
@@ -4947,6 +6152,7 @@ do
         if pull.boss.boss == 3487 or pull.boss.boss == 3490 or pull.boss.boss == 3488 then pull.units[unit] = nil end
         if Context.capture then Deep.change(event,unit) end
         if d.open[unit] then retire(pull, d.open[unit]) end
+        if d.pulseUnit == unit then d.pulseUnit, d.pulsePair = nil, nil end
         if pull.boss.boss == 3490 and d.sonyaActor == unit then d.sonyaActor = nil end
         if d.sonya then d.sonya[unit] = nil end
         if d.idleUnit == unit then d.idleUnit = nil end
@@ -5006,10 +6212,11 @@ do
         if boss == 3486 or boss == 3483 then
             d.plates, d.order, d.seen = boss == 3483 and 1293400 or 1298801, {}, {}
             on(pull, "NAME_PLATE_UNIT_ADDED", plate)
+            if boss == 3483 then on(pull, "PLAYER_DEAD", wellDeath) end
             if boss == 3486 then
                 d.listenFrom = pull.clockOrigin or API.Now()
                 if pull.items.rescue then
-                    d.water = {}
+                    d.water, d.waterPeers = {}, {}
                     on(pull, "UNIT_COMBAT", waterHit, waterUnits)
                 end
                 Index(pull, 1302131)
@@ -5029,7 +6236,7 @@ do
             if pull.clockOrigin and not pull.recovered then on(pull, "CHAT_MSG_MONSTER_YELL", Deep.sonyaYell) end
         elseif boss == 3489 then
             d.spiders, d.smallByGroup = {}, {}
-            pull.gazeLabel = { turnKey = "raid.gaze-turn" }
+            pull.gazeLabel = { turnKey = "raid.gaze-turn", leads = {} }
             pull.pierceLabel = { turnKey = "raid.pierce-turn", checkKey = "raid.pierce-check" }
             Index(pull, 1308207)
             Index(pull, 1292328)
@@ -5043,6 +6250,7 @@ do
     end
 
     function Deep.initial(pull)
+        Deep.opening(pull)
         if pull.boss.boss == 3491 and pull.recovered then recover(pull, "INSTANCE_ENCOUNTER_ENGAGE_UNIT") end
     end
 
@@ -5069,11 +6277,12 @@ do
         clock(pull, npc, now, now, "death")
         if npc == 259902 then
             Deep.dropIcon()
-            Deep.clearTarget(pull.gazeLabel)
+            Deep.resetGaze(pull)
             Deep.clearTarget(pull)
             if pull.checkID == 1308194 then ClearCheck(pull) end
             withdraw(pull, d.hints[pull.items.cocoon])
         else
+            Deep.cancelOpening(pull)
             Deep.clearTarget(pull.pierceLabel)
             if pull.pierceLabel.checkBar then ClearCheck(pull, pull.pierceLabel) end
             withdraw(pull, d.hints[pull.items.pierce])
@@ -5092,6 +6301,311 @@ local function RetryRemaining(pull, check, id, name, now)
     if check.finish and item.duration and math.abs(check.finish - check.at - item.duration) > .35 then return end
     local left = (check.finish or check.at + (item.duration or 3)) - now
     if left > 0 then return left end
+end
+
+-- 同一轮可能从首领、目标和姓名板同时到达。只在对应战斗检查已确认的法术，
+-- 不把时间轴猜测、匿名同长读条或施法结束补成开读。冷却只管口令，不合并画面。
+do
+    local rules = {
+        [3491] = { [1302623]={key="cue1302623", gap=3} },
+        [3484] = { [1304518]={key="attunement", gap=4} },
+        [3487] = {
+            [1295752]={key="orb", gap=4},
+            [1296945]={key="cue1296945", success=true, gap=12},
+        },
+        [3485] = { [1293180]={key="passion", other=259906, gap=11} },
+        [3490] = {
+            [1305053]={key="barrage", gap=3},
+            [1292836]={key="cue1292836", success=true, gap=10},
+        },
+        [3488] = {
+            [1295984]={key="portal", success=true, gap=5},
+            [1296468]={key="portal", success=true, gap=5},
+            [1296469]={key="portal", success=true, gap=5},
+            [1301741]={key="portal", success=true, gap=5},
+            [1304890]={key="portal", success=true, gap=5},
+            [1304892]={key="portal", success=true, gap=5},
+            [1296695]={key="cue1296695", interrupt=true, add=true, channel=true, gap=5},
+        },
+        [3345] = { [1287664]={key="cue1287664", success=true, gap=10} },
+        [3346] = {
+            [1269872]={key="cue1269872", gap=4},
+            [1269404]={key="cue1269404", gap=2},
+        },
+        [3344] = { [1258747]={key="cue1258747", success=true, gap=3} },
+        [3340] = {
+            [1272758]={key="cue1272758", gap=3},
+            [1272771]={key="cue1272771", gap=4},
+        },
+        [3341] = {
+            [1288388]={key="cue1288388", channel=true, gap=6},
+            [1293989]={key="cue1293989", gap=4},
+        },
+        [3342] = {
+            [1306794]={key="moonWrath", npc=254160, other=254161, gap=5},
+            [1331089]={key="cue1331089", success=true, npc=270765, gap=10},
+        },
+        [3343] = { [1288961]={key="cue1288961", channel=true, success=true, gap=5} },
+        [3347] = {
+            [1280634]={key="cue1280634", npc=250085, interrupt=true, gap=1.5},
+            [1289143]={key="cue1289143", npc=250084, success=true, gap=8},
+        },
+        [3348] = { [1270643]={key="cue1270643", gap=5} },
+        [3349] = { [1268815]={key="cue1268815", success=true, gap=8} },
+        [1084] = {
+            [1298437]={key="cue1298437", npc=267197, gap=5},
+            [22686]={key="cue22686", gap=4},
+        },
+    }
+    -- 只检查确实学过的打断和解疾病技能，不拿职责或职业名代替技能书。
+    local interrupts = { 6552, 72, 1766, 2139, 8042, 19647, 19244, 16979, 15487, 34490, 57994 }
+    local cures = { 528, 552, 1152, 4987, 2870, 8170 }
+    local function knows(ids)
+        local spell = YUI.API and YUI.API.Spell
+        if not (spell and spell.IsKnown) then return false end
+        for i=1,#ids do
+            if API.Public(spell.IsKnown(ids[i])) == true then return true end
+        end
+        return false
+    end
+
+    function Deep.attachCues(pull)
+        if pull.boss.practice then return end
+        local set = rules[pull.boss.boss]
+        if not set then return end
+        pull.cueRules, pull.cueLast, pull.cueOnly = set, {}, {}
+        for _, rule in pairs(set) do
+            local item = pull.items[rule.key]
+            if item then pull.cueOnly[item] = true end
+        end
+    end
+
+    local function cueOnCooldown(pull, item, now, gap, confirmedStart)
+        local previous = pull.cueLast[item]
+        if not previous or now - previous >= gap then return false end
+        -- 同波只允许明确开读接替已失效的匿名新星准备。等待或播完的申请仍参与去重。
+        local ticket = confirmedStart and item == pull.items.passion and pull.passionAdvance
+        return not (ticket and ticket.failure and (not ticket.started or ticket.failure == "preempted"))
+    end
+
+    -- 实际触发独立于图标开关。同次转目标、同波第二名施法者不再排队。
+    local function call(pull, item, now, gap, evidence, generic)
+        if not item or pull.dead or not Context:Observes(item) then return end
+        if cueOnCooldown(pull, item, now, gap, evidence == 13) then return end
+        local sent, ticket = Context:Emit(item, generic and "avoidPair" or "confirmedCue", nil, false, true, evidence)
+        if sent then
+            pull.cueLast[item] = now
+            if item == pull.items.passion then pull.passionAdvance = evidence == 3 and ticket or nil end
+        end
+        return sent, ticket
+    end
+
+    Deep.cueCall = call
+
+    local function nativeCue(item)
+        local sound = YUI.Sound and YUI.Sound.RaidRules
+        if not (item and sound and sound.BindingStatus) then return false end
+        local _, registered = sound:BindingStatus(item.uid)
+        return registered and registered > 0
+    end
+
+    -- 全团感染与本人新增通常同批到达。只在个人疾病由原生接管时合并。
+    local function disease(pull)
+        local at = pull.diseaseAt
+        pull.diseaseAt = nil
+        if not at or Context.pull ~= pull or pull.dead or API.Now() - at > .6 then return end
+        local mine = pull.cueLast[pull.items.mycosis]
+        if not mine or mine < at - .2 then call(pull, pull.items.cue1258747, API.Now(), 3, 12) end
+    end
+    local function diseaseWake(pull) HUD:GuardRaidCall(disease, pull) end
+
+    function Deep.claw(pull, guid)
+        if not guid or pull.seenAdds[guid] then return end
+        Deep.remember(pull, guid)
+        call(pull, pull.items.cue1331089, API.Now(), 10, 8)
+    end
+
+    local function cueActor(pull, rule, unit, npc, guid)
+        if not API.Hostile(unit) or API.ConfirmedDead(unit) then return false end
+        if rule.add then return npc and npc ~= pull.boss.npc and not bossUnits[unit] end
+        if npc then return npc == (rule.npc or pull.boss.npc) or npc == rule.other end
+        -- 可见的错误身份直接否定；成员、增援和守卫不能从单个首领槽猜出。
+        if guid or rule.npc or not bossUnits[unit] then return false end
+        return (unit == "boss1" or rule.other and unit == "boss2") and API.HostileBoss(unit)
+    end
+
+    -- 穿透哀嚎和重新附身都会使旧预告失效。独立于输出职责与现场语音开关。
+    function Deep.endAway(pull, unit, id)
+        if not Timeline.CancelReturnPreparation or pull.boss.boss ~= 3345 then return end
+        local npc = API.NPC(unit)
+        if npc == (id == 1287735 and 254472 or 250075) then
+            Timeline:CancelReturnPreparation(pull, API.Now())
+        end
+    end
+
+    function Deep.cueCast(pull, unit, event, id, bar, observed, finish, currentBar, interruptible)
+        local rule = pull.cueRules[id]
+        if not rule or pull.dead then return end
+        local success = event == "UNIT_SPELLCAST_SUCCEEDED"
+        local channel = event == "UNIT_SPELLCAST_CHANNEL_START"
+        if success and not rule.success or channel and not rule.channel
+            or not (success or channel) and rule.success and not rule.channel then return end
+        if id == 1287664 then Deep.endAway(pull, unit, id) end
+        local item = pull.items[rule.key]
+        if not item or not Context:Observes(item) then return end
+        local now = API.Now()
+        if cueOnCooldown(pull, item, now, rule.gap, not (success or channel)) then return end
+        local generic
+        if id == 1288388 or id == 1293989 then
+            local other = id == 1288388 and 1293989 or 1288388
+            local twin = pull.items[pull.cueRules[other].key]
+            local prior = pull.cueLast[twin]
+            if prior and now - prior < 4 then return end
+            -- 同一条的两个公开信号都要求避让，但方向互斥。不能从匿名读条猜方向。
+            generic = observed == other and bar and currentBar == bar and Context:Observes(twin)
+        end
+        if not success and (observed and observed ~= id and not generic or bar and currentBar and bar ~= currentBar
+            or finish and finish <= now) then return end
+        local npc, guid = API.NPC(unit)
+        if not cueActor(pull, rule, unit, npc, guid) then return end
+        if id == 1331089 then return Deep.claw(pull, guid) end
+        if id == 1298437 and pull.deep and pull.deep.flying == false then return end
+        if id == 1270643 and not API.UsesMana("player") then return end
+        if id == 1258747 then
+            if pull.diseaseAt or not knows(cures) then return end
+            if nativeCue(pull.items.mycosis) then
+                pull.diseaseAt = now
+                YUI.Monitor:ScheduleTask(pull, "raid.disease", now+.15, diseaseWake)
+                return
+            end
+        end
+        if rule.interrupt and (not interruptible or observed ~= id or not knows(interrupts)) then return end
+        if id == 1304518 and API.IsOtherTank(unit .. "target") then return end
+        if id == 1305053 then
+            local pool = pull.cueLast[pull.items.pool]
+            if pool and now - pool < 2 then return end
+        end
+        local sent, ticket = call(pull, item, now, rule.gap, success and 12 or channel and 7 or 13, generic)
+        if sent and rule.interrupt and ticket and not ticket.started then
+            -- 即使施法者消失、未收到停条，也不能在队列空闲数秒后才补喊打断。
+            ticket.startBefore = math.min(finish or now + .75, now + .75)
+            pull.interruptCue, pull.interruptBar, pull.interruptUnit, pull.interruptSpell = ticket, bar, unit, id
+        end
+    end
+
+    -- 仅响应真实新增，不重放进战前就存在的光环。双首领的两个点名可同帧抵达，
+    -- 等这批事件完成再检查本人和受控队友，绝不从全团施法推断有人需要救。
+    local function rescue(pull)
+        local peer, at = pull.charmedPeer, pull.charmAt
+        pull.charmedPeer, pull.charmAt = nil, nil
+        if Context.pull ~= pull or pull.dead or not peer or not at or API.Now()-at > .6
+            or not API.IsPeer(peer) or API.ConfirmedDead(peer) then return end
+        local ids = pull.items.attraction.ids
+        if ReadAura("player", ids) == false and ReadAura(peer, ids) == true then
+            call(pull, pull.items.cue1292375, API.Now(), 5, 11)
+        end
+    end
+    local function rescueWake(pull) HUD:GuardRaidCall(rescue, pull) end
+
+    local function raven(pull, lock, actor)
+        local now = API.Now()
+        if lock then
+            if pull.ravenAt and now - pull.ravenAt < 2 then
+                if not pull.ravenSource then pull.ravenSource = actor end
+                return
+            end
+            pull.ravenAt, pull.ravenSource = now, actor
+            pull.ravenRound = (pull.ravenRound or 0) + 1
+        end
+        local same = lock or actor and actor == pull.ravenSource and pull.ravenAt and now - pull.ravenAt < 15
+        Context:Emit(pull.items.raven, lock and "lock" or "hit", nil, false, true, 11, nil,
+            same and pull.ravenRound or nil)
+    end
+
+    function Deep.ravenStart(pull, unit, bar, observed, currentBar, finish)
+        if not bar or currentBar ~= bar or observed and observed ~= 1308915
+            or finish and finish <= API.Now() or not API.Hostile(unit) or API.ConfirmedDead(unit) then return end
+        local npc, guid = API.NPC(unit)
+        if (npc == 272552 or npc == 272553) and API.TargetsPlayer(unit) then raven(pull, true, guid) end
+    end
+
+    local function auraCue(pull, unit, id, aura)
+        local boss = pull.boss.boss
+        if boss == 3485 and peers[unit] and (id == 1292375 or id == 1292376) then
+            if not pull.charmedPeer and Context:Observes(pull.items.cue1292375) and API.IsPeer(unit) then
+                pull.charmedPeer, pull.charmAt = unit, API.Now()
+                YUI.Monitor:ScheduleTask(pull, "raid.attraction", pull.charmAt+.12, rescueWake)
+            end
+        elseif boss == 3490 and unit == "player" then
+            if id == 1305343 then
+                local now, pool = API.Now(), pull.items.pool
+                local barrage = pull.cueLast[pull.items.barrage]
+                if nativeCue(pool) then
+                    pull.cueLast[pool] = now
+                elseif not barrage or now - barrage >= 2 then
+                    call(pull, pool, now, 2, 11)
+                end
+            elseif id == 1308908 or id == 1310753 then
+                local source = API.Public(aura.sourceUnit)
+                local actor
+                if source and observedUnits[source] then
+                    local npc, guid = API.NPC(source)
+                    if npc == 272552 or npc == 272553 then actor = guid end
+                end
+                raven(pull, id == 1308908, actor)
+            end
+        elseif boss == 3344 and id == 1258971 and nativeCue(pull.items.mycosis) then
+            pull.cueLast[pull.items.mycosis] = API.Now()
+        elseif boss == 3348 and unit == "player" and id == 1270810 and API.UsesMana("player") then
+            call(pull, pull.items.dream, API.Now(), 4, 11)
+        elseif boss == 3488 and id == 1296695 and API.NPC(unit) == 259913 then
+            -- 增益本身不保证小怪还在引导，须回读当前施法者。
+            local source = API.Public(aura.sourceUnit)
+            if source and observedUnits[source] and not bossUnits[source] then
+                local spell, ends, bar, _, _, active, _, can = API.Cast(source, true)
+                if active and spell == id and can then
+                    Deep.cueCast(pull, source, "UNIT_SPELLCAST_CHANNEL_START", id, bar, spell, ends, bar, can)
+                end
+            end
+        elseif bossUnits[unit] and (boss == 3345 and id == 1287664 or boss == 3347 and id == 1289143
+            or boss == 3349 and id == 1268815 or boss == 3490 and id == 1292836) then
+            Deep.cueCast(pull, unit, "UNIT_SPELLCAST_SUCCEEDED", id)
+        end
+    end
+
+    local auraIDs = {
+        [3485]={[1292375]=true,[1292376]=true}, [3488]={[1296695]=true},
+        [3490]={[1305343]=true,[1308908]=true,[1310753]=true,[1292836]=true},
+        [3344]={[1258971]=true}, [3345]={[1287664]=true}, [3347]={[1289143]=true},
+        [3348]={[1270810]=true}, [3349]={[1268815]=true},
+    }
+    function Deep.cueAura(pull, unit, update)
+        local b = pull.boss.boss
+        if not (b == 3485 and peers[unit] or (b == 3490 or b == 3348 or b == 3344) and unit == "player"
+            or (b == 3490 or b == 3345 or b == 3347 or b == 3349) and bossUnits[unit]
+            or b == 3488 and (unit == "target" or bossUnits[unit])) then return end
+        update = Deep.readable(update)
+        local added = update and API.Public(update.isFullUpdate) == false and Deep.readable(update.addedAuras)
+        if not added then return end
+        for i=1,#added do
+            local aura = Deep.readable(added[i])
+            local id = aura and API.Number(aura.spellId)
+            if id and auraIDs[b][id] then
+                local ends, span = API.Number(aura.expirationTime), API.Number(aura.duration)
+                if not ends or ends == 0 or ends > API.Now() and (not span or span == 0 or ends-span >= API.Now()-1) then
+                    auraCue(pull, unit, id, aura)
+                end
+            end
+        end
+    end
+
+    function Deep.stopCue(pull, unit, id, bar)
+        if unit ~= pull.interruptUnit or id and id ~= pull.interruptSpell
+            or bar and pull.interruptBar and bar ~= pull.interruptBar then return end
+        local sound = YUI.Sound and YUI.Sound.RaidRules
+        if sound and sound.CancelPending then sound:CancelPending(pull.interruptCue) end
+        pull.interruptCue, pull.interruptBar, pull.interruptUnit, pull.interruptSpell = nil, nil, nil, nil
+    end
 end
 
 OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, check)
@@ -5119,21 +6633,59 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
     local interrupted = event == "UNIT_SPELLCAST_INTERRUPTED"
     local bar
     if channelStop or interrupted then bar = API.Bar(fifth) else bar = API.Bar(fourth) end
-    local observed, finish, currentBar, name, length, active, rawSpell
+    local observed, finish, currentBar, name, length, active, rawSpell, interruptible
+    if not retry and pull.deep and pull.deep.checkOpening then Deep.opposing(pull, unit, event, id, bar, token) end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" and pull.boss.boss == 3484 and API.ConfirmedDead(unit) then
+        Count("dropActor")
+        return
+    end
+    if pull.items.squall and not retry then Deep.checkSquall(pull, event, unit, id, token, bar) end
     local namedSlot = not retry and (pull.namedItem or pull.gazeLabel) and TargetUnit(pull, unit)
     if (pull.iconItem or namedSlot) and not retry and input and event ~= "UNIT_SPELLCAST_SUCCEEDED" then
         local icon = HUD.RaidView and HUD.RaidView.targetIcon
         -- 先核对仍在显示的读条，再撤图、清点名或结束旧记录。后续沿用本次回读。
         if icon and icon.unit == unit or namedSlot then
-            observed, finish, currentBar, name, length, active, rawSpell =
+            observed, finish, currentBar, name, length, active, rawSpell, interruptible =
                 API.Cast(unit, event == "UNIT_SPELLCAST_CHANNEL_START", CaptureRead, snapshot)
             if bar and currentBar and bar ~= currentBar or observed and id and observed ~= id
                 or finish and finish <= API.Now() then Count("dropStale"); return end
             active = active or false
         end
     end
-    if pull.peerTargets and not retry and bar and (not input or event == "UNIT_SPELLCAST_SUCCEEDED") then
-        Deep.peerStop(pull, unit, bar, id)
+    if not retry and pull.cueRules and not pull.dead then
+        if publicID == 1287735 and event == "UNIT_SPELLCAST_SUCCEEDED" and pull.boss.boss == 3345 then
+            Deep.endAway(pull, unit, publicID)
+        elseif event == "UNIT_SPELLCAST_START" and publicID == 1308915 and pull.items.raven then
+            if active == nil then
+                observed, finish, currentBar, name, length, active, rawSpell, interruptible =
+                    API.Cast(unit, false, CaptureRead, snapshot)
+                active = active or false
+            end
+            Deep.ravenStart(pull, unit, bar, observed, currentBar, finish)
+        elseif input and publicID and pull.cueRules[publicID] and (event == "UNIT_SPELLCAST_SUCCEEDED"
+            or not pull.cueRules[publicID].success or pull.cueRules[publicID].channel) then
+            if event ~= "UNIT_SPELLCAST_SUCCEEDED" and active == nil then
+                observed, finish, currentBar, name, length, active, rawSpell, interruptible =
+                    API.Cast(unit, event == "UNIT_SPELLCAST_CHANNEL_START", CaptureRead, snapshot)
+                active = active or false
+            end
+            Deep.cueCast(pull, unit, event, publicID, bar, observed, finish, currentBar, interruptible)
+        elseif not input and pull.interruptCue then
+            Deep.stopCue(pull, unit, id, bar)
+        end
+    end
+    if (pull.peerTargets or pull.peerStops) and not retry and (bar or token) and (not input or event == "UNIT_SPELLCAST_SUCCEEDED") then
+        Deep.peerStop(pull, unit, bar, id, token)
+    end
+    if not input and not channelStop and (bar or token) and (pull.targetItems or pull.iconItem) then
+        StopTargetAlias(pull, unit, token, bar, id, event)
+    end
+    if pull.gazeLabel and (interrupted or event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_STOP") then
+        local lead = pull.gazeLabel.leads[unit]
+        if lead and (not bar and not token or SameIconCast(bar, token, lead.bar, lead.token))
+            and (event ~= "UNIT_SPELLCAST_STOP" or API.Now() - lead.at < .8) then
+            pull.gazeLabel.leads[unit] = nil
+        end
     end
     if namedSlot then Deep.targetEdge(namedSlot, event, token, bar, id) end
     if pull.iconItem and not retry then Deep.iconEdge(pull, event, unit, token, bar, id, fourth) end
@@ -5144,13 +6696,21 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             pull.deep.sonya[unit] = nil
         end
     end
-    if pull.tetherAt and unit == pull.tetherUnit and not retry then
-        local same = not bar or not pull.tetherBar or bar == pull.tetherBar
-        if same and (interrupted or channelStop or event == "UNIT_SPELLCAST_FAILED"
-            or event == "UNIT_SPELLCAST_STOP" and API.Now() < pull.tetherAt - .2)
-            or event == "UNIT_SPELLCAST_CHANNEL_START" and id and id ~= 1270498
-            or event == "UNIT_SPELLCAST_START" and (not same or not pull.tetherBar or id and id ~= 1270498) then
-            CancelTether(pull)
+    if pull.tetherAt and pull.tetherAliases and pull.tetherAliases[unit] and not retry then
+        local ref = pull.tetherAliases[unit]
+        local same = not bar or not ref.bar or bar == ref.bar
+        local ending = interrupted or channelStop or event == "UNIT_SPELLCAST_FAILED"
+            or event == "UNIT_SPELLCAST_STOP" and API.Now() < pull.tetherAt - .2
+        if ending or event == "UNIT_SPELLCAST_CHANNEL_START" and id and id ~= 1270498
+            or event == "UNIT_SPELLCAST_START" and (not same or not ref.bar or id and id ~= 1270498) then
+            local _, actor = API.NPC(unit)
+            if ref.guid and actor and actor ~= ref.guid then
+                pull.tetherAliases[unit] = nil
+            elseif ending then
+                if same and not (token and ref.token and token ~= ref.token) and (not id or id == 1270498) then
+                    CancelTether(pull)
+                end
+            elseif unit == pull.tetherUnit then CancelTether(pull) end
         end
     end
     local survey = not cached and pull.castSurvey and Context.capture and (not id and pull.boss.boss ~= 3341 or pull.castSurvey[id])
@@ -5164,6 +6724,8 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             SurveyCast(pull, event, unit, id, token, bar, guid, nil, nil, nil, retry, interrupted)
         end
     end
+    if pull.wild and pull.wild.forms and unit == "boss1" and not retry
+        and Deep.beastEdge(pull, event, id, bar, token) then return end
     if pull.wild and not retry and (pull.wild.unit == unit or id == 1269150)
         and Deep.wildEdge(pull, event, unit, id, token, bar, actorRead, npc, guid) then
         if pull.checkUnit == unit and pull.checkBar == bar then ClearCheck(pull) end
@@ -5172,9 +6734,9 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
     -- 束缚的引导边沿须先检查回读，避免事件编号隐藏、实际引导却是另一个法术。
     if snapshot and pull.boss.map == 2981 and bar then
         local sample = pull.sample
-        if sample and sample.id and sample.bar == bar and sample.unit == unit
+        if sample and (sample.id or sample.openSurvey) and sample.bar == bar and sample.unit == unit
             and (retry or event == "UNIT_SPELLCAST_SUCCEEDED" or interrupted) then
-            Deep.retainInput(snapshot, event == "UNIT_SPELLCAST_SUCCEEDED" or sample.hint
+            Deep.retainInput(snapshot, event == "UNIT_SPELLCAST_SUCCEEDED" or sample.hint or sample.openSurvey
                 or retry and sample.id == 1263086)
         elseif channelStop or interrupted then
             local running = pull.units[unit]
@@ -5201,6 +6763,9 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             or (channelStop and not API.IsClearInterrupt(fourth))
         if pull.deep then
             local d = pull.deep
+            if pull.items.snowball and not channelStop and (bar or token) and next(d.open) then
+                Deep.snowAlias(pull, unit, nil, token, bar, id, true)
+            end
             if cancel and d.snowHintAt and d.open[unit] and d.open[unit].bar == bar
                 and d.open[unit].id == 1302770 and d.snowHintAt >= d.open[unit].at then
                 Context:Hide(pull.items.snowball)
@@ -5216,7 +6781,7 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
     local success, channel = event == "UNIT_SPELLCAST_SUCCEEDED", event == "UNIT_SPELLCAST_CHANNEL_START"
     -- 暮歌无条号时只允许显示游戏给出的实际点名，不用于射击校时。
     if pull.boss.boss == 3340 and (not pull.display[pull.items.timeline] or channel) then return end
-    local deep = pull.deep
+    local deep, replacedAt = pull.deep, nil
     if deep and not retry then
         local r = deep.open[unit]
         if success and not id and r and r.readSpell and r.bar == bar and not pull.dead
@@ -5228,6 +6793,10 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
         end
         if not success and r and (r.sustained and (r.followItem ~= pull.items.passion or channel)
             or r.bar ~= bar or id and id ~= r.id or token and r.token and token ~= r.token) then
+            -- 旧条未收尾就换号，尾段可能碰巧等长。清理前仅保留开始时间供本次检查。
+            if not channel and not r.channel and r.bar and bar and r.bar ~= bar
+                and ((pull.boss.boss == 3483 or pull.boss.boss == 3491) and not id
+                    or pull.boss.boss == 3484 or pull.boss.boss == 3488) then replacedAt = r.at end
             -- 先让 Deep.start 用本次读取的施法者与终点核验，避免同条先撤图再重画。
             if not (pull.boss.boss == 3488 and not id and bar)
                 and not (id == 1302770 and not channel and r.calledUntil and (not bar or bar == r.bar)
@@ -5266,7 +6835,10 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
                 and (id and id ~= running.id or bar and bar ~= running.bars[unit]
                     or token and runningToken and token ~= runningToken) then
                 -- 同单位换条时旧 STOP 可能迟到，先收起旧圆环，不能让它关闭新一轮。
-                OnFinish(pull, unit, running.id, runningToken, running.bars[unit], API.Now(), true, false)
+                -- 已自然到期的旧雪球只收画面。此时换条不是打断，不能撤掉下一颗倒数。
+                local now = API.Now()
+                local expired = running.id == 1302770 and running.ends and running.ends <= now
+                OnFinish(pull, unit, running.id, runningToken, running.bars[unit], now, not expired, false)
             end
             if running.id == 1270643 and (id and id ~= running.id or bar and bar ~= running.bars[unit]) then
                 Timeline:Phase(pull, "cancel", running.id, API.Now())
@@ -5282,6 +6854,11 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
     end
     if success and unit == "boss1" and pull.items.mycosis and id == 1258747 then
         Trace("fungusCast", id)
+        -- 只有古树本体的公开成功才续排全团倒数，不把队员的感染或刷新当成新一轮。
+        if publicID == id and Timeline.pull == pull and not (pull.dead or pull.recovered) then
+            local actor = RotActor(pull, unit)
+            if actor then Timeline:Observe(id, API.Now(), "success", nil, actor) end
+        end
     end
     local practiceNPC, mode
     if pull.boss.practice then
@@ -5296,6 +6873,14 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             return
         end
         if id and practiceNPC then Trace("testSpell", id, practiceNPC, success and 1 or 0) end
+    end
+    if pull.wild and id == 1269047 and success and not retry and not pull.dead then
+        -- 召唤来自首领，凝视来自野性之魂。不能借其他敌人的同名技能校准。
+        if not actorRead then npc, guid = API.NPC(unit) end
+        if npc == 250079 and guid and API.Hostile(unit) and not API.ConfirmedDead(unit) then
+            Timeline:Observe(id, API.Now(), "success", nil, guid)
+        end
+        return
     end
     if id and not pull.casts[id] then
         -- 公开闪电也走同条核验。该技能只用于首口校时，不开新监控或轮询。
@@ -5354,10 +6939,18 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             end
         end
         Deep.edge(pull, unit, id, id and 3 or 9)
+        -- 只拿首领本人的明确成功校正吸引。另一编号和玩家光环都不能重排。
+        if pull.boss.boss == 3485 and id == 1292375 then
+            if not actorRead then npc, guid = API.NPC(unit) end
+            if guid and npc == 259905 and not API.ConfirmedDead(unit) then
+                Timeline:Observe(id, now, "success", nil, guid)
+            end
+            return
+        end
         if deep.spiders and id then
             if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
             local caster = (id == 1292327 or id == 1292328) and 271308 or 259902
-            if deep[caster] or npc and npc ~= caster then
+            if deep[caster] or npc and npc ~= caster or id == 1308194 and (guid and not npc or API.ConfirmedDead(unit)) then
                 Deep.proof(pull, id, 4, npc)
                 Count("dropActor")
                 return
@@ -5382,11 +6975,52 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
         if cached then
             observed, finish, currentBar = cached, check.readEnd, check.bar
         elseif active == nil then
-            observed, finish, currentBar, name, length, active, rawSpell = API.Cast(unit, channel, CaptureRead, snapshot)
+            observed, finish, currentBar, name, length, active, rawSpell, interruptible = API.Cast(unit, channel, CaptureRead, snapshot)
+        end
+        if observed and observed ~= id and pull.deep and pull.deep.checkOpening then
+            Deep.opposing(pull, unit, event, observed, currentBar, token)
         end
         matchedBar = bar and bar == currentBar
+        -- 开读不能来自已确认死亡的单位。收条、成功、未知状态仍沿用各机制自己的判断。
+        if not pull.boss.practice and (id or observed or matchedBar) and API.ConfirmedDead(unit) then
+            Count("dropActor")
+            return
+        end
+        -- 同条的公开名称只能否定明确冲突。重名、未知名、同一监控的不同编号不作为反证。
+        local spell = id or observed
+        local named = matchedBar and name and pull.castNames[name]
+        if spell and named and named ~= spell and not pull.boss.practice then
+            local a, b = pull.casts[spell], pull.casts[named]
+            if not (a and b and a[1] and a[1] == b[1]) then
+                Count("dropStale")
+                return
+            end
+        end
+        if spell and deep and deep.spiders and (spell == 1292327 or spell == 1292328) and deep[271308] then return end
+        if not retry and not publicID and matchedBar and observed and pull.cueRules and pull.cueRules[observed] then
+            Deep.cueCast(pull, unit, event, observed, bar, observed, finish, currentBar, interruptible)
+        end
+        if pull.items.boulder and matchedBar and (spell == 1291080 or spell == 1291107) then
+            if Deep.legionConflict(pull, nil, spell, name, length) then CastRoute(pull, 32); return end
+            local opposite = pull.latest[spell == 1291080 and 1291107 or 1291080]
+            if opposite and token and token == opposite.token and not opposite.done and not opposite.success
+                and (not opposite.ends or opposite.ends > now) and opposite.actor then
+                if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
+                if guid == opposite.actor then Count("dropStale"); return end
+            end
+        end
         if pull.wild and not pull.wild.closed and not channel then
             local s = pull.wild
+            -- 只复用本次公开回读。不能拿三秒时长或事后成功倒推一次猛击。
+            local chain = s.chain
+            if chain and observed == chain.spec.blockCast and unit == "boss1" and not retry
+                and (not publicID or publicID == observed) and active and matchedBar and token
+                and not s.forms.formDue and length and math.abs(length - chain.spec.blockSpan) <= .2 then
+                if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
+                if npc == pull.boss.npc and guid and API.Hostile(unit) and not API.ConfirmedDead(unit) then
+                    Timeline:ChainBlock(pull, now, finish, guid, bar, token)
+                end
+            end
             -- 复查已经读到身份、换条或时长冲突，原匿名候选不能再和随后的模型事件配对。
             if retry and s.unit == unit and s.bar == bar and not s.live
                 and (id or observed or name and name ~= "" or currentBar and not matchedBar
@@ -5442,6 +7076,11 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
                 and Deep.sameCall(pending, unit, guid, token, bar, finish, now)) then
                 Deep.retire(pull, pending)
             end
+        end
+        if sample and pull.boss.boss == 3348 and unit ~= sample.unit and matchedBar and
+            (observed and observed ~= sample.id or name and name ~= "" and pull.castNames[name] ~= sample.id)
+            and DreamAlias(sample, unit, token, bar, actorRead, npc, guid) then
+            ClearSample(pull)
         end
         if sample and unit == sample.unit and bar == sample.bar and not tetherChannel and (currentBar and currentBar ~= bar
             or observed and observed ~= sample.id or name and name ~= "" and pull.castNames[name] ~= sample.id
@@ -5560,8 +7199,11 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
                         and MatchHyjalCue(pull, sample, unit, token, bar, npc, guid, nil, name, finish, length, now) then return end
                     StartSample(pull, unit, token, bar, now, finish, length, actorRead, npc, guid, snapshot)
                     local s = pull.sample
-                    if snapshot and s and s.id and s.at == now and s.unit == unit and s.bar == bar then
-                        Deep.retainInput(snapshot)
+                    if snapshot and s and s.at == now and s.unit == unit and s.bar == bar then
+                        -- 尖啸往往在复查前已被打断。只在开场保留同条起止，不据此发声。
+                        s.openSurvey = s.survey and pull.boss.boss == 3346 and pull.clockOrigin
+                            and now - pull.clockOrigin <= 10
+                        if s.id or s.openSurvey then Deep.retainInput(snapshot, s.openSurvey) end
                     end
                 end
                 -- 同一轮风的专项复核已覆盖当前条和同帧别名，不再排一次通用复查。
@@ -5583,6 +7225,14 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             MatchHyjalCue(pull, sample, unit, token, bar, npc, guid, id or observed, name, finish, length, now)
         end
         id, bar, ends = id or observed, bar or currentBar, finish
+        if id and (pull.targetItems and pull.targetItems[id] or pull.iconItem and pull.iconItem.id == id) then
+            if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
+            local known = name and pull.castNames[name]
+            if known and known ~= id or TargetConflict(pull, unit, id, bar, token, finish, guid, now) then
+                Count("dropStale")
+                return
+            end
+        end
         -- 只接受本场已核实的同号单体读条。匿名时长、多人印记和地面技能不接管个人图标。
         if pull.iconItem and pull.iconItem.targetDebuffs and pull.iconItem.targetDebuffs[id]
             and not channel and active and matchedBar and confirmed == id then
@@ -5627,6 +7277,7 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
                 Count("dropActor")
                 return
             end
+            if id == 1302770 and (guid and not npc or API.ConfirmedDead(unit)) then Count("dropActor"); return end
             if npc and ((id == 1292327 or id == 1292328) and npc ~= 271308
                 or (id == 1308194 or id == 1308207) and npc ~= 259902
                 or id == 1298428 and npc ~= 267197 or id == 1297517 and npc ~= 10184
@@ -5643,8 +7294,14 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
                 Deep.iconStart(pull, unit, id or matchedBar and name and pull.castNames[name], channel,
                     bar, token, now, finish or retryLeft and now + retryLeft, npc, guid, retry)
             end
-            Deep.start(pull, unit, id, token, bar, currentBar, channel, retryLeft and check.at or now,
-                finish, length, name, npc, guid, retry, snapshot)
+            local opened = Deep.start(pull, unit, id, token, bar, currentBar, channel, retryLeft and check.at or now,
+                finish, length, name, npc, guid, retry, snapshot, replacedAt)
+            if id == 1292989 and deep.sonya and opened then
+                -- 普通名称匹配仍走原来的窗口。首波校时另需明确编号和本次开读的同条终点。
+                Timeline:SonyaCast(pull, opened, opened.at, false, not retry and matchedBar and confirmed == id
+                    and (not name or not pull.castNames[name] or pull.castNames[name] == id))
+                if opened.confirmedOpener and deep.sonya[unit] then deep.sonya[unit].opener = opened end
+            end
         end
     end
     if not id then
@@ -5658,12 +7315,25 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
     end
     local list = id and pull.casts[id]
     if not list then Count("dropSpell"); Context.ignored = Context.ignored + 1; return end
+    if id == 1258974 and channel and pull.boss.boss == 3344 then
+        if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
+        if (guid or npc) and npc ~= pull.boss.npc or API.ConfirmedDead(unit) then
+            Count("dropActor")
+            return
+        end
+    end
     local wildActor
     if pull.wild then
         if channel or pull.dead then return end
         if not actorRead then npc, guid = API.NPC(unit); actorRead = true end
         wildActor = Deep.wildSource(pull, unit, id, npc, guid)
         if not wildActor then Count("dropActor"); return end
+        local forms = pull.wild.forms
+        if forms and success and Deep.beast[id] then
+            -- 别名迟到的成功也不能覆盖当前条或复活已中断的形态。
+            if token and token == forms.rejectedFormToken or forms.formDue and
+                (guid ~= forms.formActor or id ~= forms.formSpell or token and token ~= forms.formToken) then return end
+        end
     end
     if pull.sample and (pull.sample.unit == unit and pull.sample.bar == bar
         or pull.sample.hint and pull.sample.id == id and pull.sample.unit ~= unit) then ClearSample(pull) end
@@ -5686,7 +7356,11 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
     -- 出梦会触发团队爆发；无稳定槽的临时目标不能凭一次成功事件开启窗口。
     if (wake or crystal) and not phaseActor then Count("dropActor"); return end
     if hurricane or phase and pull.boss.boss == 3347 then
-        local member = hurricane and pull.hurricaneActor or phase and pull.phaseEvidence and pull.phaseEvidence.member
+        -- 飓风和变形分属两位成员。不能把最早看见的任意单位固定成本场来源。
+        if npc and npc ~= (hurricane and 250082 or 250084) then Count("dropActor"); return end
+        local member
+        if hurricane then member = pull.hurricaneActor
+        elseif pull.phaseEvidence then member = pull.phaseEvidence.member end
         -- 同一身份类型才可比较。实名成员与匿名槽不能互相否认。
         if not phaseActor or member and member ~= phaseActor and bossUnits[member] == bossUnits[phaseActor] then
             Count("dropActor")
@@ -5726,7 +7400,7 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
         pull.waveHint = nil
     end
     if id == 1293889 and success then pull.thornsDown = true end
-    if id == 1270498 and channel then Tether(pull, unit, bar, now) end
+    if id == 1270498 and channel then Tether(pull, unit, bar, now, false, token, publicID == id and npc == pull.boss.npc) end
     if pull.boss.practice and (not practiceNPC or not list[1] or list[1].npc ~= practiceNPC) then Count("dropActor"); return end
     local record = pull.latest[id]
     local pooled = pull.risk and pull.risk.id == id and UniqueChannel(pull.risk)
@@ -5743,7 +7417,7 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
     local same = (success or id ~= 1291080) and SameCast(record, token, bar, now)
     if pull.iconItem and pull.iconItem.personal and id == pull.iconItem.id then
         if success and record and record.start and not record.done and not same then return end
-        if not success and deep and SameIconCast(bar, token, deep.endedIconBar, deep.endedIconToken) then return end
+        if not success and deep and EndedTarget(deep, unit, guid, id, bar, token) then return end
         if same and not success and record.success and SameIconCast(bar, token, record.bar, record.token) then return end
     end
     -- 同一个施法令牌也可能跨过短读和引导，收条必须由引导接管。
@@ -5794,6 +7468,7 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             and matchedBar and confirmed == id and bar ~= record.bar and pull.items.fireball then
             Context:Hide(pull.items.fireball)
         end
+        if id == 18392 then Deep.withdrawSound(record) end
         record = { id = id, at = retryLeft and check.at or now, token = token, bar = bar, bars = {}, shown = {} }
         pull.latest[id] = record
     end
@@ -5801,6 +7476,7 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
         if record.done or movement and record.success then return end
         pull.units[unit], record.bars[unit] = record, bar
         record.channel, record.ends = channel, ends or record.ends
+        if id == 18392 or id == 1302770 then record.targetUnit = unit end
         if id == 18392 and not channel and bar and matchedBar and confirmed == id
             and (not record.fireUnit or bossUnits[unit] and not bossUnits[record.fireUnit]) then
             record.fireUnit = unit
@@ -5860,9 +7536,26 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             deep.tossAt = now
             Timeline:Observe(1302770, now, "start")
         elseif pull.wild then
-            if success then Deep.wildHit(pull, id, now, edge) end
+            local forms = pull.wild.forms
+            if forms and Deep.beast[id] and not success and not retry and unit == "boss1" and matchedBar
+                and token and npc == pull.boss.npc and guid and active and observed == id
+                and (not publicID or publicID == id) and length and ends and forms.spec.formCast
+                and math.abs(length - forms.spec.formCast) <= .2 and math.abs(ends - now - forms.spec.formCast) <= .2 then
+                Timeline:BeastStart(pull, id, now, guid, bar, token)
+            end
+            if success then
+                local actor = (id == 1327369 and npc == 256654 or id ~= 1327369 and npc == pull.boss.npc) and guid
+                Deep.wildHit(pull, id, now, edge, nil, actor or nil)
+            end
+        elseif id == 1258572 and success or id == 1258974 and channel then
+            local source = (success and publicID == id or channel and matchedBar and confirmed == id)
+                and RotActor(pull, unit, actorRead, npc, guid)
+            if channel and source then record.rotActor = source end
+            Timeline:Observe(id, retryLeft and check.at or now, edge, ends, source)
         else
-            Timeline:Observe(id, retryLeft and check.at or now, edge, ends)
+            Timeline:Observe(id, retryLeft and check.at or now, edge, ends,
+                id == 1272794 and success and publicID == id and npc == pull.boss.npc and guid
+                or matchedBar and confirmed == id and npc == pull.boss.npc and record.confirmed and record.actor)
         end
         record[observedEdge] = true
         if success and id == 1292989 and deep and deep.sonya then Deep.veilImpact(pull, now) end
@@ -5894,8 +7587,17 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             qualifies = false
         end
         if qualifies and not record.shown[item.key] and item.personal then
-            if not Context:Observes(item) or channel then return end
+            if pull.dead or not Context:Observes(item) or channel then return end
             local mine, known, targetName = API.TargetsPlayer(unit)
+            if Context.capture then Deep.targetResult(item, mine, known, now) end
+            if mine and Deep.disputedTarget(pull, unit, id, bar, token, guid, now) then
+                if Context.capture and Context.Decision then Context:Decision(item, "targetDispute", now) end
+                -- 复用目标迟到的唯一一次补查，矛盾未解除时不占本条去重。
+                if not retry and (unit == "boss1" or API.HostileBoss(unit)) then
+                    Defer(pull, unit, event, id, bar, now, matchedBar and confirmed == id, guid, token, ends, record)
+                end
+                return
+            end
             qualifies = mine
             if Context.capture and Context.Witness and mine then Context:Witness("mine", item.id) end
             if deep and id == 1302770 then
@@ -5955,6 +7657,17 @@ OnCast = function(pull, event, rawUnit, rawToken, rawID, fourth, fifth, retry, c
             end
             local evidence = id == 1298801 and 1 or id == 1302496 and 2 or nil
             local warned = id == 1322304 and edge == "start" and Timeline:BreakerWarned(pull, retryLeft and check.at or now) == true
+            if id == 1302882 and channel and item == pull.items.squall then
+                Deep.cancelSquall(pull)
+                warned = pull.squallSpoken and now - pull.squallSpoken < 12 and Deep.keepAdvance(pull.squallTicket)
+                pull.squallSpoken, pull.squallTicket = nil, nil
+                if not pull.dead and not retry and API.HostileBoss(unit) then
+                    local source, actor = API.NPC(unit)
+                    record.squallStart = (not source or source == pull.boss.npc)
+                        and (not length or math.abs(length - 10) <= .35)
+                    record.squallUnit, record.squallActor = unit, actor
+                end
+            end
             local sent = Signal(pull, item, "cast", duration, now, warned, evidence, targetOnly)
             -- 新条明确再次点本人时仍需显示，短间隔去重只压住重复语音。
             if not sent and item.personal and item.castTarget and not targetOnly and pull.display[item]
@@ -5995,7 +7708,8 @@ local function CheckAura(pull, observer, unit, actor)
     end
     local burst = item == pull.items.wake or item == pull.items.crystal
     local now
-    if present and (soul or burst) and expiry and expiry > 0 then
+    if present and not selfAura and API.ConfirmedDead(unit) then return end
+    if present and (soul or burst or not selfAura) and expiry and expiry > 0 then
         now = API.Now()
         if expiry <= now then present = false end
     end
@@ -6033,9 +7747,16 @@ local function CheckAura(pull, observer, unit, actor)
         end
         observer.unit, observer.ends, observer.instance, observer.at = unit, expiry, instance, now
         Signal(pull, item, selfAura and "aura" or "bossAura", seconds, now, selfAura)
-        if not selfAura then Timeline:Observe(item.id, now, "auraAdded", expiry) end
+        if not selfAura then
+            local source = item.id == 1258974 and RotActor(pull, unit)
+            if item.id == 1258974 then observer.actor = source end
+            Timeline:Observe(item.id, now, "auraAdded", expiry, source or nil)
+        end
     elseif observer.present then
         Trace("auraOff", item.id, now - observer.at, selfAura and 1 or 0)
+        if item.id == 1258974 and not selfAura and observer.actor and observer.actor == RotActor(pull, unit) then
+            Timeline:RotReleased(pull, observer.actor, observer.at, now, observer.ends)
+        end
         if item == pull.items.wake then CancelWakeVoice(pull) end
         if not resume then Context:Hide(item) end
         observer.unit, observer.ends, observer.instance, observer.actor = nil, nil, nil, nil
@@ -6083,7 +7804,7 @@ local function RetryRevive(slot, unit)
     slot.retryAt = slot.retryAt and API.Now() + .12 or 0
 end
 
-local function CheckTank(pull, obs, slot, unit, healthOnly)
+local function CheckTank(pull, obs, slot, unit, healthOnly, update)
     local index = slot.tankSlot
     local auraEvent = unit and not healthOnly and obs.health1 and slot.token
     unit = unit or slot.token
@@ -6091,6 +7812,7 @@ local function CheckTank(pull, obs, slot, unit, healthOnly)
     if obs.health1 then
         if API.ConfirmedDead(unit) then
             if slot.token then
+                if Context.capture and Context.Decision then Context:Decision(obs.item, "tankLost") end
                 TankRoute(obs, 32, index, "dead")
                 Context:ClearTank(obs, nil, index)
             end
@@ -6113,26 +7835,37 @@ local function CheckTank(pull, obs, slot, unit, healthOnly)
     local present, expiry, count, key, _, why = ReadAura(unit, item.ids)
     if slot.reviveUnit then
         if slot.reviveUnit == unit and why == "notVisible" then RetryRevive(slot, unit)
-        else slot.reviveUnit, slot.retryAt = nil, nil end
+        else
+            if slot.reviveUnit == unit and present ~= nil and Context.capture and Context.Decision then
+                Context:Decision(item, "tankReturn")
+            end
+            slot.reviveUnit, slot.retryAt = nil, nil
+        end
     end
     if why and item.id == 1303673 and pull.deep then Deep.aura(pull, unit, item.id, -1) end
     local previous = obs.seen[unit]
     local now = present and expiry and expiry > 0 and API.Now()
     if now and expiry <= now then present = false end
-    if present and previous and not slot.unknown and (not key or key == previous)
-        and expiry == slot.expiry and count == slot.count then return end
-    -- 换人时光环可能先于名单到达。仅在即将显示或切换通道时同步身份，避免名单刷新再播一次。
+    -- 整栏刷新或名单变动时，同槽新人也可能有完全相同的实例、层数和到期点。
+    -- 普通增量仍走快速路径，不为未变化的光环额外查询身份。
+    local unchanged = present and previous and not slot.unknown and (not key or key == previous)
+        and expiry == slot.expiry and count == slot.count
+    if unchanged and not (auraEvent and (Context.room and Context.room.rosterPending
+        or Deep.readable(update) and API.Public(update.isFullUpdate) == true)) then return end
     if auraEvent and (present or present == nil and not slot.unknown) and API.PeerIdentity then
         local identity = API.PeerIdentity(unit)
         if identity and slot.identity and identity ~= slot.identity then
+            if Context.capture and Context.Decision then Context:Decision(item, "tankChanged") end
             Context:ClearTank(obs, nil, index)
-            slot.token, previous = unit, nil
+            slot.token, previous, unchanged = unit, nil, false
         end
         if identity then slot.identity = identity end
     end
+    if unchanged then return end
     if present == nil then
         -- 未知不代表移除。只撤下这一位的公开图标，保留实例去重。
         if previous and not slot.unknown then Context:Hide(item, index) end
+        if not slot.unknown and Context.capture and Context.Decision then Context:Decision(item, "guarded") end
         slot.unknown = why or true
         if why == "notVisible" then
             TankHost(obs, nil, index)
@@ -6159,6 +7892,7 @@ local function CheckTank(pull, obs, slot, unit, healthOnly)
     local duration = now and expiry - now or nil
     if not previous or key and key ~= previous then
         obs.seen[unit] = key or true
+        if Context.capture and Context.Decision then Context:Decision(item, "tankSeen") end
         if Context.capture and Context.Witness then Context:Witness("peer", item.id) end
         if pull == Context.pull then Context:Emit(item, "derived", duration, true, nil, nil, index) end
     elseif HUD.RaidView then
@@ -6210,7 +7944,7 @@ function Context:RefreshTank(pull, rosterOnly)
     end
 end
 
-local function CheckPeers(pull, unit, rescueIdentity)
+local function CheckPeers(pull, unit, rescueIdentity, update)
     for _, obs in ipairs(pull.peerAuras) do
         local item = obs.item
         if item.source == "otherTank" then
@@ -6219,7 +7953,7 @@ local function CheckPeers(pull, unit, rescueIdentity)
                     local slot = obs.slots[i]
                     -- 身份短暂不可读会撤下绑定。名单只用于定位，恢复前仍须实时核对双方职责和身份。
                     if unit == slot.token or not slot.token and unit == Context.snapshot.otherTanks[i] then
-                        CheckTank(pull, obs, slot, unit)
+                        CheckTank(pull, obs, slot, unit, nil, update)
                         break
                     end
                 end
@@ -6236,25 +7970,48 @@ local function CheckPeers(pull, unit, rescueIdentity)
                     after[unit] = now + (collect and .35 or .75)
                 end
                 local present, expiry, _, key, _, reason, span = ReadAura(unit, item.peerAuraIDs or item.ids, item.boss == 3348)
-                if collect and reason then Deep.aura(pull,unit,item.id,-1) end
-                if present and wants and obs.actors and API.PeerIdentity then
-                    local current = rescueIdentity or API.PeerIdentity(unit)
-                    Deep.resetRescuePeer(pull, obs, unit, current)
-                    if current then obs.actors[unit] = current end
+                local added
+                if present == nil and not reason and wants and item.id == 1301177 then
+                    added = Deep.waterAdded(update)
+                    if added then
+                        present, key = true, API.Number(added.auraInstanceID)
+                    end
                 end
-                if present and wants and (not obs.seen[unit] or key and key ~= obs.seen[unit]) then
+                if collect and reason then Deep.aura(pull,unit,item.id,-1) end
+                if not present and item.key == "rescue" and Context.capture and Context.Decision then
+                    Context:Decision(item, present == nil and "rescueBlocked" or "rescueAbsent")
+                end
+                if present and item.key == "rescue" and API.ConfirmedDead(unit) then
+                    if Context.capture and Context.Decision then Context:Decision(item, "invalidTarget") end
+                    return
+                end
+                local actor
+                if present and wants and obs.actors and API.PeerIdentity then
+                    actor = rescueIdentity or API.PeerIdentity(unit)
+                    if actor and actor == API.PeerIdentity("player") then
+                        if Context.capture and Context.Decision then Context:Decision(item, "rescueSelf") end
+                        return
+                    end
+                    Deep.resetRescuePeer(pull, obs, unit, actor)
+                    if actor then obs.actors[unit] = actor end
+                end
+                if present and wants and (not obs.seen[unit] or key and key ~= obs.seen[unit] or added and not key) then
                     local now = API.Now()
                     if expiry and expiry > 0 and expiry <= now then return end
                     obs.seen[unit] = key or true
                     -- 可读的旧荆棘不应在重载或更换成员后抢占苏醒音。未知时长不视为旧效果。
                     if item.boss == 3348 and span and span > 0 and expiry and expiry > 0 then
                         local applied = expiry - span
-                        if now - applied > item.dedupe or pull.clockOrigin and applied < pull.clockOrigin - .2 then return end
+                        if now - applied > item.dedupe or pull.clockOrigin and applied < pull.clockOrigin - .2 then
+                            if Context.capture and Context.Decision then Context:Decision(item, "staleAura", now) end
+                            return
+                        end
                     end
-                    if Context.capture and Context.Witness then Context:Witness("peer", item.id) end
+                    if Context.capture and Context.Witness then Context:Witness("peer", item.id, added and 2 or nil) end
                     if pull.deep and pull.deep.water and item == pull.items.rescue then
-                        Deep.rescue(pull, unit, false)
+                        Deep.rescue(pull, unit, false, actor)
                     else
+                        if Context.capture and Context.Decision then Context:Decision(item, "peerAura", now) end
                         Signal(pull, item, "derived", item.duration, now, false)
                     end
                 elseif present == false then
@@ -6364,6 +8121,9 @@ function Context:ObserveGain(pull, id, present, initial)
             if self.capture and self.Witness then self:Witness("self", pull.items.veil.id, 2) end
             Deep.veilImpact(pull, API.Now())
         else
+            if id == 1270810 and pull.cueLast and API.UsesMana("player") then
+                Deep.cueCall(pull, pull.items.dream, API.Now(), 4, 11)
+            end
             Timeline:Phase(pull, "gain", id, API.Now())
         end
     end
@@ -6391,6 +8151,7 @@ local function FormGain(pull, unit)
     local state = pull.phaseEvidence
     if state and bossUnits[state.member] and state.member ~= unit then return end
     local npc, guid = API.NPC(unit)
+    if npc and npc ~= 250084 or API.ConfirmedDead(unit) then return end
     if state and state.member and state.member ~= (guid or unit) then return end
     -- 当前形态仍在时只查一次。切换瞬间两种光环重叠也不会来回重开。
     local current = state and state.form
@@ -6447,12 +8208,17 @@ local function PhaseEvent(pull, event, raw)
         end
         return
     end
+    if pull.wild and unit == "boss1" and (pull.wild.forms and pull.wild.forms.formDue
+        or pull.wild.chain and pull.wild.chain.formDue) then
+        Deep.beastBinding(pull)
+    end
     if not API.HostileBoss(unit) then return end
     if pull.wild then return Deep.wildModel(pull, unit, npc, guid, API.Now()) end
     local actor = Deep.phaseActor(pull, unit, npc, guid)
     if not actor then return end
     local now = API.Now()
     if boss == 3347 then
+        if npc and npc ~= 250084 or API.ConfirmedDead(unit) then return end
         if pull.phaseEvidence and pull.phaseEvidence.member and pull.phaseEvidence.member ~= actor then return end
         if pull.lastModel == actor and now - pull.lastModelAt < .5 then return end
         pull.lastModel, pull.lastModelAt = actor, now
@@ -6468,6 +8234,7 @@ end
 local function OnAura(pull, event, rawUnit, update)
     if Context.pull ~= pull then return end
     local unit = API.Public(rawUnit)
+    if pull.cueRules and update and not pull.dead then Deep.cueAura(pull, unit, update) end
     if pull.wild and event and not pull.dead and (unit == "player" or peers[unit] or unit == "boss1") then
         Deep.wildAdded(pull, unit, update)
     end
@@ -6500,7 +8267,7 @@ local function OnAura(pull, event, rawUnit, update)
             if reason then Deep.aura(pull, unit, 1303673, -1) end
         end
     elseif #pull.peerAuras > 0 and peers[unit] and not pull.dead then
-        CheckPeers(pull, unit)
+        CheckPeers(pull, unit, nil, update)
     elseif (#pull.bossAuras > 0 or #pull.auraAnchors > 0) and (bossUnits[unit] or
         unit == "target" or unit == "focus" or unit == "softenemy") then
         local npc, guid = API.NPC(unit)
@@ -6554,6 +8321,9 @@ local function OnAdd(pull, event, rawUnit)
     if not observedUnits[unit] or not API.Hostile(unit) then return end
     local item = pull.add
     local npc, guid = API.NPC(unit)
+    if pull.items.cue1331089 and npc == 270765 and not API.IdleAdd(unit) and not API.ConfirmedDead(unit) then
+        Deep.claw(pull, guid)
+    end
     if pull.items.fireball or event == "NAME_PLATE_UNIT_ADDED" and pull.targetItems then
         Deep.resumeLabel(pull, unit, npc, guid, true)
     end
@@ -6564,6 +8334,7 @@ local function OnAdd(pull, event, rawUnit)
         return
     end
     if not item then
+        if not pull.items.mist then return end
         -- The enemy becomes visible near the end of Beseech. Re-selecting
         -- a surviving add cannot validate another cast.
         if event == "NAME_PLATE_UNIT_ADDED" and npc == 257495 and guid and not pull.seenAdds[guid] then
@@ -6668,6 +8439,8 @@ local function OnMessage(pull, event, raw, sender)
 end
 
 function Context:ClearHyjalCasts(pull)
+    CancelWakeVoice(pull)
+    pull.dreamSource = nil
     if pull.dreamOpener then pull.dreamOpener, pull.dreamPairAt = nil, nil end
     if pull.moonWrath then
         if pull.moonDue then YUI.Monitor:CancelTask(pull, "raid.moon-wrath") end
@@ -6675,6 +8448,12 @@ function Context:ClearHyjalCasts(pull)
     end
     if pull.namedItem then Deep.clearTarget(pull) end
     if pull.wild then
+        local s = pull.wild
+        if s.plateAt then YUI.Monitor:CancelTask(pull, "raid.spirit") end
+        s.plateAt, s.plateUnit, s.plateActor = nil, nil, nil
+        s.yell, s.priorYell, s.knownAt, s.anonAt, s.anonUnit = nil, nil, nil, nil, nil
+        if pull.wild.forms then Timeline:BeastCancel(pull, API.Now()) end
+        if s.chain and s.chain.formDue then Timeline:BeastCancel(pull, API.Now(), nil, nil, s.chain) end
         Deep.cancelWild(pull, API.Now())
     end
     pull.tideAt, pull.tideActor, pull.tidePace, pull.tideSeen, pull.tideUnit = nil, nil, nil, nil, nil
@@ -6693,6 +8472,7 @@ function Context:AttachMechanics(pull, on)
     pull.castNames = {}
     local boss = pull.boss.boss
     Deep.attach(pull, on)
+    Deep.attachCues(pull)
     if boss == 3488 then
         pull.gainSpells, pull.gains = { [1295704]=true, [1295767]=true }, {}
     elseif boss == 3490 then
@@ -6719,6 +8499,24 @@ function Context:AttachMechanics(pull, on)
             elseif boss == 3347 or boss == 3348 then on(pull, "UNIT_MODEL_CHANGED", PhaseEvent)
             elseif boss == 3349 then
                 pull.wild = {}
+                local fixate = Timeline.byID and Timeline.byID[1327369]
+                if fixate and fixate[1] and fixate[1].spec.spiritLead and not pull.recovered then
+                    pull.wild.platePeriod = fixate[1].observedPeriod
+                    pull.wild.plates, pull.wild.plateCount = {}, 0
+                    on(pull, "CHAT_MSG_MONSTER_YELL", Deep.spiritYell)
+                    on(pull, "NAME_PLATE_UNIT_ADDED", Deep.spiritPlate)
+                end
+                local forms = Timeline.linked and Timeline.linked.forms
+                if forms and forms.spec.formCast and forms.spec.formCast > 0 then
+                    pull.wild.forms = forms
+                    local chain = Timeline.byID and Timeline.byID[1269904]
+                    if chain and chain[1] and chain[1].spec.blockCast and not pull.recovered then
+                        pull.wild.chain = chain[1]
+                        Index(pull, chain[1].spec.blockCast)
+                    end
+                    on(pull, "INSTANCE_ENCOUNTER_ENGAGE_UNIT", Deep.beastBinding)
+                    on(pull, "UNIT_FLAGS", Deep.beastBinding, {moduleId=HUD.PRODUCT_ID, traceName="YHUD.Raid", unit="boss1"})
+                end
                 Index(pull, 1269150)
                 for id in pairs(Deep.beast) do Index(pull, id) end
                 on(pull, "UNIT_MODEL_CHANGED", PhaseEvent, {moduleId=HUD.PRODUCT_ID, traceName="YHUD.Raid", unit="boss1"})
@@ -6749,7 +8547,7 @@ function Context:AttachMechanics(pull, on)
                 Index(pull, item.id)
             end
         end
-        if source == "cast" or item.castIDs and source ~= "unavailable" then
+        if not item.raidCue and (source == "cast" or item.castIDs and source ~= "unavailable") then
             local ids = item.castIDs or item.ids or { item.id }
             for _, id in ipairs(ids) do
                 local target = item
@@ -6761,7 +8559,7 @@ function Context:AttachMechanics(pull, on)
             local group = source == "aura" and pull.playerAuras or pull.bossAuras
             if source == "aura" and pull.personalReads then pull.personalReads[item.id] = true end
             group[#group + 1] = { item = item, ids = item.ids or { item.id }, personal = source == "aura" }
-        elseif source == "otherTank" or item.peerAuraIDs then
+        elseif source == "otherTank" or item.peerAuraIDs and not item.raidCue then
             local obs = { item = item, seen = {} }
             pull.peerAuras[#pull.peerAuras + 1] = obs
             if source == "otherTank" then
@@ -6806,7 +8604,7 @@ function Context:AttachMechanics(pull, on)
         end
         for id in pairs(Timeline.byCancel) do Index(pull, id) end
     end
-    if next(pull.casts) then
+    if next(pull.casts) or pull.cueRules then
         -- Ambiguous names cannot select a mechanic. Do not cache event data.
         for id in pairs(pull.casts) do
             local name = API.SpellName(id)
@@ -6826,7 +8624,7 @@ function Context:AttachMechanics(pull, on)
     local sharedIDs = pull.fungusIDs
     pull.sharedAuraID = sharedIDs and #sharedIDs == 1 and sharedIDs[1] or nil
     if sharedIDs or pull.playerSamples or #pull.bossAuras > 0 or #pull.playerAuras > 0 or #pull.peerAuras > 0 or #pull.auraAnchors > 0
-        or boss == 3347 and pull.phaseSpells then
+        or boss == 3347 and pull.phaseSpells or boss == 3485 or boss == 3344 or boss == 3345 or boss == 3488 or boss == 3490 then
         on(pull, "UNIT_AURA", OnAura)
         pull.attaching = true
         OnAura(pull, nil, "player")
@@ -6835,14 +8633,14 @@ function Context:AttachMechanics(pull, on)
         if #pull.bossAuras > 0 or #pull.auraAnchors > 0 then OnAura(pull, nil, "boss1") end
     end
     if boss == 3489 then on(pull, "UNIT_HEALTH", OnHealth) end
-    if pull.items.mist then
+    if pull.items.mist or pull.items.cue1331089 then
         pull.seenAdds, pull.addOrder = {}, {}
         on(pull, "NAME_PLATE_UNIT_ADDED", OnAdd)
     end
     if pull.add then
         on(pull, "NAME_PLATE_UNIT_ADDED", OnAdd)
         on(pull, "PLAYER_TARGET_CHANGED", OnAdd)
-    elseif pull.targetItems and boss ~= 3486 and boss ~= 3491 then
+    elseif pull.targetItems and boss ~= 3486 and boss ~= 3491 and not pull.items.cue1331089 then
         -- 已有小怪、图腾和寒嚎的姓名板入口各自处理，不覆盖原事件。
         on(pull, "NAME_PLATE_UNIT_ADDED", Deep.plateLabel)
     end

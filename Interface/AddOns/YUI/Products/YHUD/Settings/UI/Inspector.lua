@@ -287,15 +287,13 @@ function DesignerUI:EnsureUI()
     dimmer = GUI2:CreateFrame(UIParent, {
         name = "YUI_YHUD_DesignerDimmer",
         allPoints = true,
-        strata = "LOW",
+        -- 覆盖日常界面，低于网格、法术警报、监控投影和设计工具。
+        strata = "DIALOG",
         level = 100,
         mouse = false,
         hidden = true,
     })
-    local shade = GUI2:CreateTexture(dimmer, nil, "BACKGROUND")
-    GUI2:SetTexturePaintKey(shade, "color.overlay.shadow")
-    shade:SetAllPoints(dimmer)
-    dimmer.shade = shade
+    dimmer.shade = self:CreateFocusShade(dimmer)
     if dimmer.EnableKeyboard then dimmer:EnableKeyboard(true) end
     if dimmer.SetPropagateKeyboardInput then
         dimmer:SetPropagateKeyboardInput(true)

@@ -474,6 +474,19 @@ function Keybinds:GetBindingText(buttonKey, db)
     return stored and FormatBindingText(stored) or nil
 end
 
+-- 缺货或关闭时，设置预览仍可读取固定槽位的原生快捷键，不创建按钮或恢复绑定。
+function Keybinds:GetConsumablePreviewBindingText(slot)
+    local buttonKey = self:GetButtonKey("consumables", slot)
+    local factory = YAB.SecureFactory
+    if Client.id == "forever" and factory and factory.FrameName and not self:FindButton(buttonKey) then
+        local name = factory:FrameName("ItemBar", "consumables", slot)
+        self.scratchKeys = self.scratchKeys or {}
+        local key = GetBindingKeys("CLICK " .. name .. ":Keybind", self.scratchKeys)[1]
+        if key then return FormatBindingText(key) end
+    end
+    return self:GetBindingText(buttonKey)
+end
+
 function Keybinds:FormatBindingText(text)
     return FormatBindingText(text)
 end

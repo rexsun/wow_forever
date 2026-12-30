@@ -39,14 +39,15 @@ local DEFAULT_DB = {
     browseResultsMoneyFontSizeEnabled = false,
     browseResultsFontSize = 16,
     tagFont = DEFAULT_ITEM_FONT,
+    tagFontSize = 12,
     quantityFont = DEFAULT_ITEM_FONT,
     quantityFontSize = 11,
 }
 
 local ITEM_BUTTON_SIZE, ITEM_SPACING = 36, 4
-local function ClampQuantityFontSize(value)
-    value = tonumber(value) or 11
-    if value ~= value then value = 11 end
+local function ClampItemFontSize(value, default)
+    value = tonumber(value) or default
+    if value ~= value then value = default end
     return math.max(8, math.min(18, math.floor(value + 0.5)))
 end
 
@@ -88,7 +89,8 @@ function DB:Get()
     profile.AuctionHelper.browseResultsFontSize = ClampBrowseResultsFontSize(profile.AuctionHelper.browseResultsFontSize)
     profile.AuctionHelper.browseResultsFontSizeEnabled = profile.AuctionHelper.browseResultsFontSizeEnabled == true
     profile.AuctionHelper.browseResultsMoneyFontSizeEnabled = profile.AuctionHelper.browseResultsMoneyFontSizeEnabled == true
-    profile.AuctionHelper.quantityFontSize = ClampQuantityFontSize(profile.AuctionHelper.quantityFontSize)
+    profile.AuctionHelper.quantityFontSize = ClampItemFontSize(profile.AuctionHelper.quantityFontSize, 11)
+    profile.AuctionHelper.tagFontSize = ClampItemFontSize(profile.AuctionHelper.tagFontSize, 12)
     profile.AuctionHelper.recipeTrackingEnabled = profile.AuctionHelper.recipeTrackingEnabled ~= false
     profile.AuctionHelper.recipeHighestOnly = profile.AuctionHelper.recipeHighestOnly == true
     if type(profile.AuctionHelper.tagFont) ~= "string" or profile.AuctionHelper.tagFont == "" or profile.AuctionHelper.tagFont == "default" then profile.AuctionHelper.tagFont = DEFAULT_ITEM_FONT end
@@ -121,6 +123,32 @@ end
 local function ApplyQuantityFont(text, db)
     db = db or DB:Get()
     return ApplyItemFont(text, db.quantityFont, db.quantityFontSize)
+end
+
+-- 购物栏和编辑器共用。保留原文，字号或字体变化时才能恢复被省略的部分。
+local function ApplyTagFont(text, db, source)
+    source = source or text.yuiAuctionTagSource or ""
+    local changed = ApplyItemFont(text, db.tagFont, db.tagFontSize)
+    if not changed and text.yuiAuctionTagSource == source then return end
+    text.yuiAuctionTagSource = source
+    local label = source
+    if #label > 6 and ns.Locale and ns.Locale.Current and ns.Locale:Current() == "enUS"
+        and not label:find("[\128-\255]") then
+        label = label:sub(1, 6)
+    end
+    text:SetText(label)
+    text:SetScale(1)
+    local width = text:GetStringWidth()
+    -- 最低等效字号为 8。按 UTF-8 字符回退，避免把多字节字符截断。
+    local limit = ITEM_BUTTON_SIZE * db.tagFontSize / 8
+    while width > limit and #label > 0 do
+        local cut = #label
+        while cut > 1 and label:byte(cut) >= 128 and label:byte(cut) < 192 do cut = cut - 1 end
+        label = label:sub(1, cut - 1)
+        text:SetText(label .. "…")
+        width = text:GetStringWidth()
+    end
+    if width > ITEM_BUTTON_SIZE then text:SetScale(math.max(8 / db.tagFontSize, ITEM_BUTTON_SIZE / width)) end
 end
 
 local function FitQuantityText(text)
@@ -585,6 +613,7 @@ local function CreateEditorConfig(onChanged, ownerFrame)
             return DB:Get()
         end,
         getDefaultName = GetDefaultProfileName,
+        applyTagFont = ApplyTagFont,
         onChanged = onChanged,
         ownerFrame = ownerFrame,
     }
@@ -918,6 +947,10 @@ local function CreateUI()
     local tabWidget
     local selectedTabIndex = 1
     local shoppingFaction
+    local picks = FOREVER_CATALOG and ns.AuctionHelperPicks
+    local header, editorConfig
+    local countUpdateHandle, skillHandle, levelHandle
+    local pool = picks and { items = {}, titles = {}, frames = {}, tabs = {}, counts = {}, requested = {} }
     
     local db = DB:Get()
     local appearance = ns.AuctionHelperAppearance
@@ -1197,9 +1230,12 @@ local function CreateUI()
     local function RefreshItemFonts()
         local current = DB:Get()
         for _, button in ipairs(allItemButtons) do
-            if button.tagText then ApplyItemFont(button.tagText, current.tagFont, 12) end
+            if button.tagText then ApplyTagFont(button.tagText, current) end
             ApplyQuantityFont(button.count, current)
             FitQuantityText(button.count)
+        end
+        if ns.AuctionHelperEditor and ns.AuctionHelperEditor.RefreshTagFonts then
+            ns.AuctionHelperEditor:RefreshTagFonts(current)
         end
         if f.recipeTracker then f.recipeTracker:Schedule() end
     end
@@ -1209,7 +1245,7 @@ local function CreateUI()
     local function SetTagTextVisibility(show)
         for _, btn in ipairs(allItemButtons) do
             if btn.tagText then
-                if show then
+                if show and btn.hasTag then
                     btn.tagText:Show()
                 else
                     btn.tagText:Hide()
@@ -1219,11 +1255,15 @@ local function CreateUI()
     end
 
     local editor = ns.AuctionHelperEditor
+    editorConfig = CreateEditorConfig(function() f:RefreshShoppingProfile() end, f)
+    if picks then
+        editorConfig.onQuickAdded = function()
+            if editor.RefreshSettings then editor:RefreshSettings() end
+            pool.profile, pool.catalog = GetActiveShoppingProfile()
+            if header.view == "custom" then RebuildTabs(selectedTabIndex) end
+        end
+    end
     if editor and editor.CreateSettingsSection then
-        local editorConfig = CreateEditorConfig(function()
-            selectedTabIndex = 1
-            RebuildTabContents()
-        end, f)
         editorConfig.styleLabel = RegisterSettingLabel
         yPos = editor:CreateSettingsSection(
             settingsContent,
@@ -1326,24 +1366,23 @@ local function CreateUI()
         end
         dropdown:SetPoint("TOPRIGHT", settingsContent, "TOPRIGHT", -14, yPos + 4)
         yPos = yPos - 35
+        if TOOLBOX_MANAGED and GUI2.FontStyle and GUI2.Form.CreateFontStyle then return end
+        local sizeKey = dbKey .. "Size"
+        local slider = GUI2:CreateSlider(settingsContent, {
+            label = L[labelKey .. "_size"], value = db[sizeKey],
+            min = 8, max = 18, step = 1, width = 272, inputWidth = 36,
+            labelWidth = 140, inline = true,
+            onChange = function(_, value)
+                db[sizeKey] = ClampItemFontSize(value, DEFAULT_DB[sizeKey])
+                RefreshItemFonts()
+            end,
+        })
+        slider:SetPoint("TOPLEFT", 14, yPos)
+        StyleSettingsControl(slider)
+        yPos = yPos - 35
     end
     AddFontSetting("settings.tag_font", "tagFont")
     AddFontSetting("settings.quantity_font", "quantityFont")
-    if not (TOOLBOX_MANAGED and GUI2.FontStyle and GUI2.Form.CreateFontStyle) then
-    local quantitySlider = GUI2:CreateSlider(settingsContent, {
-        label = L["settings.quantity_font_size"], value = db.quantityFontSize,
-        min = 8, max = 18, step = 1, width = 272, inputWidth = 36,
-        labelWidth = 140, inline = true,
-        onChange = function(_, value)
-            db.quantityFontSize = ClampQuantityFontSize(value)
-            RefreshItemFonts()
-        end,
-    })
-    quantitySlider:SetPoint("TOPLEFT", 14, yPos)
-    StyleSettingsControl(quantitySlider)
-    yPos = yPos - 35
-
-    end
 
     local browseFontSizeSlider
     local browseMoneyFontSizeSwitch
@@ -1578,14 +1617,123 @@ local function CreateUI()
     local scrollFrame = GUI2:CreateScrollFrame(f)
     scrollFrame:SetPoint("TOPLEFT", contentInset, -65) -- Shift down for Tabs
     scrollFrame:SetPoint("BOTTOMRIGHT", -(contentInset + scrollBarReservedWidth), contentInset)
-    
-    -- Cache item buttons to update counts
-    -- initialized at top
-    -- allItemButtons = {}
-    -- tabContentFrames = {} 
+
+    if picks then
+        header = picks:CreateHeader(f, editorConfig, function(index)
+            if header.trading then
+                pool.returnTab = selectedTabIndex
+                pool.returnScroll = scrollFrame:GetVerticalScroll()
+            end
+            RebuildTabs(index)
+        end, CreateAuctionText, L, helperWidth - 2 * (contentInset + itemGridInset), contentInset + itemGridInset,
+            function() return optionalSkin end)
+        header:Field(styleDropdown)
+        header:Field(themeDropdown)
+        tabContainer:SetPoint("TOPLEFT", contentInset + itemGridInset, -89)
+    end
+
+    local function ShowShoppingTooltip(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetItemByID(self.primaryID)
+        GameTooltip:AddLine(OWNED_LABEL .. " " .. (self.ownedCount or 0), 1, 1, 1)
+        if header and not header.customID then
+            local r, g, b = GUI2:GetColor("color.text.accent")
+            GameTooltip:AddLine(L["forever.quick.hint"], r, g, b)
+        end
+        search:AddTooltip(self, GameTooltip)
+        local bags = ns.YBags
+        if bags and type(bags.AppendInventoryTooltip) == "function" then
+            bags:AppendInventoryTooltip(GameTooltip, self.primaryID, ShowShoppingTooltip)
+        end
+        GameTooltip:Show()
+    end
+    local function EnterItem(self)
+        GUI2:SetBorderColor(self, "color.border.accent")
+        ShowShoppingTooltip(self)
+    end
+    local function LeaveItem(self)
+        GUI2:SetBorderColor(self, "color.border.default")
+        YUI.HideGameTooltip()
+    end
+    local function SearchItem(self, mouseButton)
+        if header and mouseButton == "RightButton" then
+            if not header.customID and editor and editor.QuickAdd then
+                search:Cancel()
+                YUI.HideGameTooltip()
+                editor:QuickAdd(editorConfig, { ids = { self.primaryID }, tagKey = self.tagKey })
+            end
+            return
+        end
+        if header and f.recipeTracker then f.recipeTracker:ClearSearch() end
+        search:Start(self)
+    end
+
+    local function BindItem(container, item, x, y, current)
+        local ids = item.ids or item.id
+        if type(ids) ~= "table" then ids = { ids } end
+        local primaryID, index = ids[1], #allItemButtons + 1
+        local btn = pool and pool.items[index]
+        if not pool or not pool.requested[primaryID] then
+            if pool then pool.requested[primaryID] = true end
+            C_Item.RequestLoadItemDataByID(primaryID)
+        end
+        if not btn then
+            btn = GUI2:CreateButtonFrame(container, { template = "BackdropTemplate" })
+            btn:SetSize(itemButtonSize, itemButtonSize)
+            GUI2:CreateBorder(btn, 0, 0, 0, 1)
+            local icon = GUI2:CreateTexture(btn, { layer = "ARTWORK" })
+            icon:SetAllPoints()
+            icon:SetTexture(GetItemIcon(primaryID))
+            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            btn.icon = icon
+            if GUI2.InitTextureCorners then GUI2:InitTextureCorners(btn, icon, nil, "menuIcon") end
+            local count = GUI2:CreateText(btn, "", 11)
+            ApplyQuantityFont(count, current)
+            count:SetPoint("BOTTOMRIGHT", -1, 1)
+            count:SetJustifyH("RIGHT")
+            btn.count = count
+            btn:SetScript("OnEnter", EnterItem)
+            btn:SetScript("OnLeave", LeaveItem)
+            if header then btn:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+            btn:SetScript("OnClick", SearchItem)
+            if pool then pool.items[index] = btn end
+        else
+            btn:SetParent(container)
+            btn:ClearAllPoints()
+            btn.icon:SetTexture(GetItemIcon(primaryID))
+            GUI2:SetBorderColor(btn, "color.border.default")
+        end
+        btn:SetPoint("TOPLEFT", x, -y)
+        btn.itemIDs, btn.primaryID, btn.ownedCount = ids, primaryID, nil
+        btn.tagKey = item.tagKey
+        allItemButtons[index] = btn
+        btn.hasTag = item.tagKey ~= nil or (item.tag ~= nil and item.tag ~= "")
+        if btn.hasTag then
+            local english = ns.Locale and ns.Locale.Current and ns.Locale:Current() == "enUS"
+            local label = item.tag or L[english and item.enUSShortTagKey or item.tagKey]
+            local tag = btn.tagText
+            if not tag then
+                tag = GUI2:CreateText(btn, "", 12)
+                tag.gui2ColorKey = nil
+                tag:SetFont(GUI2.Fonts.normal, 12, "OUTLINE")
+                tag:SetPoint("TOP", 0, -2)
+                tag:SetJustifyH("CENTER")
+                if tag.SetWordWrap then tag:SetWordWrap(false) end
+                tag:SetShadowOffset(1, -1)
+                tag:SetTextColor(1, 0.82, 0)
+                btn.tagText = tag
+            end
+            ApplyTagFont(tag, current, label)
+            if not current.showTagText then tag:Hide() elseif pool then tag:Show() end
+        elseif btn.tagText then
+            btn.tagText:Hide()
+        end
+        if pool then btn:Show() end
+    end
 
     CreateTabContent = function(tabIndex, tabData)
-        local container = GUI2:CreateFrame(scrollFrame)
+        local container = pool and pool.frames[tabIndex] or GUI2:CreateFrame(scrollFrame)
+        if pool then pool.frames[tabIndex] = container end
         container:SetWidth(contentWidth)
         
         local yOffset = 5
@@ -1614,11 +1762,23 @@ local function CreateUI()
         end
 
         for _, cat in ipairs(sourceData) do
-            local catTitle = CreateAuctionText(
-                container,
-                ResolveEntryText(cat, "name", "nameKey"),
-                14
-            )
+            if pool then pool.titleCount = pool.titleCount + 1 end
+            local catTitle = pool and pool.titles[pool.titleCount]
+            local label = ResolveEntryText(cat, "name", "nameKey")
+            if catTitle then
+                catTitle:SetParent(container)
+                catTitle:ClearAllPoints()
+                catTitle:SetText(label)
+                catTitle:Show()
+                if catTitle.bg then
+                    catTitle.bg:SetParent(container)
+                    catTitle.bg:ClearAllPoints()
+                    catTitle.bg:Hide()
+                end
+            else
+                catTitle = CreateAuctionText(container, label, 14)
+                if pool then pool.titles[pool.titleCount] = catTitle end
+            end
             catTitle.gui2ColorKey = nil
             catTitle:SetTextColor(1, 1, 1)
             
@@ -1627,7 +1787,8 @@ local function CreateUI()
                 catTitle:SetWidth(itemGridWidth)
                 catTitle:SetJustifyH("CENTER")
                 
-                local titleBg = GUI2:CreateTexture(container, { layer = "BACKGROUND" })
+                local titleBg = catTitle.bg or GUI2:CreateTexture(container, { layer = "BACKGROUND" })
+                if pool then titleBg:Show() end
                 titleBg:SetPoint("TOP", catTitle, "TOP", 0, 4)
                 titleBg:SetPoint("BOTTOM", catTitle, "BOTTOM", 0, -4)
                 titleBg:SetPoint("LEFT", categoryEdgeInset, 0)
@@ -1641,8 +1802,10 @@ local function CreateUI()
                     titleBg:SetColorTexture(0.2, 0.4, 0.8, 0.8)
                 end
                 catTitle.bg = titleBg
+                if header then header.canvas:Label(catTitle, "white") end
             else
                 catTitle:SetPoint("TOPLEFT", xOffset_1st, -yOffset)
+                if pool then catTitle:SetJustifyH("LEFT") end
             end
             
             yOffset = yOffset + 24
@@ -1650,90 +1813,7 @@ local function CreateUI()
             for _, row in ipairs(cat.rows) do
                 local xOffset = xOffset_1st
                 for _, item in ipairs(GetVisibleShoppingRow(row, shoppingFaction)) do
-                    local itemIDs = item.ids or item.id
-                    if type(itemIDs) ~= "table" then itemIDs = {itemIDs} end
-                    local primaryID = itemIDs[1]
-    
-                    C_Item.RequestLoadItemDataByID(primaryID)
-    
-                    local btn = GUI2:CreateButtonFrame(container, { template = "BackdropTemplate" })
-                    btn:SetSize(buttonSize, buttonSize)
-                    btn:SetPoint("TOPLEFT", xOffset, -yOffset)
-                    
-                    GUI2:CreateBorder(btn, 0, 0, 0, 1)
-                    
-                    local icon = GUI2:CreateTexture(btn, { layer = "ARTWORK" })
-                    icon:SetAllPoints()
-                    local texture = GetItemIcon(primaryID)
-                    icon:SetTexture(texture)
-                    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-                    btn.icon = icon
-                    if GUI2.InitTextureCorners then GUI2:InitTextureCorners(btn, icon, nil, "menuIcon") end
-                    
-                    if item.tag or item.tagKey then
-                        local tagKey = item.tagKey
-                        if item.enUSShortTagKey and ns.Locale and ns.Locale.Current and ns.Locale:Current() == "enUS" then
-                            tagKey = item.enUSShortTagKey
-                        end
-
-                        local tagText = item.tag or L[tagKey]
-                        if ns.Locale and ns.Locale.Current and ns.Locale:Current() == "enUS" and type(tagText) == "string" and tagText:len() > 6 then
-                            tagText = tagText:sub(1, 6)
-                        end
-
-                        local tag = GUI2:CreateText(btn, tagText, 12)
-                        tag.gui2ColorKey = nil
-                        tag:SetFont(GUI2.Fonts.normal, 12, "OUTLINE")
-                        ApplyItemFont(tag, db.tagFont, 12)
-                        tag:SetPoint("TOP", 0, -2)
-                        tag:SetJustifyH("CENTER")
-                        if tag.SetWordWrap then
-                            tag:SetWordWrap(false)
-                        end
-                        tag:SetShadowOffset(1, -1)
-                        tag:SetTextColor(1, 0.82, 0)
-                        btn.tagText = tag
-                        
-                        -- Apply Tag Text Visibility
-                        if not db.showTagText then
-                            tag:Hide()
-                        end
-                    end
-                    
-                    local count = GUI2:CreateText(btn, "", 11)
-                    ApplyQuantityFont(count, db)
-                    count:SetPoint("BOTTOMRIGHT", -1, 1)
-                    count:SetJustifyH("RIGHT")
-                    btn.count = count
-                    
-                    btn.itemIDs = itemIDs
-                    btn.primaryID = primaryID
-                    table.insert(allItemButtons, btn)
-                    
-                    local function ShowShoppingTooltip(self)
-                        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                        GameTooltip:SetItemByID(self.primaryID)
-                        GameTooltip:AddLine(OWNED_LABEL .. " " .. (self.ownedCount or 0), 1, 1, 1)
-                        search:AddTooltip(self, GameTooltip)
-                        local bags = ns.YBags
-                        if bags and type(bags.AppendInventoryTooltip) == "function" then
-                            bags:AppendInventoryTooltip(GameTooltip, self.primaryID, ShowShoppingTooltip)
-                        end
-                        GameTooltip:Show()
-                    end
-                    btn:SetScript("OnEnter", function(self)
-                        GUI2:SetBorderColor(self, "color.border.accent")
-                        ShowShoppingTooltip(self)
-                    end)
-                    
-                    btn:SetScript("OnLeave", function(self)
-                        GUI2:SetBorderColor(self, "color.border.default")
-                        YUI.HideGameTooltip()
-                    end)
-                    
-                    btn:SetScript("OnClick", function(self)
-                        search:Start(self)
-                    end)
+                    BindItem(container, item, xOffset, yOffset, db)
                     
                     xOffset = xOffset + buttonSize + spacing
                 end
@@ -1756,6 +1836,7 @@ local function CreateUI()
             if selected then
                 content:Show()
                 scrollFrame:SetScrollChild(content)
+                if header then scrollFrame:SetVerticalScroll(0) end
                 local contentHeight = content:GetHeight()
                 local scrollHeight = scrollFrame:GetHeight()
                 local scrollBar = scrollFrame.ScrollBar
@@ -1788,29 +1869,74 @@ local function CreateUI()
         end
     end
 
-    RebuildTabs = function(preferredIndex)
+    RebuildTabs = function(preferredIndex, profileChanged, skipCounts)
         search:Cancel()
+        if pool then
+            if f.recipeTracker then f.recipeTracker:ClearSearch() end
+            for _, button in ipairs(allItemButtons) do
+                if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(button) then YUI.HideGameTooltip() end
+                button:Hide()
+                button.itemIDs = nil
+            end
+            for i = 1, pool.titleCount or 0 do
+                local titleText = pool.titles[i]
+                titleText:Hide()
+                if titleText.bg then titleText.bg:Hide() end
+            end
+            pool.titleCount = 0
+        end
         for _, frame in ipairs(tabContentFrames) do
             frame:Hide()
-            frame:SetParent(nil)
+            if not pool then frame:SetParent(nil) end
         end
         if tabWidget then
             tabWidget:Hide()
-            tabWidget:SetParent(nil)
+            if not pool then tabWidget:SetParent(nil) end
             tabWidget = nil
         end
         wipe(tabContentFrames)
         wipe(allItemButtons)
 
-        local profile = GetActiveShoppingProfile()
-        local sourceTabs = profile and profile.tabs or TABS
-        shoppingFaction = GetShoppingFaction()
+        local sourceTabs, showTabs
+        if header then
+            if not header.context then header:ReadPlayer(GetShoppingFaction()) end
+            shoppingFaction = header.context.faction
+            if not pool.catalog or profileChanged or header.db ~= DB:Get() then
+                pool.profile, pool.catalog = GetActiveShoppingProfile()
+            end
+            sourceTabs, showTabs = header:Resolve(pool.profile, pool.catalog, profileChanged)
+            tabContainer:SetShown(showTabs)
+            scrollFrame:SetPoint("TOPLEFT", contentInset, showTabs and -119 or -88)
+            scrollFrame:SetShown(#sourceTabs > 0)
+            if header.trading then
+                if not search.trade then
+                    search.trade = ns.AuctionHelperTrade:Create(f, search, header, CreateAuctionText, L)
+                end
+                if f:IsVisible() and countUpdateHandle then search.trade:Show() end
+            elseif search.trade then
+                search.trade:Hide()
+                if pool.returnTab and not profileChanged and not preferredIndex then
+                    preferredIndex = pool.returnTab
+                else
+                    pool.returnScroll = nil
+                end
+                pool.returnTab = nil
+            end
+            if #sourceTabs == 0 then return end
+        else
+            local profile = GetActiveShoppingProfile()
+            sourceTabs = profile and profile.tabs or TABS
+            shoppingFaction = GetShoppingFaction()
+            showTabs = true
+        end
         local tabItems = {}
         for tabIndex, tabData in ipairs(sourceTabs) do
-            tabItems[tabIndex] = {
-                text = BuildTabLabel(tabData),
-                value = tabIndex,
-            }
+            if showTabs then
+                tabItems[tabIndex] = {
+                    text = BuildTabLabel(tabData),
+                    value = tabIndex,
+                }
+            end
 
             local content = CreateTabContent(tabIndex, tabData)
             content:Hide()
@@ -1818,49 +1944,72 @@ local function CreateUI()
         end
 
         selectedTabIndex = math.max(1, math.min(preferredIndex or 1, #tabItems))
+        if not showTabs then
+            SelectTab(selectedTabIndex)
+            if pool.returnScroll then scrollFrame:SetVerticalScroll(pool.returnScroll); pool.returnScroll = nil end
+            if UpdateCounts and not skipCounts then UpdateCounts(true) end
+            return
+        end
         local accent = optionalSkin and optionalSkin.accent
         local compactForeverTabs = FOREVER_CATALOG and #tabItems == 5
-        tabWidget = GUI2.Form:CreateUnderlineTabs(tabContainer, {
-            width = itemGridWidth,
-            height = 24,
-            items = tabItems,
-            value = selectedTabIndex,
-            overflow = "scroll",
-            contentAlignment = (#tabItems <= 4 or compactForeverTabs) and "CENTER" or "LEFT",
-            gap = 4,
-            itemPaddingX = compactForeverTabs and 3 or 8,
-            minItemWidth = 54,
-            indicatorOffsetY = -2,
-            indicatorHeight = 3,
-            indicatorColor = accent,
-            selectedColor = accent,
-            hoverColor = accent,
-            arrowColor = { 0.78, 0.78, 0.78, 1 },
-            arrowHoverColor = accent,
-            arrowDisabledColor = { 0.35, 0.35, 0.35, 1 },
-            onChange = function(_, value)
-                SelectTab(value)
-            end,
-        })
-        tabWidget:SetPoint("LEFT", tabContainer, "LEFT", 0, 0)
+        local kind = compactForeverTabs and "compact" or #tabItems <= 4 and "center" or "overflow"
+        tabWidget = pool and pool.tabs[kind]
+        if tabWidget then
+            tabWidget:SetItems(tabItems, selectedTabIndex)
+            tabWidget:Show()
+        else
+            tabWidget = GUI2.Form:CreateUnderlineTabs(tabContainer, {
+                width = itemGridWidth,
+                height = 24,
+                items = tabItems,
+                value = selectedTabIndex,
+                overflow = "scroll",
+                contentAlignment = (#tabItems <= 4 or compactForeverTabs) and "CENTER" or "LEFT",
+                gap = 4,
+                itemPaddingX = compactForeverTabs and 3 or 8,
+                minItemWidth = 54,
+                showBaseline = header ~= nil,
+                indicatorOffsetY = -2,
+                indicatorHeight = 3,
+                indicatorColor = accent,
+                selectedColor = accent,
+                hoverColor = accent,
+                arrowColor = { 0.78, 0.78, 0.78, 1 },
+                arrowHoverColor = accent,
+                arrowDisabledColor = { 0.35, 0.35, 0.35, 1 },
+                onChange = function(_, value)
+                    SelectTab(value)
+                end,
+            })
+            tabWidget:SetPoint("LEFT", tabContainer, "LEFT", 0, 0)
+            if pool then pool.tabs[kind] = tabWidget end
+        end
         for _, button in ipairs(tabWidget.buttons) do
             ApplyOptionalFont(button.text, optionalSkin)
         end
         tabWidget:Relayout()
         SelectTab(selectedTabIndex)
-        if UpdateCounts then UpdateCounts() end
+        if pool and pool.returnScroll then scrollFrame:SetVerticalScroll(pool.returnScroll); pool.returnScroll = nil end
+        if UpdateCounts and not skipCounts then UpdateCounts(true) end
     end
 
     RebuildTabs(1)
     
-    UpdateCounts = function()
+    UpdateCounts = function(reuse)
         if not auctionHelperFeatureActive or not DB:IsEnabled() or not f:IsVisible() then return end
 
         local current = DB:Get()
+        local cache = pool and pool.counts
+        if cache and not reuse then wipe(cache) end
         for _, btn in ipairs(allItemButtons) do
             local total = 0
             for _, id in ipairs(btn.itemIDs) do
-                total = total + GetItemCount(id, true)
+                local count = cache and cache[id]
+                if not count then
+                    count = GetItemCount(id, true)
+                    if cache then cache[id] = count end
+                end
+                total = total + count
             end
             
             if btn.ownedCount ~= total then
@@ -1886,11 +2035,17 @@ local function CreateUI()
     end
 
     function f:UpdateCounts()
+        if header and header.trading and search.trade then
+            wipe(pool.counts)
+            if countUpdateHandle then search.trade:BagsChanged() end
+            return
+        end
         UpdateCounts()
     end
     function f:RefreshShoppingProfile()
         selectedTabIndex = 1
-        RebuildTabs(1)
+        if pool then wipe(pool.counts); wipe(pool.requested) end
+        RebuildTabs(1, true)
     end
     ns.AuctionHelperRefreshShoppingProfile = function()
         if ns.AuctionHelperFrame and ns.AuctionHelperFrame.RefreshShoppingProfile then
@@ -1911,6 +2066,10 @@ local function CreateUI()
             fontString.yuiAuctionFontShadow = nil
         end
         for _, label in ipairs(settingsLabels) do StyleSettingLabel(label) end
+        if header then header:RefreshControls() end
+        if header and (header:ReadPlayer(GetShoppingFaction()) or header.db ~= DB:Get()) then
+            RebuildTabs(1, false, true)
+        end
         if tabWidget then
             for _, button in ipairs(tabWidget.buttons) do
                 ApplyOptionalFont(button.text, optionalSkin)
@@ -1923,7 +2082,7 @@ local function CreateUI()
                     or previousAccent[3] ~= accent[3]
                     or previousAccent[4] ~= accent[4]
             end
-            if previousSource ~= optionalSkin.source or accentChanged or shoppingFaction ~= GetShoppingFaction() then
+            if not header and (previousSource ~= optionalSkin.source or accentChanged or shoppingFaction ~= GetShoppingFaction()) then
                 RebuildTabs(selectedTabIndex)
             else
                 tabWidget:RefreshTheme()
@@ -1933,14 +2092,32 @@ local function CreateUI()
         RefreshItemFonts()
     end
 
-    local countUpdateHandle
+    local function RefreshPlayer(event, level)
+        if not countUpdateHandle or not f:IsVisible() then return end
+        if event ~= "PLAYER_LEVEL_UP" then level = nil end
+        if not header:ReadPlayer(GetShoppingFaction(), level) then return end
+        if header.trading then
+            if level then search.trade:Refresh() end
+        elseif header.view ~= "custom" then
+            RebuildTabs(1)
+        end
+    end
     function f:StartCountUpdates()
         if countUpdateHandle or not auctionHelperFeatureActive or not DB:IsEnabled() or not self:IsVisible() then return end
         -- 聚合背包变化；关闭拍卖行或收起助手后不再统计。
         countUpdateHandle = YUI.Event:On("BAG_UPDATE_DELAYED", "UpdateCounts", self)
-        UpdateCounts()
+        if header then
+            skillHandle = YUI.Event:On("SKILL_LINES_CHANGED", RefreshPlayer, self)
+            levelHandle = YUI.Event:On("PLAYER_LEVEL_UP", RefreshPlayer, self)
+        end
+        if header and header.trading then search.trade:Show() else UpdateCounts() end
     end
     function f:StopCountUpdates()
+        if search.trade then search.trade:Hide(true) end
+        if header and editor and editor.CancelQuickAdd then editor:CancelQuickAdd() end
+        if skillHandle then YUI.Event:Off(skillHandle); skillHandle = nil end
+        if levelHandle then YUI.Event:Off(levelHandle); levelHandle = nil end
+        if pool then wipe(pool.counts); wipe(pool.requested) end
         if countUpdateHandle then
             YUI.Event:Off(countUpdateHandle)
             countUpdateHandle = nil
@@ -2056,6 +2233,7 @@ local function CreateUI()
     if hasRecipeTracking then
         f.recipeTracker = recipeTracker:Create({
             helper = f,
+            shoppingSearch = header and search,
             settings = settingsFrame,
             settingsButton = settingsBtn,
             auctionHouse = parent,
@@ -2142,11 +2320,15 @@ if TOOLBOX_MANAGED and GUI2.FontStyle and GUI2.FontStyle.RegisterConfig then
         get=function() local profile=GetProfile();return profile and profile.AuctionHelper,profile end,
         refresh=function(db)
             local frame=ns.AuctionHelperFrame
-            if frame and frame.RefreshFontStyle then frame:RefreshFontStyle() end
+            if frame and frame.RefreshFontStyle then
+                frame:RefreshFontStyle()
+            elseif ns.AuctionHelperEditor and ns.AuctionHelperEditor.RefreshTagFonts then
+                ns.AuctionHelperEditor:RefreshTagFonts()
+            end
             if db.browseResultsFontSizeEnabled then InstallBrowseResultsFontHooks();ScheduleBrowseResultsFontRefresh() end
         end,
         targets={
-            {id="tagFont",label=function() return L["settings.tag_font"] end,fields={font="tagFont"},defaults=DEFAULT_DB,fontPath=ResolveItemFont},
+            {id="tagFont",label=function() return L["settings.tag_font"] end,fields={font="tagFont",size="tagFontSize"},defaults=DEFAULT_DB,fontPath=ResolveItemFont,minSize=8,maxSize=18},
             {id="quantityFont",label=function() return L["settings.quantity_font"] end,fields={font="quantityFont",size="quantityFontSize"},defaults=DEFAULT_DB,fontPath=ResolveItemFont,minSize=8,maxSize=18},
             {id="browse",label=function() return L["settings.browse_results_font_size"] end,fields={size="browseResultsFontSize"},defaults=DEFAULT_DB,minSize=BROWSE_RESULTS_FONT_SIZE_MIN,maxSize=BROWSE_RESULTS_FONT_SIZE_MAX},
         },

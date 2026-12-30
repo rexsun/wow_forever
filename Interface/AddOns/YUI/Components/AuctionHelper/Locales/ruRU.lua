@@ -261,6 +261,7 @@ YUI.Locale:Register("AuctionHelper", "ruRU", {
     ["tracker.sources"] = "Отслеживаемые рецепты:",
     ["tracker.none_selected"] = "Рецепты не выбраны",
     ["settings.tag_font"] = "Шрифт метки",
+    ["settings.tag_font_size"] = "Размер метки",
     ["settings.quantity_font"] = "Шрифт количества",
     ["settings.quantity_font_size"] = "Размер количества",
 })

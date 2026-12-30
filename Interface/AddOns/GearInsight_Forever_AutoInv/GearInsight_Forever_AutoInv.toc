@@ -1,0 +1,14 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - Auto Whisper Group
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 密语自动组队
+## Notes: GearInsight Forever: unified whisper auto-invite (5-man / raid / world, scope & role caps, hardware-lock fallback queue, dual-name retry) + channel keyword LFG radar with one-click whisper apply & floating status bar
+## Notes-zhCN: GearInsight 无限版「密语自动组队」：通用密语自动拉人（5人本/团本/野外、权限范围、职责缺口防拉爆、名姓双写法重邀、待拉队列兜底）+ 求组频道关键词雷达（弹窗一键密语/附装备申请 + 自动接邀请）+ 团本联动与迷你悬浮条
+## Author: GearInsight
+## Version: 1.15.16
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Letter_15
+
+AutoInvCore.lua
+AutoInvRadar.lua
+AutoInvUI.lua

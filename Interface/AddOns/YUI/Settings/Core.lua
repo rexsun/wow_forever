@@ -492,7 +492,8 @@ function S:CreateTextureSelector(parent, config)
     local originalSet = config.set
     config.set = function(val)
         if originalSet then originalSet(val) end
-        UpdatePreview(val)
+        -- 设置页可能在忙碌时同步退回旧值，小样应跟随最终选中项。
+        UpdatePreview(dropdown:GetValue())
     end
 
     if dropdown.SetValue then

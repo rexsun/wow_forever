@@ -21,6 +21,7 @@ local POSITIONS = {
     BOTTOM = { "TOP", 0, -12 },
     BOTTOMLEFT = { "TOPRIGHT", -12, -12 },
 }
+local worldCursorClearance = 48
 local records = setmetatable({}, { __mode = "k" })
 local State = {
     enabled = false,
@@ -80,6 +81,7 @@ local function DropOwnership()
         for i = 1, record.count do record.points[i][2] = nil end
     end
     State.tooltip = nil
+    State.world = nil
 end
 
 local function PositionAnchor()
@@ -189,17 +191,42 @@ local function CapturePoints(tooltip, owner)
     return record
 end
 
+local function WorldCursorPoint(point, x, y)
+    -- The native interaction cue extends to the right and below the cursor hotspot.
+    if point == "CENTER" then point = "LEFT" end
+    if point == "BOTTOMLEFT" or point == "BOTTOM" or point == "BOTTOMRIGHT" then
+        y = math.max(12, y)
+    elseif point == "TOP" then
+        y = math.min(-worldCursorClearance, y)
+    elseif point == "RIGHT" or point == "TOPRIGHT" then
+        x = math.min(-12, x)
+    else
+        x = math.max(worldCursorClearance, x)
+    end
+    return point, x, y
+end
+
 local function AttachTooltip(tooltip)
+    local point, x, y = State.point, State.offsetX, State.offsetY
+    if State.world then point, x, y = WorldCursorPoint(point, x, y) end
     State.writing = true
     local ok = pcall(tooltip.ClearAllPoints, tooltip)
     if ok then
-        ok = pcall(tooltip.SetPoint, tooltip, State.point, State.anchor, "CENTER", State.offsetX, State.offsetY)
+        ok = pcall(tooltip.SetPoint, tooltip, point, State.anchor, "CENTER", x, y)
     end
     State.writing = false
     if not ok then
         State.failures = State.failures + 1
         Release(true)
     end
+end
+
+local function OnWorldCursor(tooltip, anchorType)
+    if not State.enabled or tooltip ~= State.tooltip or State.world or IsSecret(anchorType) then return end
+    local anchors = _G.Enum and _G.Enum.WorldCursorAnchorType
+    if not anchors or anchors.Default == nil or anchorType ~= anchors.Default then return end
+    State.world = true
+    AttachTooltip(tooltip)
 end
 
 local function OnDefaultAnchor(tooltip, owner)
@@ -237,6 +264,9 @@ local function EnsureHooks()
     _G.hooksecurefunc(tooltip, "ClearAllPoints", OnOwnerOrPointChanged)
     _G.hooksecurefunc(tooltip, "Show", OnTooltipShown)
     _G.hooksecurefunc("GameTooltip_SetDefaultAnchor", OnDefaultAnchor)
+    if YUI.IsForever and type(tooltip.SetWorldCursor) == "function" then
+        _G.hooksecurefunc(tooltip, "SetWorldCursor", OnWorldCursor)
+    end
     State.hooksInstalled = true
     return true
 end

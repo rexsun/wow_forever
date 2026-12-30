@@ -13,7 +13,23 @@ end
 
 local function CanEnable()
     local sound = YUI.Sound
-    return sound and not sound.raidFaulted and sound.RaidRules and sound.IsRaidMonitorEnabled and sound.SetRaidMonitorEnabled
+    return sound and not sound.raidFaulted and not (HUD.IsRaidFaulted and HUD:IsRaidFaulted())
+        and sound.RaidRules and sound.IsRaidMonitorEnabled and sound.SetRaidMonitorEnabled
+end
+
+-- 两个入口都立即写入当前角色的声音偏好，不改动设计器草稿。
+function Settings:SetEnabled(enabled)
+    local sound = YUI.Sound
+    if type(enabled) ~= "boolean" or not (sound and sound.SetRaidMonitorEnabled)
+        or enabled and not CanEnable() then return false end
+    if self:IsEnabled() == enabled then return true end
+    local ok, code = sound:SetRaidMonitorEnabled(enabled)
+    local ui = HUD.DesignerUI
+    if ok and ui and type(ui.RefreshMonitorModules) == "function" and self:IsEnabled() == enabled then
+        -- 页签是可选的，刷新失败也要让面板结束写入并回读角色开关。
+        pcall(ui.RefreshMonitorModules, ui)
+    end
+    return ok, code
 end
 
 local function Text(parent, key, size, color, width, y)
@@ -36,7 +52,7 @@ function Settings:CreateEnableGate(parent, compact, request)
     gate.hint = Text(gate, "moduleOff", "font.size.md", "color.text.primary", width, 81)
     gate.enable = gui.Form:CreateButton(gate, {text=HUD:T("raid.panel.moduleEnable"), width=214,
         height=34, tone="accent", onClick=function()
-            if gate:IsVisible() and CanEnable() and not self:IsEnabled() then request() end
+            if gate:IsVisible() and CanEnable() and not self:IsEnabled() then request(true) end
         end})
     if gui.Form.StyleDialogPrimary then gui.Form:StyleDialogPrimary(gate.enable) end
     gate.enable:SetPoint("BOTTOM", 0, 23)
@@ -48,56 +64,6 @@ function Settings:CreateEnableGate(parent, compact, request)
     end
     gate:Hide()
     return gate
-end
-
-local function StyleWarning(popup)
-    local gui = YUI.GUI2
-    local width = popup:GetWidth()
-    local warning = gui:CreateTexture(popup, "color.state.error", width-2, 3, "ARTWORK")
-    warning:SetPoint("TOP", 0, -1)
-    if gui.AddCornerLayer then gui:AddCornerLayer(popup, warning) end
-    gui:SetTextColorKey(popup.heading, "color.state.error")
-    popup.heading:ClearAllPoints()
-    popup.heading:SetPoint("TOP", 0, -20)
-    popup.bodyScroll:Hide()
-    local y = 58
-    for _, line in ipairs({
-        {"betaBody", "font.size.lg", "color.state.warning"},
-        {"betaAdvice", "font.size.md", "color.text.primary"},
-        {"betaData", "font.size.sm", "color.text.secondary"},
-    }) do
-        local label = Text(popup, line[1], line[2], line[3], width-40, y)
-        y = y + label:GetStringHeight() + 13
-    end
-    popup:SetHeight(y + 59)
-    popup.ok:SetSize(216, 34)
-    if gui.Form.StyleDialogPrimary then gui.Form:StyleDialogPrimary(popup.ok) end
-    popup.cancel:SetSize(110, 34)
-    popup.cancel:ClearAllPoints()
-    popup.cancel:SetPoint("RIGHT", popup.ok, "LEFT", -10, 0)
-end
-
--- Only an explicit acceptance while the owning window is visible may opt in.
-function Settings:ConfirmEnable(parent, accept, sync)
-    local gui = YUI.GUI2
-    if not (parent and parent:IsVisible() and CanEnable() and gui and gui.Overlay and gui.Overlay.CreateConfirmDialog) then return end
-    local popup = parent.raidBetaDialog
-    if not popup then
-        popup = gui.Overlay:CreateConfirmDialog(parent, {
-            width=490, title = HUD:T("raid.panel.betaTitle"),
-            confirmText = HUD:T("raid.panel.betaAccept"),
-            onAccept = function(dialog)
-                if dialog:IsVisible() and CanEnable() and not self:IsEnabled() then accept() end
-            end,
-        })
-        StyleWarning(popup)
-        popup:HookScript("OnHide", sync)
-        popup:SetPoint("CENTER")
-        popup:SetClampedToScreen(true)
-        popup:SetFrameLevel(parent:GetFrameLevel() + 50)
-        parent.raidBetaDialog = popup
-    end
-    popup:Open()
 end
 
 local defaults = HUD:NormalizeRaidMonitorSettings()
@@ -164,6 +130,7 @@ function Settings:Visual(item, useDraft, preview)
 end
 
 local function Commit(draft, settings)
+    if settings.prepare == nil then settings.prepare = (draft.root.raidMonitor or defaults).prepare end
     if settings.hideTargetsWithBossMod == nil then
         settings.hideTargetsWithBossMod = (draft.root.raidMonitor or defaults).hideTargetsWithBossMod
     end
@@ -174,6 +141,48 @@ local function Commit(draft, settings)
         ui:RefreshRaidPreview()
     end
     return ok, code, changed
+end
+
+-- 只有逐项核过起点和轮次的技能才允许提前说话。分组只用于开关，不从类别推断。
+local prepare = {
+    ["3052.3489.pierce"] = { kind = "heavy", lead = 2.5, who = "TH" },
+    ["3052.3484.breaker"] = { kind = "heavy", lead = 2.5, who = "TH" },
+    ["3052.3484.pulse"] = { kind = "aoe", lead = 3, who = "ALL" },
+    ["3052.3488.slash"] = { kind = "share", lead = 3.5, who = "ALL" },
+    ["2981.3341.starfall"] = { kind = "move", lead = 4, who = "ALL" },
+    ["2981.3337.treants"] = { kind = "adds", lead = 3, who = "D" },
+    -- 单项默认勾选，和通用预告共享提前语音总开关及提前量。
+    ["3052.3490.cue1292753"] = { kind = "kick", lead = 2, who = "T", cue = true },
+    ["3052.3488.cue1296016"] = { kind = "marks", lead = 3, who = "ALL", cue = true },
+    ["2981.3349.cue1269585"] = { kind = "fear", lead = 3, who = "ALL", cue = true },
+    ["3052.3490.cue1292836"] = { kind = "avatar", lead = 5, who = "TD", cue = true },
+    ["2981.3345.cue1287664"] = { kind = "returning", lead = 5, who = "D", cue = true },
+    ["2981.3343.cue1288961"] = { kind = "multi", lead = 5, who = "ALL", cue = true },
+}
+Settings.prepare = prepare
+
+function Settings:PrepareLead(item, role)
+    local spec = item and prepare[item.uid]
+    if not spec or (role ~= "T" and role ~= "H" and role ~= "D")
+        or spec.who ~= "ALL" and not spec.who:find(role, 1, true) then return end
+    local options = self:Read().prepare
+    if not options or not options.enabled or options[spec.kind] == false or options[item.uid] == false then return end
+    return spec.lead + (options.timing == "early" and .5 or options.timing == "late" and -.5 or 0), spec
+end
+
+function Settings:PatchPrepare(field, value)
+    local draft, code = OpenDraft(true)
+    if not draft then return nil, code end
+    if field == "timing" then
+        if value ~= "early" and value ~= "late" and value ~= "normal" then return nil, "invalid-settings" end
+    elseif type(value) ~= "boolean" or not (prepare[field] or field == "enabled" or field == "heavy"
+        or field == "aoe" or field == "share" or field == "move" or field == "adds") then
+        return nil, "invalid-settings"
+    end
+    local current, options = draft.root.raidMonitor or defaults, {}
+    for k, v in pairs(current.prepare or {}) do options[k] = v end
+    options[field] = value
+    return Commit(draft, { layout = current.layout, vis = current.vis, prepare = options })
 end
 
 function Settings:SetHideTargetsWithBossMod(enabled)
@@ -282,16 +291,18 @@ function Settings:PatchLayout(kind, patch)
                     return nil, "invalid-settings"
                 end
                 updated.glow = value.style
-            elseif key == "mode" then
-                if kind ~= "timeline" or (value ~= "bars" and value ~= "axis") then return nil, "invalid-settings" end
-            elseif key == "axisSide" then
-                if kind ~= "timeline" or (value ~= "left" and value ~= "right") then return nil, "invalid-settings" end
+            elseif key == "mode" or key == "axisSide" or key == "barStyle" or key == "barFinish" or key == "alertMode" then
+                if kind ~= "timeline" or not HUD:IsRaidTimelineChoice(key, value) then return nil, "invalid-settings" end
+            elseif key == "barPalettes" then
+                if kind ~= "timeline" or not HUD:IsRaidBarPalettes(value) then return nil, "invalid-settings" end
             elseif key == "fillTexture" then
                 if kind ~= "timeline" then return nil, "invalid-settings" end
                 value = HUD:NormalizeRaidTimelineTexture(value)
                 if not value then return nil, "invalid-settings" end
             elseif type(updated[key]) ~= type(value) then return nil, "invalid-settings" end
-            if key == "color" and not value:match("^#%x%x%x%x%x%x$") then return nil, "invalid-settings" end
+            if (key == "color" or key == "alertColor") and not value:match("^#%x%x%x%x%x%x$") then
+                return nil, "invalid-settings"
+            end
             if type(value) == "number" and (value ~= value or math.abs(value) == math.huge) then
                 return nil, "invalid-settings"
             end

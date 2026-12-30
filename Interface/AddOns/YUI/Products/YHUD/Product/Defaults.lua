@@ -6187,7 +6187,8 @@ do
         cast = { rowHeight = { 18, 40, 25 }, barWidth = { 136, 360, 234 }, iconGap = { 0, 16, 4 } },
         ring = { diameter = { 70, 200, 120 }, thickness = { 2, 12, 8 } },
         timeline = {
-            barWidth = { 136, 360, 184 }, rowHeight = { 18, 40, 24 }, rowGap = { 0, 20, 6 },
+            barWidth = { 100, 360, 184 }, rowHeight = { 18, 40, 24 }, rowGap = { 0, 20, 6 },
+            stripHeight = { 4, 14, 7 }, barRadius = { 0, 12, 6 }, alertPeriod = { 9, 24, 14 },
             iconGap = { 0, 16, 4 }, axisLength = { 180, 480, 240 },
             axisWidth = { 90, 300, 148 }, axisSize = { 24, 48, 32 },
         },
@@ -6200,6 +6201,66 @@ do
     function YHUD:RaidTimelineRange(field)
         return self:RaidAppearanceRange("timeline", field)
     end
+
+    local barPresets = {
+        line   = { from="#7c2ad4", to="#e4a8ff", bg="#362e45", shine=85 },
+        orbit  = { from="#cb6e8a", to="#ffe498", bg="#54495b", shine=75 },
+        ribbon = { from="#9879ec", to="#f3e9ff", bg="#514b62", shine=60 },
+    }
+    local timelineChoices = {
+        mode = { bars=true, axis=true },
+        axisSide = { left=true, right=true },
+        barStyle = { classic=true, full=true, split=true },
+        barFinish = barPresets,
+        alertMode = { pulse=true, glow=true, edge=true },
+    }
+    function YHUD:IsRaidTimelineChoice(field, value)
+        return timelineChoices[field] ~= nil and timelineChoices[field][value] ~= nil
+    end
+
+    -- 已归一化的布局和预设都只读。切换风格只换索引，编辑时先复制。
+    function YHUD:RaidBarPalette(row)
+        local finish = row and barPresets[row.barFinish] and row.barFinish or "line"
+        local palettes = row and row.barPalettes
+        return palettes and palettes[finish] or barPresets[finish]
+    end
+
+    local function IsColor(value)
+        return type(value) == "string" and value:match("^#%x%x%x%x%x%x$") ~= nil
+    end
+    local function ValidPalette(value)
+        return type(value) == "table" and IsColor(value.from) and IsColor(value.to)
+            and IsColor(value.bg) and Finite(value.shine)
+    end
+    function YHUD:IsRaidBarPalettes(palettes)
+        if type(palettes) ~= "table" then return false end
+        for finish, value in pairs(palettes) do
+            local preset = barPresets[finish]
+            if not preset or not ValidPalette(value) then return false end
+            for key in pairs(value) do
+                if preset[key] == nil then return false end
+            end
+        end
+        return true
+    end
+    -- 各风格独立恢复。只存与预设不同的配色，空表也回到缺省状态。
+    local function NormalizeBarPalettes(palettes)
+        if type(palettes) ~= "table" then return end
+        local result
+        for finish, preset in pairs(barPresets) do
+            local value = palettes[finish]
+            if ValidPalette(value) then
+                local from, to, bg = value.from:lower(), value.to:lower(), value.bg:lower()
+                local shine = ClampInteger(value.shine, 0, 100, preset.shine)
+                if from ~= preset.from or to ~= preset.to or bg ~= preset.bg or shine ~= preset.shine then
+                    result = result or {}
+                    result[finish] = { from=from, to=to, bg=bg, shine=shine }
+                end
+            end
+        end
+        return result
+    end
+
     local timelineTextures = { ["YUI Solid"] = "solid", ["YUI G1"] = "yui-g1", ["YUI G2"] = "yui-g2" }
     function YHUD:NormalizeRaidTimelineTexture(value)
         if type(value) ~= "string" or #value > 160 then return end
@@ -6244,10 +6305,31 @@ do
         return placement
     end
 
+    -- 共用外观规则。两个模块各自持有配色覆盖，不共享方案中的可写表。
+    function YHUD:NormalizeTimerBarAppearance(target, row)
+        target.barStyle = NormalizeChoice(row.barStyle, timelineChoices.barStyle, "classic")
+        target.barFinish = NormalizeChoice(row.barFinish, timelineChoices.barFinish, "line")
+        target.barPalettes = NormalizeBarPalettes(row.barPalettes)
+        target.alertMode = NormalizeChoice(row.alertMode, timelineChoices.alertMode, "pulse")
+        target.alertColor = IsColor(row.alertColor) and row.alertColor:lower() or "#ffac3e"
+    end
+
     function YHUD:NormalizeRaidMonitorSettings(settings)
         settings = type(settings) == "table" and settings or {}
         local layout = type(settings.layout) == "table" and settings.layout or {}
         local result = { layout = {}, vis = {}, hideTargetsWithBossMod = settings.hideTargetsWithBossMod ~= false }
+        local prep = settings.prepare
+        if type(prep) == "table" then
+            local clean = { enabled = prep.enabled == true }
+            if prep.timing == "early" or prep.timing == "late" then clean.timing = prep.timing end
+            for key, value in pairs(prep) do
+                if value == false and type(key) == "string" and (key == "heavy" or key == "aoe"
+                    or key == "share" or key == "move" or key == "adds" or key:match("^%d+%.%d+%.%w+$")) then
+                    clean[key] = false
+                end
+            end
+            result.prepare = clean
+        end
         for kind, defaults in pairs(placements) do
             local row = type(layout[kind]) == "table" and layout[kind] or {}
             -- 拖动会清除锚点并保存屏幕坐标。只有完全未设位置时才补默认锚点。
@@ -6262,8 +6344,7 @@ do
                 entrance = NormalizeChoice(row.entrance, raidEntrances, kind == "alert" and "pop" or "none"),
                 size = Number(row.size, 60, 160, 100),
                 opacity = Number(row.opacity, 20, 100, 100),
-                color = type(row.color) == "string" and row.color:match("^#%x%x%x%x%x%x$")
-                    and row.color:lower() or defaults[3],
+                color = IsColor(row.color) and row.color:lower() or defaults[3],
                 outline = NormalizeChoice(row.outline, COOLDOWN_TEXT_OUTLINES, "outlineShadow"),
                 glow = NormalizeChoice(row.glow, MONITOR_GLOW_STYLES, "none"),
                 show = row.show ~= false,
@@ -6302,8 +6383,12 @@ do
                 target.linkGlow = row.linkGlow ~= false
             elseif kind == "timeline" then
                 target.showType = row.showType ~= false
-                target.mode = row.mode == "axis" and "axis" or "bars"
-                target.axisSide = row.axisSide == "left" and "left" or "right"
+                target.showWave = row.showWave ~= false
+                target.smoothBars = row.smoothBars ~= false
+                target.mode = NormalizeChoice(row.mode, timelineChoices.mode, "bars")
+                target.axisSide = NormalizeChoice(row.axisSide, timelineChoices.axisSide, "right")
+                target.axisTextBackground = row.axisTextBackground ~= false
+                self:NormalizeTimerBarAppearance(target, row)
                 target.fillTexture = self:NormalizeRaidTimelineTexture(row.fillTexture) or "solid"
             end
         end
@@ -6755,6 +6840,9 @@ function YHUD:NormalizeProfile(profile, specKey)
     profile.skyriding = NormalizeSkyridingSettings(profile.skyriding)
     if profile.raidMonitor ~= nil then
         profile.raidMonitor = self:NormalizeRaidMonitorSettings(profile.raidMonitor)
+    end
+    if profile.battleground ~= nil and self.BattlegroundSettings then
+        profile.battleground = self.BattlegroundSettings:Normalize(profile.battleground)
     end
     if sourceResourceSettings then
         profile.resources.settingsByResource = sourceResourceSettings
@@ -7384,6 +7472,7 @@ function YHUD:LoadConsolePreferences()
     preferences.assistedHighlight = preferences.assistedHighlight == true
     preferences.pressFeedback = preferences.pressFeedback == true
     preferences.showOtherMonitors = preferences.showOtherMonitors == true
+    preferences.classMonitorEnabled = preferences.classMonitorEnabled ~= false
     self.consolePreferences = preferences
     self.monitorSoundEnabled = self.Client.soundReminders ~= false and preferences.soundEnabled
     return preferences
@@ -7413,7 +7502,8 @@ function YHUD:SetConsolePreference(key, value)
         return YUI.Sound:SetPreferences(sound)
     end
     if key ~= "autoHidePersonalResource" and key ~= "soundEnabled" and key ~= "assistedHighlight"
-        and key ~= "pressFeedback" and key ~= "showOtherMonitors" then
+        and key ~= "pressFeedback" and key ~= "showOtherMonitors"
+        and key ~= "classMonitorEnabled" then
         return false, "unknown-console-preference"
     end
     local preferences, code = self:LoadConsolePreferences()

@@ -8,6 +8,7 @@ Quarterly logs:
 
 ## 2026 Q4
 
+- 2026-12-30 · **YUI v384, EllesmereUI 10.2.8, GearInsight Forever 1.15.16, Details 15473, OverlapSettingsGuard 0.56.0 (MapUtils 1.10.106 held)**: [Update four addon packages (OverlapSettingsGuard 0.56.0)](AddOns/updates-2026-Q4.md#2026-12-30---update-four-addon-packages-overlapsettingsguard-0560)
 - 2026-12-29 · **EllesmereUI 10.2.7, GearInsight Forever 1.15.13 (MapUtils 1.10.100 held)**: [Update two addon packages](AddOns/updates-2026-Q4.md#2026-12-29---update-two-addon-packages-ellesmereui-1027-gearinsight-forever-11513)
 - 2026-12-28 · **EllesmereUI 10.2.6, GearInsight Forever 1.15.12 (MapUtils 1.10.96 held)**: [Update two addon packages](AddOns/updates-2026-Q4.md#2026-12-28---update-two-addon-packages-ellesmereui-1026-gearinsight-forever-11512)
 - 2026-12-27 · **EllesmereUI 10.2.5, GearInsight Forever 1.15.10, OverlapSettingsGuard 0.55.0 (MapUtils 1.10.87 held)**: [Update two addon packages (OverlapSettingsGuard 0.55.0)](AddOns/updates-2026-Q4.md#2026-12-27---update-two-addon-packages-overlapsettingsguard-0550)

@@ -30,7 +30,7 @@ function UI:RefreshSpellAlertPreview()
     end
     local frame = self.spellAlertPreview
     if not frame then
-        frame = GUI:CreateFrame(self.dimmer, {strata='LOW', level=102, mouse=false})
+        frame = GUI:CreateFrame(self.dimmer, {level=102, mouse=false})
         frame.slots = {}
         for _, slot in ipairs(Defaults.slots) do
             frame.slots[slot] = GUI:CreateTexture(frame, nil, 'ARTWORK')

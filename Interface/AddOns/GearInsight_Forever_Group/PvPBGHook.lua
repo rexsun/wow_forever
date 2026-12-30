@@ -12,7 +12,7 @@ local function L(cn, en) return ns.L and ns.L(cn, en) or cn end
 -- 默认值：实用的默认开，吵的（音效 / 到时中央提示 / 自动释放）与易挡屏的（40人敌方框体）默认关
 local DEF = { on = true, enemy = false, enemyNear = true, enemyTgt = true, flag = true, flagCenter = true, flagSound = false,
     timer = true, timerAll = true, timerHot = false, timerWarn = false, timerSound = false,
-    callout = true, eventLog = true, resTimer = true, autoRelease = false, safeQueue = true, queueSound = true, abPredict = true, stats = true,
+    callout = true, eventLog = true, resTimer = true, autoRelease = false, safeQueue = true, queueSound = true, abPredict = true, stats = true, statsCard = true,
     av = true, avMap = true, avInsignia = true, avTurnIn = true, avReinf = true, avBoss = true, avCaptain = true, avSummon = true, avItems = true, avMine = true, avAir = true, avStart = true, avSound = false,
     lock = false }
 ns.PvPBGDefaults = DEF
@@ -72,7 +72,8 @@ if ns.RegisterSettings then
             c("safeQueue", "排场防误点守护条（进场剩余秒数 + 提示音）", "Queue ready countdown bar (SafeQueue style)", nil, "排队 进场 倒计时"),
             c("queueSound", "排进战场提示音", "Sound when BG queue pops", 18, "排队 音效"),
             c("abPredict", "阿拉希盆地资源胜负预测与翻盘所需点数", "Arathi Basin win ETA & bases needed", nil, "阿拉希 预测 胜负"),
-            c("stats", "荣誉/声望效率统计 + 战后总结卡", "Honor / rep efficiency & match summary", nil, "荣誉 声望 效率 统计"),
+            c("stats", "荣誉 / 声望效率统计（战场面板显示今日胜率与每小时荣誉）", "Honor / rep efficiency stats in BG panel", nil, "荣誉 声望 效率 统计 复盘 赛后 战后 总结"),
+            c("statsCard", "战后总结卡：战场结束时自动弹出本场与今日战绩总结（取消勾选 = 永久关闭）", "Post-match summary card: auto-show after each BG (uncheck to disable permanently)", 18, "复盘 赛后 战后 总结 弹窗 永久关闭 recap"),
             { type = "head", id = "pvpbg.avHead", text = function() return L("奥特兰克山谷（只在奥山加载）", "Alterac Valley (loaded only in AV)") end },
             c("av", "奥山提醒总开关", "Alterac Valley alerts", nil, "奥山 奥特兰克"),
             c("avMap", "奥山纵版战术拓扑图（17 据点状态 + 40 人我方兵力分布；左键报点 / 右键地图导航）", "AV tactical map (17 nodes + ally counts; left callout / right pin)", 18, "地图 拓扑 兵力 分布"),

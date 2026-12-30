@@ -1,0 +1,13 @@
+## Interface: 16001, 11507
+## Title: GearInsight |cff33ff99Forever|r - PvP Upgrade Preview
+## Title-zhCN: GearInsight |cff33ff99无限版|r · 军衔升级预览
+## Notes: GearInsight Forever: live tooltip preview of upgraded epic PvP gear when hovering Premier Emboldened Seals or Rare Rank PvP armor
+## Notes-zhCN: GearInsight 无限版「军衔升级预览」：鼠标移到「精锐无畏印记」或 60 级蓝装 PvP 部件时，自动在旁弹出本职业升级后的史诗紫装实时属性预览
+## Author: GearInsight
+## Version: 1.15.16
+## Dependencies: GearInsight_Forever
+## LoadOnDemand: 1
+## IconTexture: Interface\Icons\INV_Jewelry_Necklace_21
+
+PvPUpData.lua
+PvPUp.lua

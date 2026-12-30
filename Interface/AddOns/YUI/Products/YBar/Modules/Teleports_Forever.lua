@@ -6,6 +6,8 @@ local Security, Combat = YUI.API.Security, YUI.API.Combat
 local L, LC = YUI.Locale:Get("YBar"), YUI.Locale:Get("Core")
 local Module = YBar.Module:New("Teleports")
 local HEARTHSTONE = 6948
+-- 284164 是制造玩具，回城必须使用它制造的背包物品 284163。
+local SCARLET_HEARTHSTONE, SCARLET_TOY = 284163, 284164
 local TELEPORT_RUNE, PORTAL_RUNE = 17031, 17032
 local MAGE_ICON_SIZE, MAGE_PADDING = 32, 4
 
@@ -53,13 +55,61 @@ function Module:CancelTimers()
     if self.cooldownTimer then self.cooldownTimer:Cancel(); self.cooldownTimer = nil end
 end
 
-function Module:RefreshCooldown(forceDisplay)
+local function InBags(id)
+    local count = Item.GetCount(id)
+    return not Security.IsSecretValue(count) and type(count) == "number" and count > 0
+end
+
+local function HearthstoneName(id)
+    return Item.GetNameByID(id) or L[id == SCARLET_HEARTHSTONE and "teleports.forever.scarlet" or "teleports.action.hearthstone"]
+end
+
+local function HearthstoneIcon(id)
+    return Item.GetIcon(id) or (id == SCARLET_HEARTHSTONE and 451164 or 134414)
+end
+
+local function FixedHearthstone(db, normal, scarlet)
+    if scarlet and (not normal or db.customHearthstone == SCARLET_HEARTHSTONE) then return SCARLET_HEARTHSTONE end
+    return HEARTHSTONE
+end
+
+local function ChooseHearthstone(self, db, normal, scarlet)
+    if normal and scarlet and db.hearthstoneMode == "random" then
+        if not self.randomHearthstone then
+            self.randomHearthstone = math.random(2) == 1 and HEARTHSTONE or SCARLET_HEARTHSTONE
+        end
+        return self.randomHearthstone
+    end
+    self.randomHearthstone = nil
+    return FixedHearthstone(db, normal, scarlet)
+end
+
+local function BindHearthstone(self, id)
+    local host = self.frame.actionHost
+    if not host or self.boundHearthstone == id then return end
+    local ok = host:SetActions({
+        left = {kind = "item", item = "item:" .. id, afterClick = function()
+            if self.runtimeAttached and self.randomHearthstone and not Security.InCombatLockdown() then
+                self.randomHearthstone = nil
+                self:RefreshHearthstone(true)
+            end
+        end},
+        right = {kind = "custom", onClick = function() self:ShowMenu() end},
+        altLeft = {kind = "custom", onClick = function()
+            if self.runtimeAttached and not Security.InCombatLockdown() then YUI:OpenYBarModuleSettings(self.name) end
+        end},
+    })
+    if ok == false then self.needsUpdate = true; return false end
+    self.boundHearthstone = id
+end
+
+function Module:RefreshCooldown(forceDisplay, owned)
     if not self.frame then return end
     local active = self.runtimeAttached and self.frame:IsVisible()
     if not active and not forceDisplay then return end
-    local count = Item.GetCount(HEARTHSTONE)
-    local owned = not Security.IsSecretValue(count) and type(count) == "number" and count > 0
-    local seconds = owned and Remaining(Item.GetCooldown(HEARTHSTONE), 2) or nil
+    local id = self.hearthstone or HEARTHSTONE
+    if owned == nil then owned = InBags(id) end
+    local seconds = owned and Remaining(Item.GetCooldown(id), 2) or nil
     self.remaining, self.hasHearthstone = seconds, owned
     local text = self.bindLocation or L["teleports.action.hearthstone"]
     local cooling = seconds ~= nil and seconds > 0
@@ -77,23 +127,35 @@ function Module:RefreshCooldown(forceDisplay)
     end
 end
 
-function Module:UpdateBarItem(frame, parent)
-    if parent then self.parent = parent end
-    if not self.frame then return end
+function Module:RefreshHearthstone(bagOnly)
+    if not self.frame or (bagOnly and not self.frame:IsVisible()) then return end
     if Security.InCombatLockdown() then self.needsUpdate = true; self:RefreshCooldown(); return end
     self.needsUpdate = nil
+    local normal, scarlet = InBags(HEARTHSTONE), InBags(SCARLET_HEARTHSTONE)
+    local id = ChooseHearthstone(self, bagOnly and self.db or Info.DB(self), normal, scarlet)
+    if bagOnly and id == self.hearthstone then
+        self:RefreshCooldown(false, normal or scarlet)
+        return
+    end
+    if BindHearthstone(self, id) == false then return end
+    self.hearthstone = id
     self.bindLocation = GetBindLocation() or L["teleports.action.hearthstone"]
     -- 以地点名确定稳定宽度，冷却仅替换文字；隐藏视图和设计预览也写入真实状态。
-    Info.Display(self, self.bindLocation, Item.GetIcon(HEARTHSTONE) or 134414)
+    Info.Display(self, self.bindLocation, HearthstoneIcon(id))
     self.renderedText = nil
-    self:RefreshCooldown(true)
+    self:RefreshCooldown(true, normal or scarlet)
+end
+
+function Module:UpdateBarItem(frame, parent)
+    if parent then self.parent = parent end
+    self:RefreshHearthstone()
 end
 
 function Module:Refresh(event)
     if not self.runtimeAttached then return end
     if event == "HEARTHSTONE_BOUND" or event == "YUI_WORLD_READY" or event == "PLAYER_REGEN_ENABLED" then self.needsUpdate = true end
     if event == "SPELLS_CHANGED" or event == "PLAYER_LEVEL_UP" or event == "YUI_WORLD_READY" then self.menuNeedsRefresh = true end
-    if event == "BAG_UPDATE_DELAYED" then self.reagentsNeedRefresh = true end
+    if event == "BAG_UPDATE_DELAYED" then self.reagentsNeedRefresh, self.bagsChanged = true, true end
     if not self.refreshTimer then self.refreshTimer = C_Timer.NewTimer(0, self.refreshCallback) end
 end
 
@@ -378,11 +440,15 @@ function Module:OnEnter(frame)
     if not self.hasHearthstone then status = "|cffff0000" .. L["teleports.forever.missing"] .. "|r"
     elseif self.remaining == nil then status = "|cffff0000" .. L["teleports.tooltip.unavailable"] .. "|r"
     elseif self.remaining > 0 then status = "|cffff0000" .. TimeText(self.remaining) .. "|r" end
-    GameTooltip:AddDoubleLine(string.format("|T%s:14|t %s", Item.GetIcon(HEARTHSTONE) or 134414,
-        Item.GetNameByID(HEARTHSTONE) or L["teleports.action.hearthstone"]), status, 1, 1, 1, 1, 1, 1)
+    local id = self.hearthstone or HEARTHSTONE
+    local name = HearthstoneName(id)
+    GameTooltip:AddDoubleLine(string.format("|T%s:14|t %s", HearthstoneIcon(id), name), status, 1, 1, 1, 1, 1, 1)
     GameTooltip:AddLine(self.bindLocation or "", 1, 1, 1)
+    if PlayerHasToy and PlayerHasToy(SCARLET_TOY) and not InBags(SCARLET_HEARTHSTONE) then
+        GameTooltip:AddLine(L["teleports.forever.scarlet_hint"], 1, 0.82, 0, true)
+    end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("|cffffffff" .. LC["common.left_click"] .. ": |r|cffffd100" .. L["teleports.action.hearthstone"] .. "|r")
+    GameTooltip:AddLine("|cffffffff" .. LC["common.left_click"] .. ": |r|cffffd100" .. name .. "|r")
     local class = Unit.GetClassToken("player")
     if class == "MAGE" or CLASS_SPELLS[class] then
         GameTooltip:AddLine("|cffffffff" .. LC["common.right_click"] .. ": |r|cffffd100" .. L["teleports.forever.class_menu"] .. "|r")
@@ -406,7 +472,10 @@ function Module:AttachRuntime()
     self.refreshCallback = self.refreshCallback or function()
         self.refreshTimer = nil
         if not self.runtimeAttached then return end
-        if self.needsUpdate then self:UpdateBarItem() else self:RefreshCooldown() end
+        if self.needsUpdate then self:UpdateBarItem()
+        elseif self.bagsChanged then self:RefreshHearthstone(true)
+        else self:RefreshCooldown() end
+        self.bagsChanged = nil
         if self.menu and self.menu.isMage and self.menu:IsVisible() and not Security.InCombatLockdown() then
             if self.menuNeedsRefresh then self:PopulateMageMenu(self.menu)
             elseif self.reagentsNeedRefresh then self:UpdateMageReagents() end
@@ -450,20 +519,47 @@ function Module:CreateBarItem(parent)
     self.text, self.icon, self.font, self.size, self.iconSize, self.width, self.chrome, self.shadow = nil, nil, nil, nil, nil, nil, nil, nil
     local frame = Info.Create(self, parent)
     frame:SetScript("OnClick", nil)
-    local host = YBar:CreateActionHost(frame, {
+    YBar:CreateActionHost(frame, {
         onEnter = function(h) YBar:OnModuleEnter(frame); self:OnEnter(h) end,
         onLeave = function() YBar:OnModuleLeave(frame); self:OnLeave() end,
     })
-    host:SetActions({left = {kind = "item", item = "item:6948"},
-        right = {kind = "custom", onClick = function() self:ShowMenu() end},
-        altLeft = {kind = "custom", onClick = function()
-            if self.runtimeAttached and not Security.InCombatLockdown() then YUI:OpenYBarModuleSettings(self.name) end
-        end}})
+    self.boundHearthstone = nil
+    BindHearthstone(self, self.hearthstone)
     frame:HookScript("OnHide", function() self:CancelTimers(); self:OnLeave(); self:HideMenu() end)
     frame:HookScript("OnShow", function() if self.runtimeAttached then self:Refresh("YUI_WORLD_READY") end end)
     return frame
 end
 
 function Module:GetWidth() return self.width or 10 end
-function Module:GetOptions() return Info.Options(self) end
+function Module:GetOptions()
+    local options = Info.Options(self)
+    local function mode() return Info.DB(self).hearthstoneMode == "random" and "random" or "fixed" end
+    options[#options + 1] = {
+        type = "dropdown", label = L["teleports.settings.hearthstone_mode"], width = 220,
+        tooltip = L["teleports.forever.hearthstone_tip"],
+        options = {
+            {text = L["ybar.settings.option.fixed"], value = "fixed"},
+            {text = L["ybar.settings.option.random"], value = "random"},
+        },
+        get = mode,
+        set = function(v) Info.DB(self).hearthstoneMode = v; self:UpdateBarItem() end,
+        onChange = function() if YBar.RefreshFeatureSettings then YBar:RefreshFeatureSettings() end end,
+    }
+    options[#options + 1] = {
+        type = "dropdown", label = L["teleports.settings.select_hearthstone"], width = 220, inlineLabel = false,
+        requires = function() return mode() == "fixed" end,
+        options = function()
+            local items = {}
+            for _, id in ipairs({HEARTHSTONE, SCARLET_HEARTHSTONE}) do
+                if InBags(id) then
+                    items[#items + 1] = {text = string.format("|T%s:14|t %s", HearthstoneIcon(id), HearthstoneName(id)), value = id}
+                end
+            end
+            return items
+        end,
+        get = function() return FixedHearthstone(Info.DB(self), InBags(HEARTHSTONE), InBags(SCARLET_HEARTHSTONE)) end,
+        set = function(v) Info.DB(self).customHearthstone = v; self:UpdateBarItem() end,
+    }
+    return options
+end
 Info.Register(Module)

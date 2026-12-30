@@ -148,10 +148,12 @@ function DesignerUI:SetBusyInteractionBlocked(blocked)
     for index = 1, #controls do
         local control = controls[index]
         if control and control.SetDisabled then
-            control:SetDisabled(blocked == true)
+            control:SetDisabled(blocked == true or (control == self.spellAlertPreviewButton and self.toolbarAtBottom == true))
         end
     end
     if blocked and self.HideGlobalSettings then self:HideGlobalSettings() end
+    self.monitorSwitchesBlocked = blocked == true
+    if self.RefreshMonitorModules then self:RefreshMonitorModules() end
     if blocked and self.HideToolbarNotice then self:HideToolbarNotice() end
     if self.BlockRaidEditor and not self.layoutListener then self:BlockRaidEditor(blocked) end
 end
@@ -203,6 +205,7 @@ function DesignerUI:ClearBusyOperation(generation)
     self.busyCancelable = false
     if self.busyOverlay then self.busyOverlay:Hide() end
     self:SetBusyInteractionBlocked(false)
+    if self.battlegroundCombatPending then self:FinishPendingBattlegroundCombat() end
     return true
 end
 
@@ -215,6 +218,14 @@ function DesignerUI:CancelBusyOperation()
     self:ClearBusyOperation()
     self.saving = false
     return true
+end
+
+function DesignerUI:ToolbarTopMargin(screenHeight)
+    if self.toolbarAtBottom then return 20 end
+    local toolbarBottom = self.toolbar and (self.toolbar.dockBottom or self.toolbar.GetBottom and self.toolbar:GetBottom())
+    if toolbarBottom and self.toolbar.GetScale then toolbarBottom = toolbarBottom * self.toolbar:GetScale() end
+    return toolbarBottom and math.max(20, screenHeight - toolbarBottom + 16)
+        or (self.modeSwitcher and 152 or 94)
 end
 
 function DesignerUI:PositionPanelBesideGroup(panel, groupId, animate, keepPosition)
@@ -239,20 +250,10 @@ function DesignerUI:PositionPanelBesideGroup(panel, groupId, animate, keepPositi
         targetX, targetY = target:GetCenter()
     end
 
+    local topMargin = self:ToolbarTopMargin(screenHeight or 1080)
     if screenWidth and screenHeight and targetLeft and targetRight and targetY then
         local margin = 20
         local gap = 200
-        local modeBottom = self.modeSwitcher
-            and self.modeSwitcher.IsShown
-            and self.modeSwitcher:IsShown()
-            and self.modeSwitcher.GetBottom
-            and self.modeSwitcher:GetBottom()
-        local toolbarBottom = modeBottom
-            or (self.toolbar and self.toolbar.GetBottom
-                and self.toolbar:GetBottom())
-        local topMargin = toolbarBottom
-            and math.max(20, screenHeight - toolbarBottom + 16)
-            or 94
         local bottomMargin = 20
         local leftSpace = targetLeft - margin
         local rightSpace = screenWidth - targetRight - margin
@@ -300,10 +301,10 @@ function DesignerUI:PositionPanelBesideGroup(panel, groupId, animate, keepPositi
         local screenX = UIParent and UIParent.GetCenter and UIParent:GetCenter()
         if targetX and screenX and targetX >= screenX then
             self.inspectorSide = "left"
-            panel:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -92)
+            panel:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -topMargin)
         else
             self.inspectorSide = "right"
-            panel:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -16, -92)
+            panel:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -16, -topMargin)
         end
     end
     if animate and GUI2.FadeIn then
@@ -379,8 +380,12 @@ function DesignerUI:SetInspectorSuppressedForGroupDrag(suppressed)
     return true
 end
 
+local function IsSeparateCanvas()
+    return DesignerUI.designerMode == "raid" or DesignerUI.designerMode == "battleground"
+end
+
 local function SelectDesignGroup(groupId)
-    if DesignerUI.designerMode == "raid" then return false end
+    if IsSeparateCanvas() then return false end
     local View = YHUD.View
     local runtime = View and View.groups and View.groups[groupId]
     if runtime and runtime.runtimeOwned == true
@@ -391,7 +396,7 @@ local function SelectDesignGroup(groupId)
 end
 
 local function AddDesignMonitor(groupId)
-    if DesignerUI.designerMode == "raid" then return false end
+    if IsSeparateCanvas() then return false end
     local activeProfile = Designer:GetProfile()
     local group = activeProfile
         and activeProfile.groups
@@ -404,7 +409,7 @@ local function AddDesignMonitor(groupId)
 end
 
 local function SelectDesignMonitor(monitorId, resourceId, groupId)
-    if DesignerUI.designerMode == "raid" then return false end
+    if IsSeparateCanvas() then return false end
     if resourceId then
         return DesignerUI:SelectResourceBar(groupId, resourceId) == true
     end
@@ -422,6 +427,7 @@ local function ReorderDesignMonitor(
     targetIndex,
     placement
 )
+    if IsSeparateCanvas() then return false end
     local View = YHUD.View
     local desiredMonitors = View and View.designProjection
         and View.designProjection.desiredMonitors
@@ -451,11 +457,12 @@ local function ReorderDesignMonitor(
 end
 
 local function GetDesignMonitorTargets(monitorId)
-    if DesignerUI.designerMode == "raid" then return {} end
+    if IsSeparateCanvas() then return {} end
     return Designer:ListMonitorDropTargets(monitorId)
 end
 
 local function BeginDesignGroupDrag(groupId)
+    if IsSeparateCanvas() then return false end
     local View = YHUD.View
     if View and View.FinishStagedDesignGroup then
         View:FinishStagedDesignGroup(groupId)
@@ -621,6 +628,21 @@ function DesignerUI:GetDesignEnterState()
         and self.designEnterState or "closed"
 end
 
+-- 准备和编辑共用同一遮罩样式。只覆盖背景，保留各监控自身的透明度。
+local function RefreshFocusShade(shade)
+    local r, g, b = GUI2:GetColor("color.overlay.shadow")
+    shade:SetColorTexture(r, g, b, .8)
+end
+
+function DesignerUI:CreateFocusShade(parent)
+    local shade = GUI2:CreateTexture(parent, nil, "BACKGROUND")
+    shade:SetAllPoints(parent)
+    shade.RefreshTheme = RefreshFocusShade
+    shade:RefreshTheme()
+    GUI2:RegisterThemeObject(shade)
+    return shade
+end
+
 function DesignerUI:EnsureEnteringSurface()
     if self.enteringSurface then return self.enteringSurface end
     if not (GUI2 and GUI2.CreatePanel and GUI2.CreateText
@@ -643,10 +665,7 @@ function DesignerUI:EnsureEnteringSurface()
     surface:SetFrameStrata("FULLSCREEN_DIALOG")
     surface:SetFrameLevel(680)
     surface:EnableMouse(false)
-    local shade = GUI2:CreateTexture(surface, nil, "BACKGROUND")
-    shade:SetAllPoints(surface)
-    GUI2:SetTexturePaintKey(shade, "color.overlay.shadow")
-    surface.shade = shade
+    surface.shade = self:CreateFocusShade(surface)
 
     local bar = GUI2:CreatePanel(surface, {
         width = 620,
@@ -917,6 +936,10 @@ local function FinishDesignOperation(operation)
     if DesignerUI.enteringSurface then
         DesignerUI.enteringSurface:Hide()
     end
+    -- YMove 入口可能早于异步设计器就绪，将目标页绑定到本次进入，取消时随操作一起丢弃。
+    if operation.initialMode and DesignerUI.SetDesignerMode then
+        DesignerUI:SetDesignerMode(operation.initialMode)
+    end
     ScheduleTailSample(operation, 250)
 end
 
@@ -1009,7 +1032,7 @@ local function ShowPreparedWorkspace(self, operation)
     end
     local session = operation.session
     if self.panel then self.panel:Hide() end
-    if self.panel and session.selectedGroupId then
+    if self.panel and session.selectedGroupId and not IsSeparateCanvas() then
         self.panel:Show()
         self:PositionInspector(false)
         if GUI2.SlideIn then
@@ -1039,6 +1062,9 @@ end
 local function SetDesignerActive(self, active)
     if self.active == active then return end
     self.active = active
+    if YHUD.Battleground and YHUD.Battleground.Refresh then
+        YHUD.Battleground:Refresh()
+    end
     if YUI.Event and YUI.Event.Emit then
         YUI.Event:Emit("YUI_YHUD_DESIGNER_ACTIVE_CHANGED", active)
     end
@@ -1096,6 +1122,9 @@ function DesignerUI:AbortEnter(reason, userCancelled)
         and reason ~= "combat"
         and reason ~= "specialization-changed"
         and reason ~= "stale-context"
+    if reason == "combat" and userCancelled ~= true and operation.resumingEdits and edited then
+        keepDraft = true
+    end
     if session and not keepDraft and type(Designer.Cancel) == "function" then
         Designer:Cancel()
     end
@@ -1107,7 +1136,7 @@ function DesignerUI:AbortEnter(reason, userCancelled)
     return true
 end
 
-function DesignerUI:StartStagedEnter(session, source)
+function DesignerUI:StartStagedEnter(session, source, initialMode)
     if type(session) ~= "table" or session.closed == true then
         return nil, "designer-not-open"
     end
@@ -1125,6 +1154,8 @@ function DesignerUI:StartStagedEnter(session, source)
         generation = generation,
         owner = self,
         session = session,
+        initialMode = initialMode,
+        resumingEdits = session.draft and session.draft.changed == true,
         draftRevision = tonumber(session.draft and session.draft.revision) or 0,
         setId = session.setId,
         specKey = session.viewSpecKey,
@@ -1410,7 +1441,9 @@ function DesignerUI:RefreshSelectionPreview()
         and Designer:GetPresentationProfile() or Designer:GetProfile()
     local session = Designer:GetSession()
     local View = YHUD.View
-    if not (profile and session and View and View.active) then return false end
+    local projection = View and View.designProjection
+    if not (profile and session and View and (View.active or projection))
+        or (projection and projection.releasing) then return false end
 
     -- A selection boundary can end resource browsing. Reproject only when
     -- its context actually changed; ordinary selections stay lightweight.
@@ -1445,6 +1478,7 @@ function DesignerUI:RestoreRuntimeView(reason, runtimeAlreadyApplied)
         View:ClearDesignResourceValuePreview()
     end
 
+    local refreshRuntime = false
     if self.previewOwnsView and not YHUD:IsEnabled() then
         if View then View:Disable() end
     elseif runtimeAlreadyApplied ~= true
@@ -1485,7 +1519,7 @@ function DesignerUI:RestoreRuntimeView(reason, runtimeAlreadyApplied)
                 View:ProjectAllGroupVisibility()
             end
         else
-            YHUD:Refresh(reason or "designer-close")
+            refreshRuntime = true
         end
     else
         local profile = GetActiveRuntimeProfile()
@@ -1511,7 +1545,21 @@ function DesignerUI:RestoreRuntimeView(reason, runtimeAlreadyApplied)
                 View:ProjectAllGroupVisibility()
             end
         else
-            YHUD:Refresh(reason or "designer-close")
+            refreshRuntime = true
+        end
+    end
+    -- 驭龙术预览直接改变实战监听。全量刷新已恢复该模块，独立投影退出时需单独恢复。
+    local sky = YHUD.Skyriding
+    if refreshRuntime then
+        YHUD:Refresh(reason or "designer-close")
+    elseif sky and sky.active and sky.ApplySettings and YHUD.GetConfigProfile
+        and (not YHUD.IsMonitorRuntimeActive or YHUD:IsMonitorRuntimeActive()) then
+        local committed = YHUD:GetConfigProfile()
+        if committed then
+            local ok, settings, code = pcall(sky.ApplySettings, sky, committed)
+            if (not ok or not settings) and sky.HandleRuntimeFailure then
+                sky:HandleRuntimeFailure("designer-restore", ok and code or settings)
+            end
         end
     end
     if View then View.designRuntimeRestoreRequired = nil end
@@ -1521,6 +1569,9 @@ function DesignerUI:RestoreRuntimeView(reason, runtimeAlreadyApplied)
 end
 
 function DesignerUI:HideWorkspace(raidLayout)
+    if not self.battlegroundLayoutActive and self.CloseBattlegroundPreview then
+        self:CloseBattlegroundPreview()
+    end
     if raidLayout then
         -- 暂停面板和演示，保留首领、选择、播放状态及草稿。
         self:CloseRaidTransientUI()
@@ -1575,7 +1626,7 @@ function DesignerUI:ShowWorkspace()
         if switcher then switcher:Show() end
     end
     local session = Designer:GetSession()
-    if self.designerMode ~= "raid" and session and session.selectedGroupId then
+    if not IsSeparateCanvas() and session and session.selectedGroupId then
         self.panel:Show()
         self:Refresh(false)
     else
@@ -1597,8 +1648,6 @@ function DesignerUI:HandleEscape()
         return true
     end
     if not self.active then return false end
-    local beta = self.raidEditor and self.raidEditor.raidBetaDialog
-    if beta and beta:IsShown() then beta:Hide(); return true end
     if self.raidFullPreview then return self:SetRaidFullPreview(false) end
     local specPanel = S.Elements and S.Elements.specMultiSelectPanel
     if specPanel and specPanel:IsShown() then
@@ -1662,6 +1711,7 @@ function DesignerUI:HandleEscape()
         self:HideGlowEditor()
         return true
     end
+    if self.HandleBattlegroundEscape and self:HandleBattlegroundEscape() then return true end
     if self.designerMode == "raid" and self.raidKind then
         return self:SelectRaidComponent(nil)
     end
@@ -1701,6 +1751,22 @@ function DesignerUI:ClearLayoutListener()
     if YHUD.LayoutBridge and YHUD.LayoutBridge.EndDesignLayout then
         YHUD.LayoutBridge:EndDesignLayout(true)
     end
+    if self.battlegroundLayoutActive then self:CloseBattlegroundPreview() end
+end
+
+local function ReturnFromBattlegroundLayout(session, source)
+    if not DesignerUI.active or not Designer:IsOpen() or Designer:GetSession() ~= session
+        or DesignerUI.designerMode ~= "battleground" then
+        DesignerUI:CloseBattlegroundPreview()
+        return
+    end
+    if source == "combat" or InCombat() then
+        DesignerUI.battlegroundLayoutActive = nil
+        DesignerUI:SuspendBattlegroundForCombat()
+        return
+    end
+    DesignerUI:SetBattlegroundLayoutActive(false)
+    DesignerUI:ShowWorkspace()
 end
 
 local function ReturnFromRaidLayout(session, source)
@@ -1731,6 +1797,7 @@ function DesignerUI:OpenLayoutMode()
         self:SetStatus(T("designer.error_combat", "战斗中不能进入位置设置。"))
         return false
     end
+    local battleground = self.designerMode == "battleground"
     if not YHUD:IsEnabled() then
         self:SetStatus(T("designer.error_layout_disabled", "请先启用冷却监控，再设置位置。"))
         return false
@@ -1743,6 +1810,8 @@ function DesignerUI:OpenLayoutMode()
     end
     if self.layoutListener or self.saving or self.busyKind or self.designOperation then return false end
     if not (YUI.Event and YUI.Event.Once and bridge and bridge.Open)
+        or battleground and not (self.active and self.SetBattlegroundLayoutActive
+            and bridge.BeginBattlegroundLayout)
         or raid and not (self.active and not self.raidFullPreview and self.BlockRaidEditor
             and self.CloseRaidTransientUI and bridge.BeginRaidLayout) then
         self:SetStatus(T("designer.error_layout", "位置设置当前不可用。"))
@@ -1752,7 +1821,12 @@ function DesignerUI:OpenLayoutMode()
     self:ClearLayoutListener()
     local projection = YHUD.View and YHUD.View.designProjection
     local session, ready
-    if raid then
+    if battleground then
+        session = Designer:GetSession()
+        if not session or not self:SetBattlegroundLayoutActive(true) then return false end
+        self:HideWorkspace()
+        ready = bridge:BeginBattlegroundLayout(session)
+    elseif raid then
         session = Designer:GetSession()
         if not session or self.raidEditorBlocked then return false end
         self:HideWorkspace(true)
@@ -1762,6 +1836,7 @@ function DesignerUI:OpenLayoutMode()
         if ready then self:HideWorkspace() end
     end
     if not ready then
+        if battleground then ReturnFromBattlegroundLayout(session) end
         if raid then ReturnFromRaidLayout(session) end
         self:SetStatus(T("designer.error_layout", "位置设置当前不可用。"))
         return false
@@ -1772,7 +1847,8 @@ function DesignerUI:OpenLayoutMode()
         function(_, source)
             if DesignerUI.layoutListener ~= listener then return end
             DesignerUI.layoutListener = nil
-            bridge:EndDesignLayout(false, raid and source ~= "combat" and not InCombat())
+            bridge:EndDesignLayout(false, (raid or battleground) and source ~= "combat" and not InCombat())
+            if battleground then return ReturnFromBattlegroundLayout(session, source) end
             if raid then return ReturnFromRaidLayout(session, source) end
             if not Designer:IsOpen() or projection.releasing then return end
             DesignerUI.active = true
@@ -1787,10 +1863,16 @@ function DesignerUI:OpenLayoutMode()
     )
     self.layoutListener = listener
     if not listener or not bridge:Open("yhud-content") then
-        self:ClearLayoutListener()
-        if raid then
+        if battleground then
+            if listener then YUI.Event:Off(listener) end
+            self.layoutListener = nil
+            bridge:EndDesignLayout(false, false)
+            ReturnFromBattlegroundLayout(session)
+        elseif raid then
+            self:ClearLayoutListener()
             ReturnFromRaidLayout(session)
         else
+            self:ClearLayoutListener()
             self:ShowWorkspace()
             self:ApplyPreview()
         end
@@ -1810,7 +1892,6 @@ function DesignerUI:FinishClose(reason, reopenSettings, runtimeAlreadyApplied)
         self.lastDesignOperation.animationStoppedAt = DesignerNowMS()
     end
     self:ClearBusyOperation()
-    SetDesignerActive(self, false)
     self.saving = false
     if self.finishButton and self.finishButton.SetDisabled then
         self.finishButton:SetDisabled(false)
@@ -1821,6 +1902,8 @@ function DesignerUI:FinishClose(reason, reopenSettings, runtimeAlreadyApplied)
     self:HideCancelDialog()
     self:ClearLayoutListener()
     self:HideWorkspace()
+    -- 设计和实战共用战场视图，先释放预览再恢复实战。
+    SetDesignerActive(self, false)
     self:RestoreRuntimeView(reason, runtimeAlreadyApplied)
     self.layoutSnapshot = nil
     self.runtimeLayoutSnapshot = nil
@@ -2366,7 +2449,7 @@ function DesignerUI:ForceClose(reason)
     return true
 end
 
-function DesignerUI:Open(source, setId)
+function DesignerUI:Open(source, setId, initialMode)
     if InCombat() then
         Print(T(
             "designer.error_combat_open",
@@ -2384,14 +2467,16 @@ function DesignerUI:Open(source, setId)
     if resumedSession then
         local session = Designer:GetSession()
         if self.designOperation then
+            if initialMode then self.designOperation.initialMode = initialMode end
             if self.enteringSurface then self.enteringSurface:Show() end
             return session
         end
         if source == "settings" and S.Close then S:Close() end
         if self:GetDesignEnterState() == "active" and self.active == true then
             self:ShowWorkspace()
+            if initialMode and self.SetDesignerMode then self:SetDesignerMode(initialMode) end
         else
-            self:StartStagedEnter(session, source)
+            self:StartStagedEnter(session, source, initialMode)
         end
         return session
     end
@@ -2412,7 +2497,7 @@ function DesignerUI:Open(source, setId)
             return ReturnOpenFailure(source, code, detail)
         end
         if source == "settings" and S.Close then S:Close() end
-        self:StartStagedEnter(session, source)
+        self:StartStagedEnter(session, source, initialMode)
         return session
     end
 
@@ -2452,7 +2537,7 @@ function DesignerUI:Open(source, setId)
             end
             openedSession = session
             if source == "settings" and S.Close then S:Close() end
-            DesignerUI:StartStagedEnter(session, source)
+            DesignerUI:StartStagedEnter(session, source, initialMode)
         end,
     })
     if self.busyGeneration == generation then self.busyJob = openJob end

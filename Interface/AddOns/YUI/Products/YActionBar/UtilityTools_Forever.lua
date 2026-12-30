@@ -2,7 +2,7 @@ local YUI = _G.YUI
 local YAB = YUI and YUI.YActionBar
 if not (YAB and YAB.Client and YAB.Client.classBars) then return end
 
-local Tools, Data = YAB.ClassTools, YAB.ClassToolData
+local Tools, Data, Supplies = YAB.ClassTools, YAB.ClassToolData, YAB.ItemBarConsumables
 local Spell, Item, Unit, Security = YUI.API.Spell, YUI.API.Item, YUI.API.Unit, YUI.API.Security
 local Utility = { records = {}, states = {}, itemEffects = {},
     inventoryDirty = true, bookDirty = true, auraDirty = true }
@@ -143,11 +143,12 @@ local function FindWarlockStoneEnchant(read)
     if imbueKnown and temporaryKnown then return imbue end
 end
 
-function Utility:ReadItemWeapon(weapon, slot, sharpening)
+function Utility:ReadItemWeapon(weapon, slot, id)
     local rawItemID = Item.GetInventoryItemID("player", slot)
     local itemID = Number(rawItemID)
     local empty = itemID == nil and not Security.IsSecretValue(rawItemID) and rawItemID == nil
     if weapon.itemReset or itemID and weapon.itemID and itemID ~= weapon.itemID then
+        weapon.pendingChoice, weapon.confirmedChoice = nil, nil
         ClearWeaponItem(weapon.imbue)
         if weapon.temporary then ClearWeaponItem(weapon.temporary) end
     end
@@ -160,32 +161,51 @@ function Utility:ReadItemWeapon(weapon, slot, sharpening)
     end
     equipLoc = equipLoc or itemID and Security.SafeString(Item.GetEquipLoc(itemID))
     weapon.canEnchant = not empty and equipLoc and (classID == nil or classID == 2)
-        and equipLoc ~= "INVTYPE_SHIELD" and equipLoc ~= "INVTYPE_HOLDABLE"
-    weapon.weaponMask = subclassID and 2 ^ subclassID
+        and (equipLoc == "INVTYPE_WEAPON" or slot == 16 and (equipLoc == "INVTYPE_2HWEAPON"
+            or equipLoc == "INVTYPE_WEAPONMAINHAND") or slot == 17 and equipLoc == "INVTYPE_WEAPONOFFHAND")
+    weapon.weaponMask = weapon.canEnchant and subclassID and subclassID >= 0 and subclassID < 32 and 2 ^ subclassID
 
     local read, supported
     if Item.ReadWeaponEnchants then read, supported = Item.ReadWeaponEnchants(slot, weapon.read) end
-    local enchant
+    local enchant, coating
     if read then
-        if sharpening then enchant = read.imbue
-        else enchant = FindWarlockStoneEnchant(read) end
-    elseif not supported and Item.ReadWeaponEnchant then
+        coating = read.temporary
+        if id == "warlockTools" then enchant = FindWarlockStoneEnchant(read)
+        else enchant = read.imbue end
+    elseif not supported and Item.ReadWeaponEnchant and (id == "rogueTools" or id == "warlockTools") then
         enchant = Item.ReadWeaponEnchant(slot, weapon.read.imbue)
         local legacyID = enchant and Number(enchant.enchantID)
-        if sharpening and legacyID and Data.sharpeningByEnchant[legacyID] then enchant = nil end
+        if legacyID and Data.sharpeningByEnchant[legacyID] then coating, enchant = enchant, nil end
     end
     local now = Now()
-    local itemsByEnchant = sharpening and Data.poisonByEnchant or Data.warlockStoneByEnchant
-    ReadWeaponItem(weapon.imbue, weapon, enchant, itemsByEnchant, now)
-    if sharpening then ReadWeaponItem(weapon.temporary, weapon, read and read.temporary, Data.sharpeningByEnchant, now) end
+    if id == "rogueTools" or id == "warlockTools" then
+        ReadWeaponItem(weapon.imbue, weapon, enchant, id == "rogueTools" and Data.poisonByEnchant or Data.warlockStoneByEnchant, now)
+    end
+    ReadWeaponItem(weapon.temporary, weapon, coating, Data.sharpeningByEnchant, now)
+    -- Only a flyout use on this weapon can change its preference. A main
+    -- click, an already active coating or a cancelled replacement cannot pin a rank.
+    local pending = weapon.pendingChoice
+    if pending then
+        local effect = weapon.temporary
+        if not now or now > pending.deadline then
+            weapon.pendingChoice = nil
+        elseif effect.known and effect.itemID == pending.effect then
+            -- Both hands share the inventory. Only this hand's effect can confirm a replacement.
+            if pending.previous ~= effect.itemID
+                or effect.expiration and pending.expiration and effect.expiration > pending.expiration + 1 then
+                weapon.confirmedChoice, weapon.pendingChoice = pending.id, nil
+            end
+        elseif effect.known and effect.itemID ~= pending.previous then
+            weapon.pendingChoice = nil
+        end
+    end
+    return read
 end
 
-local function ReadImbuedWeapon(weapon, slot)
-    local itemID = Number(Item.GetInventoryItemID("player", slot))
-    local equipLoc = itemID and Security.SafeString(Item.GetEquipLoc(itemID))
-    weapon.canEnchant = equipLoc and equipLoc ~= "INVTYPE_SHIELD" and equipLoc ~= "INVTYPE_HOLDABLE"
-    local read = Item.ReadWeaponEnchant and Item.ReadWeaponEnchant(slot, weapon.imbueRead)
-    if read then weapon.imbueRead = read end
+local function ReadImbuedWeapon(weapon, slot, multi)
+    local itemID = weapon.itemID
+    local read = multi and multi.imbue or Item.ReadWeaponEnchant and Item.ReadWeaponEnchant(slot, weapon.imbueRead)
+    if read and not multi then weapon.imbueRead = read end
     local has = read and Security.SafeBoolean(read.hasEnchant)
     local id = read and Number(read.enchantID)
     local remaining = read and Number(read.remainingMS)
@@ -209,17 +229,22 @@ local function ReadImbuedWeapon(weapon, slot)
     end
 end
 
+local function ItemTexture(itemID)
+    local item = Data.items[itemID]
+    return Item.GetIcon(itemID) or item and item.spec and item.spec.icon
+end
+
 function Utility:PrepareWeaponItems(id)
     self.weaponVariants = self.weaponVariants or {}
     for _, definition in pairs(Data.catalog[id]) do
-        if IsWeaponItem(definition) then
+        if IsWeaponItem(definition) and (not definition.sharpening or self.trackEnhancements) then
             for _, itemID in ipairs(definition.items) do
                 local variant = self.weaponVariants[itemID]
                 if not variant then
                     variant = {value=itemID, itemID=itemID, level=Data.items[itemID].level}
                     self.weaponVariants[itemID] = variant
                 end
-                if not variant.texture then variant.texture = Item.GetIcon(itemID) end
+                if not variant.texture then variant.texture = ItemTexture(itemID) end
             end
         end
     end
@@ -239,10 +264,12 @@ function Utility:WeaponItemDisplay(entry, fallback)
     return item and self.weaponVariants[item] or fallback, weapon, effect
 end
 
-local function InventoryItems(id)
+local function InventoryItems(id, trackEnhancements)
     local wanted = {}
     for _, definition in pairs(Data.catalog[id] or {}) do
-        for _, item in ipairs(definition.items or {}) do wanted[item] = true end
+        if not definition.sharpening or trackEnhancements then
+            for _, item in ipairs(definition.items or {}) do wanted[item] = true end
+        end
         if definition.counter then wanted[definition.counter] = true end
         for _, family in ipairs(definition.families or {}) do
             for _, spell in ipairs(family) do
@@ -259,14 +286,43 @@ local function InventoryItems(id)
     return wanted
 end
 
+local function EnhancementUsable(item)
+    return not Item.IsUsable or Security.SafeBoolean(Item.IsUsable(item)) ~= false
+end
+
+function Utility:RefreshEnhancementUsability()
+    self.enhancementUsabilityDirty = nil
+    for item, previous in pairs(self.enhancementUsable) do
+        local usable = EnhancementUsable(item)
+        if usable ~= previous then
+            self.enhancementUsable[item], self.enhancementsChanged = usable, true
+        end
+    end
+end
+
 function Utility:ReadInventory(id)
-    if not self.inventoryDirty or id == "aspects" then return end
+    if not self.inventoryDirty then return end
+    local changed, previousLevel = false, self.level
     self.counts = self.counts or {}
+    self.enhancementUsable = self.enhancementUsable or {}
+    self.enhancementUsabilityDirty = nil
     if self.inventoryBar ~= id then
-        self.inventoryBar, self.inventoryItems = id, InventoryItems(id)
+        self.inventoryBar, self.inventoryItems = id, InventoryItems(id, self.trackEnhancements)
     end
     for item in pairs(self.inventoryItems) do
         local count = Number(Item.GetCount(item, false, false, false, false))
+        local supply = Data.items[item] and Data.items[item].spec
+        if supply then
+            if not supply.weaponMask then
+                self.oilUses = self.oilUses or {}
+                self.oilUses[item] = count and count > 0 and Supplies:ReadUses(item) or nil
+                count = self.oilUses[item] or count
+            end
+            local usable
+            if count and count > 0 then usable = EnhancementUsable(item) end
+            if self.enhancementUsable[item] ~= usable then changed = true end
+            self.enhancementUsable[item] = usable
+        end
         self.counts[item] = count and math.max(0, count) or nil
     end
     self.itemKnowledge = self.itemKnowledge or {}
@@ -277,22 +333,22 @@ function Utility:ReadInventory(id)
     end
     self.level = Number(Unit.GetPlayerLevel())
     self.weapons = self.weapons or {}
-    if id == "rogueTools" or id == "warlockTools" then
-        local sharpening = id == "rogueTools"
-        for slot = 16, sharpening and 17 or 16 do
+    if self.trackEnhancements or id == "rogueTools" or id == "warlockTools" or id == "totems" then
+        local offhand = id == "rogueTools" or self.trackEnhancements and Data.catalog[id].offhandStone
+        for slot = 16, offhand and 17 or 16 do
             local weapon = self.weapons[slot]
             if not weapon then
-                weapon = {imbue={}, temporary=sharpening and {} or nil, read={imbue={}, temporary={}}}
+                weapon = {imbue={}, temporary={}, read={imbue={}, temporary={}}}
                 self.weapons[slot] = weapon
             end
-            self:ReadItemWeapon(weapon, slot, sharpening)
+            local mask, active = weapon.weaponMask, weapon.temporary.itemID
+            local read = self:ReadItemWeapon(weapon, slot, id)
+            if mask ~= weapon.weaponMask or active ~= weapon.temporary.itemID or weapon.confirmedChoice then changed = true end
+            if id == "totems" and slot == 16 then ReadImbuedWeapon(weapon, slot, read) end
         end
-    elseif id == "totems" then
-        local slot = Data.catalog.totems.imbue.weaponSlot
-        local weapon = self.weapons[slot] or {}; self.weapons[slot] = weapon
-        ReadImbuedWeapon(weapon, slot)
     end
     self.inventoryDirty = nil
+    if self.trackEnhancements and (changed or self.level ~= previousLevel) then self.enhancementsChanged = true end
 end
 
 function Utility:Variants(definition, selected)
@@ -304,9 +360,9 @@ function Utility:Variants(definition, selected)
         local weapon = definition.sharpening and self.weapons and self.weapons[definition.weaponSlot]
         for _, item in ipairs(definition.items) do
             local data, count = Data.items[item], Count(item)
-            local fits = not definition.sharpening or weapon and weapon.canEnchant and weapon.weaponMask
-                and math.floor(data.weaponMask / weapon.weaponMask) % 2 == 1
-            if fits and count and count > 0 and self.level and self.level >= data.level then
+            local fits = not definition.sharpening or weapon and Supplies.FitsWeapon(data.spec, weapon.weaponMask)
+            if fits and count and count > 0 and self.level and self.level >= data.level
+                and (not definition.sharpening or self.enhancementUsable[item]) then
                 variants[#variants + 1] = { value = item, itemID = item, level = data.level }
             end
         end
@@ -334,7 +390,7 @@ function Utility:Variants(definition, selected)
         end
     end
     for _, variant in ipairs(variants) do
-        if variant.itemID then variant.texture = Item.GetIcon(variant.itemID)
+        if variant.itemID then variant.texture = ItemTexture(variant.itemID)
         else
             local info = Info(variant.spellID)
             variant.name = info and Security.SafeString(info.name)
@@ -352,6 +408,9 @@ function Utility:Action(definition, variant)
     local product = definition.conjured and Data.products[variant.spellID]
     if product then return {type="item", item="item:" .. product.itemID} end
     if variant.itemID then
+        if definition.sharpening then
+            return { type="macro", macrotext="/use [nocombat] item:" .. variant.itemID }
+        end
         if IsWeaponItem(definition) then
             return { type = "macro", macrotext = "/use item:" .. variant.itemID .. "\n/use " .. definition.weaponSlot }
         end
@@ -374,11 +433,13 @@ end
 
 local function SaveSelection(entry, value)
     local config = YAB:GetDB().specialBars[entry.id]
+    local previous = config.classToolSelected and config.classToolSelected[entry.key]
+    if previous == value then return end
     config.classToolSelected = config.classToolSelected or {}
-    if config.classToolSelected[entry.key] == value then return end
     config.classToolSelected[entry.key] = value
     Tools:Invalidate()
     if YAB.ConfigSets then YAB.ConfigSets:SaveActiveSetting(entry.id, "classToolSelected", config.classToolSelected, "class-tool-selection", Utility) end
+    return true
 end
 
 local function Selected(button, value)
@@ -587,11 +648,77 @@ local function WithShardCost(text, reagent)
     return text
 end
 
-local function TooltipStock(tip, started, itemID)
+local function StockText(itemID)
     local count = Count(itemID)
     local tone = count == nil and "secondary" or count == 0 and "requirement" or "heading"
-    return StatusLine(tip, started, OWNED_LABEL .. " " ..
-        YUI.GUI2.Tooltip:ColorText(CountText(count), tone), nil, Item.GetIcon(itemID))
+    local label = Utility.oilUses and Utility.oilUses[itemID] and Text("enhancement_uses") or OWNED_LABEL
+    return label .. " " .. YUI.GUI2.Tooltip:ColorText(CountText(count), tone)
+end
+
+local function TooltipStock(tip, started, itemID)
+    return StatusLine(tip, started, StockText(itemID), nil, Item.GetIcon(itemID))
+end
+
+local function EnhancementMode(entry, itemID, name)
+    local preferred = entry.preferredItem
+    if not preferred then return Text("enhancement_auto") end
+    if preferred ~= itemID then name = ItemName(preferred) end
+    local mode = string.format(Text("enhancement_manual"), name or tostring(preferred))
+    if not entry.byValue[preferred] then
+        mode = mode .. " · " .. Text(#entry.variants > 0 and "enhancement_fallback" or "not_usable")
+    end
+    return mode
+end
+
+-- The title and stock describe the prepared action. Name a different active
+-- coating separately so its remaining time is never mistaken for the next use.
+local function ShowEnhancementTooltip(tip, button, entry, itemID, name)
+    local slot = entry.definition.weaponSlot
+    local weapon = Utility.weapons and Utility.weapons[slot]
+    local formatter = YUI.GUI2.Tooltip
+    local summary = Text(slot == 16 and "weapon_main" or "weapon_off")
+    local other
+    if not entry.choice then
+        local actual, _, effect = Utility:WeaponItemDisplay(entry)
+        if effect and effect.unknown then
+            summary = summary .. " · " .. formatter:ColorText(Text("state_unknown"), "secondary")
+        elseif actual and (not effect.expiration or effect.expiration > (Now() or 0)) then
+            if actual.itemID == itemID then
+                summary = summary .. " · " .. YUI.Locale:Get("YActionBar")["item_bars.tooltip.coated"]
+            else
+                other = ItemName(actual.itemID) or tostring(actual.itemID)
+            end
+        end
+    end
+    if itemID then summary = summary .. " · " .. StockText(itemID) end
+    StatusLine(tip, true, summary)
+    local combat = YAB.Adapter:InCombat()
+    local reason, tone = ItemReason(itemID)
+    if weapon and weapon.canEnchant == false then reason, tone = Text("no_weapon"), nil end
+    if combat then reason, tone = Text("conjure_target_combat"), nil end
+    if entry.choice then
+        Tools:TooltipAction(tip, "LeftButton", Text("enhancement_choose"), nil, reason, nil, tone)
+        tip:Show()
+        return
+    end
+    if other then StatusLine(tip, true, string.format(Text("active_effect"), other)) end
+    StatusLine(tip, true, EnhancementMode(entry, itemID, name), "heading")
+
+    local actions = formatter:FormatAction({button="LeftButton", text=Text("apply"),
+        textTone=reason and "secondary" or "heading"})
+    local hover = #entry.variants > 0 and Text("enhancement_hover")
+    if entry.preferredItem then
+        actions = actions .. "    " .. formatter:FormatAction({button="RightButton", text=Text("enhancement_reset"),
+            textTone=combat and "secondary" or "heading"})
+    elseif hover then
+        actions = actions .. "    " .. hover
+    end
+    tip:AddLine(" ")
+    tip:AddLine(actions, 1, 1, 1, true)
+    if entry.preferredItem and hover then StatusLine(tip, true, hover) end
+    if reason then StatusLine(tip, true, reason, tone or "requirement") end
+    Tools:TooltipSettings(tip, button)
+    tip:Show()
 end
 
 local function TooltipActiveEffect(tip, entry, variant, weapon)
@@ -670,13 +797,15 @@ function Utility:ShowTooltip(button)
     if definition.conjured then return self:ShowConjureTooltip(tip, button, entry, variant) end
     if definition.travel then return ShowTravelTooltip(tip, button, entry, variant) end
     local spellID, itemID = variant and variant.spellID, variant and variant.itemID
-    Tools:TooltipIconTitle(tip, ItemName(itemID) or Name(spellID) or Text(entry.key),
+    local itemName = ItemName(itemID)
+    Tools:TooltipIconTitle(tip, itemName or Name(spellID) or Text(entry.key),
         itemID and Item.GetIcon(itemID) or Texture(spellID))
     if itemID then
         Tools:TooltipEffect(tip, self:ItemEffect(itemID, definition.stone))
     elseif spellID then
         Tools:TooltipSpellEffect(tip, spellID)
     end
+    if definition.sharpening then return ShowEnhancementTooltip(tip, button, entry, itemID, itemName) end
     if not entry.choice then
         local reagent = spellID and Data.reagents[spellID]
         local rightReagent = entry.right and Data.reagents[entry.right]
@@ -708,7 +837,7 @@ function Utility:ShowTooltip(button)
         if weapon and weapon.canEnchant == false then leftReason, leftTone = Text("no_weapon"), nil end
         Tools:TooltipAction(tip, "LeftButton", left, leftIcon, leftReason, nil, leftTone)
         if right then Tools:TooltipAction(tip, "RightButton", right, rightIcon, rightReason, nil, rightTone) end
-        local hoverChoices = definition.hoverMenu and (not definition.shield or #entry.variants > 2)
+        local hoverChoices = definition.hoverMenu and #entry.variants > (definition.shield and 2 or 0)
         local started
         if definition.soulLinkAura then started = TooltipSoulLink(tip, entry)
         else started = TooltipActiveEffect(tip, entry, variant, weapon) end
@@ -725,8 +854,8 @@ function Utility:ShowTooltip(button)
                 if petName then started = StatusLine(tip, started, string.format(Text("active_pet"), petName)) end
             end
         end
-        local actual = weaponItem and self:WeaponItemDisplay(entry)
-        if actual and not definition.stone and variant and actual.itemID ~= itemID then
+        local actual = definition.poison and self:WeaponItemDisplay(entry)
+        if actual and variant and actual.itemID ~= itemID then
             started = StatusLine(tip, started, Text("poison_sync_pending"), "heading")
         end
         if itemID and weaponItem then TooltipStock(tip, started, itemID) end
@@ -744,7 +873,7 @@ function Utility:ShowTooltip(button)
             local reason, tone = ItemReason(variant.itemID)
             local weapon = definition.weaponSlot and self.weapons and self.weapons[definition.weaponSlot]
             if weapon and weapon.canEnchant == false then reason, tone = Text("no_weapon"), nil end
-            local action = Text(weaponItem and "apply" or "use") .. " " .. (ItemName(variant.itemID) or Text(entry.key))
+            local action = Text(weaponItem and "apply" or "use") .. " " .. (itemName or Text(entry.key))
             if weaponItem then action = string.format(Text("weapon_action"), action, Text(definition.weaponSlot == 16 and "weapon_main" or "weapon_off")) end
             Tools:TooltipAction(tip, "LeftButton", action, Item.GetIcon(variant.itemID), reason, nil, tone)
             if weaponItem then TooltipStock(tip, false, variant.itemID) end
@@ -927,14 +1056,66 @@ local function FindSavedRank(variants, saved)
     end
 end
 
+-- A bag/equipment event can still be queued when a player clicks. Arm only the
+-- preselected item on the same hand, with no other targeting action in flight.
+local function PrepareEnhancement(button, mouse, down)
+    if YAB.Adapter:InCombat() then return end
+    local entry = Utility.states[button]
+    local variant = entry.choice or entry.selected
+    local slot = entry.definition.weaponSlot
+    local weapon = Utility.weapons and Utility.weapons[slot]
+    -- The secure click wrapper closes the panel and rejects right clicks. Only
+    -- change the saved preference here, then rebuild through the normal queue.
+    if mouse == "RightButton" then
+        if down or entry.choice or not entry.enabled or not YAB.ClassBars.active[entry.id]
+            or IsAltKeyDown() or IsShiftKeyDown() or IsControlKeyDown() or YAB.KeybindMode and YAB.KeybindMode.active then return end
+        if weapon then weapon.pendingChoice, weapon.confirmedChoice = nil, nil end
+        if SaveSelection(entry, nil) then
+            YAB.ClassBars.configDirty[entry.id] = true
+            YAB.BarManager:QueueSpecialRefresh(entry.id, "class-tool-selection")
+        end
+        return
+    end
+    local ok, ready
+    if variant and weapon and weapon.canEnchant and weapon.itemID
+        and Number(Item.GetInventoryItemID("player", slot)) == weapon.itemID then
+        ok, ready = pcall(YAB.ItemBarSecure.CanStartUse, variant.itemID)
+    end
+    if weapon and not down and (mouse == "LeftButton" or mouse == "Keybind") then
+        weapon.pendingChoice = nil
+        local now = entry.choice and ok and ready and not IsAltKeyDown() and Now()
+        if now and mouse == "LeftButton" then
+            local item = variant.itemID
+            weapon.pendingChoice = {id=item, effect=Data.sharpeningByEnchant[Data.items[item].spec.enchantID],
+                previous=weapon.temporary.itemID, expiration=weapon.temporary.expiration,
+                deadline=now + 30}
+        end
+    end
+    YAB.SecureFactory:SetSecureAttribute(button, "class-tool-ready", ok and ready or nil)
+end
+
 function Utility:Configure(entry, record, config)
     local button, factory, definition = entry.button, YAB.SecureFactory, entry.definition
     local weaponItem = IsWeaponItem(definition)
+    local enabled = Tools:IsButtonEnabled(entry.id, entry.key, config)
     local saved = config.classToolSelected and config.classToolSelected[entry.key]
-    entry.variants = definition.poison and not self.poisonLearned and {} or self:Variants(definition, saved)
+    local hand = definition.sharpening and self.weapons and self.weapons[definition.weaponSlot]
+    if hand and hand.confirmedChoice then
+        if enabled then
+            saved = hand.confirmedChoice
+            SaveSelection(entry, saved)
+        end
+        hand.confirmedChoice = nil
+    end
+    if definition.sharpening then
+        entry.preferredItem = saved
+        if hand and not enabled then hand.pendingChoice = nil end
+    end
+    entry.variants = (definition.poison and not self.poisonLearned or definition.sharpening and not enabled)
+        and {} or self:Variants(definition, saved)
     entry.byValue = {}
     for _, variant in ipairs(entry.variants) do entry.byValue[variant.value] = variant end
-    if entry.id == "totems" and definition.weaponSlot then
+    if entry.id == "totems" and definition.weaponSlot and not weaponItem then
         entry.byEnchant = {}
         for _, family in ipairs(definition.families) do
             for _, id in ipairs(family) do
@@ -950,16 +1131,18 @@ function Utility:Configure(entry, record, config)
     local available = #entry.variants > 0
     if definition.poison or definition.sharpening then
         local actual, weapon, effect = self:WeaponItemDisplay(entry)
-        if definition.poison then
-            available = self.poisonLearned == true
-        else
+        if definition.sharpening then
             local active = actual and (not effect.expiration or (Now() or math.huge) < effect.expiration)
             available = weapon and weapon.canEnchant and (available or active)
-        end
-        if available and actual and effect.known and weapon.canEnchant == true then
-            selected = actual
-            entry.byValue[actual.value] = actual
-            SaveSelection(entry, actual.value)
+            -- Display the actual timer independently of the next usable item.
+            selected = selected or (available and actual or nil)
+        else
+            available = self.poisonLearned == true
+            if enabled and available and actual and effect.known and weapon.canEnchant == true then
+                selected = actual
+                entry.byValue[actual.value] = actual
+                SaveSelection(entry, actual.value)
+            end
         end
     end
     if entry.id == "mageTools" and (entry.key == "water" or entry.key == "bread") then
@@ -982,7 +1165,7 @@ function Utility:Configure(entry, record, config)
         available = entry.craft ~= nil or not weaponItem and item ~= nil
     end
     entry.selected = selected
-    local enabled = Tools:IsButtonEnabled(entry.id, entry.key, config)
+    if definition.sharpening then entry.provided = enabled and available == true end
     entry.enabled = enabled and available == true and not record.classBarEditing and not YAB.BarManager.bindPresentationActive
     if definition.soulLinkAura then
         entry.soulLinkDirty = true
@@ -1021,6 +1204,11 @@ function Utility:Configure(entry, record, config)
     for field, value in pairs(action) do factory:SetSecureAttribute(button, field .. "1", value) end
     factory:SetSecureAttribute(button, "class-tool-selected", selected and selected.value)
     factory:SetSecureAttribute(button, "class-tool-interactive", entry.enabled)
+    if definition.sharpening then
+        factory:SetSecureAttribute(button, "class-tool-ready", nil)
+        factory:SetSecureAttribute(button, "target-slot1", entry.enabled and definition.weaponSlot or nil)
+        factory:SetSecureAttribute(button, "*target-slot-Keybind", entry.enabled and definition.weaponSlot or nil)
+    end
     local shiftMenu = definition.conjured and definition.ranks == true
     factory:SetSecureAttribute(button, "class-tool-shift-menu", shiftMenu == true)
     factory:SetSecureAttribute(button, "class-tool-paired", definition.shield == true)
@@ -1045,7 +1233,7 @@ function Utility:Configure(entry, record, config)
     end
     entry.panel:Hide()
     local count = definition.mode and (not definition.shield or #entry.variants > 2) and #entry.variants or 0
-    if entry.id == "mageTools" and count > 0 then entry.choicesDirty = true end
+    if (entry.id == "mageTools" or definition.sharpening) and count > 0 then entry.choicesDirty = true end
     for index = 1, math.max(count, #entry.choices) do
         local choice, variant = entry.choices[index], entry.variants[index]
         if index <= count then
@@ -1053,6 +1241,7 @@ function Utility:Configure(entry, record, config)
                 choice = factory:CreateClassToolChoice(entry.panel, button, index); entry.choices[index] = choice
                 choice:SetScript("OnEnter", Enter); choice:SetScript("OnLeave", Leave)
                 self.states[choice] = { id=entry.id,key=entry.key,button=button,definition=definition,visual={} }
+                if definition.sharpening then choice:HookScript("PreClick", PrepareEnhancement) end
             end
             local state = self.states[choice]
             state.choice, state.byValue = variant, entry.byValue
@@ -1072,6 +1261,10 @@ function Utility:Configure(entry, record, config)
             factory:SetSecureAttribute(choice, "checkfocuscast", friendly or nil)
             factory:SetSecureAttribute(choice, "class-tool-select-on-right", definition.selectOnRight == true)
             factory:SetSecureAttribute(choice, "class-tool-cast-only", weaponItem)
+            if definition.sharpening then
+                factory:SetSecureAttribute(choice, "class-tool-ready", nil)
+                factory:SetSecureAttribute(choice, "target-slot1", entry.enabled and definition.weaponSlot or nil)
+            end
             factory:SetSecureAttribute(choice, "type2", nil)
             factory:SetSecureAttribute(choice, "macrotext2", nil)
             factory:SetSecureAttribute(choice, "class-tool-value", variant.value)
@@ -1087,7 +1280,7 @@ function Utility:Configure(entry, record, config)
         end
     end
     factory:SetSecureAttribute(button, "class-tool-choices", count)
-    if definition.hoverMenu then
+    if definition.hoverMenu and not definition.sharpening then
         factory:PrepareTotemOpener(button, entry.panel, record.totemController, definition.hoverMenu)
     end
     Tools:PrepareButton(button, entry.id, entry.key)
@@ -1117,11 +1310,19 @@ end
 
 function Utility:Build(record, config, append)
     if YAB.Adapter:InCombat() then return end
+    local track = Supplies ~= nil and (Tools:IsButtonEnabled(record.id, "mainhandStone", config)
+        or Tools:IsButtonEnabled(record.id, "offhandStone", config))
+    local trackingChanged = (self.trackEnhancements == true) ~= track
+    if trackingChanged then
+        self.enhancementUsable = nil
+        self.trackEnhancements, self.inventoryBar, self.inventoryDirty = track, nil, true
+    end
     local bookDirty = self.bookDirty
     self:ReadBook()
     if record.id == "rogueTools" and (bookDirty or self.poisonLearned == nil) then self:ReadPoisonSkill() end
-    if record.id == "rogueTools" or record.id == "warlockTools" then self:PrepareWeaponItems(record.id) end
+    self:PrepareWeaponItems(record.id)
     self:ReadInventory(record.id)
+    self.enhancementsChanged = nil
     if record.id == "mageTools" then
         local learned = {}
         for index = #Data.manaGemSpells, 1, -1 do
@@ -1163,11 +1364,12 @@ function Utility:Build(record, config, append)
                 end
                 entries[key], self.states[button] = entry, entry
                 button.ClassToolSelected = Selected
-                if record.id == "mageTools" and definition.mode then
+                if definition.sharpening then button:HookScript("PreClick", PrepareEnhancement) end
+                if definition.sharpening or record.id == "mageTools" and definition.mode then
                     -- Keep the secure opener intact. A show can precede the queued bag refresh.
                     panel:HookScript("OnShow", function()
-                        if not (entry.enabled and YAB.ClassBars.active.mageTools) then return end
-                        Utility:ReadInventory("mageTools")
+                        if not (entry.enabled and YAB.ClassBars.active[entry.id]) then return end
+                        Utility:ReadInventory(entry.id)
                         Utility:RefreshChoices(entry, button:GetAttribute("class-tool-selected"))
                     end)
                 end
@@ -1193,11 +1395,15 @@ function Utility:Build(record, config, append)
             if definition.binding and YAB.SoulstoneBinding then YAB.SoulstoneBinding:Prepare(entry) end
         end
     end
+    if entries.mainhandStone and entries.offhandStone then
+        entries.mainhandStone.button:SetFrameRef("other-hand-panel", entries.offhandStone.panel)
+        entries.offhandStone.button:SetFrameRef("other-hand-panel", entries.mainhandStone.panel)
+    end
     if bindingsChanged and record.classToolPrepared and YAB.Keybinds then
         YAB.Keybinds:ApplyRuntimeBindings(true)
     end
     record.classToolPrepared = true
-    if (record.id=="paladinTools" or record.id=="warlockTools") and YAB.BarManager.SyncClassBarEvents then YAB.BarManager:SyncClassBarEvents() end
+    if (trackingChanged or record.id=="paladinTools" or record.id=="warlockTools") and YAB.BarManager.SyncClassBarEvents then YAB.BarManager:SyncClassBarEvents() end
     if record.id == "mageTools" then self.resetConjured = nil end
     self.auraNames = {}
     for _, entry in pairs(entries) do
@@ -1425,7 +1631,7 @@ function Utility:UpdateVisual(button, entry, variant, choice, selected)
         if not preview or craftedWeaponStone and not stoneUsable then weaponEffect = effect end
     end
     state.hasAction, state.texture = true, variant and variant.texture
-        or definition.previewItem and Item.GetIcon(definition.previewItem)
+        or definition.previewIcon
         or Texture(Data.preview[entry.id][entry.key])
     state.countText, state.checked, state.missingBuff = "", false, false
     state.auraIconOverlay = not choice and entry.auraDisplay ~= nil
@@ -1486,7 +1692,7 @@ function Utility:UpdateVisual(button, entry, variant, choice, selected)
             state.cooldownEnable, state.cooldownIsStatus = true, true
         end
     end
-    local activeEffect = not choice and (definition.hoverMenu or TracksAuraIdentity(definition))
+    local activeEffect = not choice and not weaponItem and (definition.hoverMenu or TracksAuraIdentity(definition))
     if activeEffect then
         self:ApplyActiveEffect(entry, variant, state, weapon)
     elseif not choice and definition.aura then
@@ -1552,14 +1758,14 @@ function Utility:RefreshChoices(entry, selected)
     end
 end
 
-function Utility:Refresh(record, usableOnly)
+function Utility:Refresh(record, usableOnly, handsOnly)
     if not Data.catalog[record.id] then return end
     usableOnly = usableOnly and record.id == "mageTools" and not self.inventoryDirty and not self.bookDirty
         and not self.auraDirty and self.inventoryBar == record.id
     if record.id == "mageTools" then self.mageUsableChecks, self.mageUsableChanges = 0, 0 end
     if self.inventoryDirty then self:ReadInventory(record.id) end
     if record.id=="warlockTools" and YAB.SoulstoneBinding then YAB.SoulstoneBinding:Refresh() end
-    if self.auraDirty then
+    if self.auraDirty and not handsOnly then
         self.auras, self.auraUnavailable = nil, nil
         if Unit.ReadHelpfulTimersByName and ((record.id ~= "aspects" and record.id ~= "mageTools")
             or self.auraNames and next(self.auraNames)) then
@@ -1571,10 +1777,10 @@ function Utility:Refresh(record, usableOnly)
         if entry.definition.team and YAB.PaladinBlessings then YAB.PaladinBlessings:Refresh(entry)
         elseif entry.definition.soulLinkAura then
             if entry.button:IsShown() then RefreshSoulLink(entry) end
-        elseif entry.button:IsShown() then
+        elseif entry.button:IsShown() and (not handsOnly or entry.definition.sharpening) then
             local selected = entry.button:GetAttribute("class-tool-selected")
             local variant = entry.byValue[selected] or entry.selected
-            if entry.definition.poison or entry.definition.sharpening then
+            if entry.definition.poison then
                 local actual, weapon, effect = self:WeaponItemDisplay(entry)
                 if actual and effect.known and weapon.canEnchant == true and (not variant or actual.value ~= variant.value)
                     and not YAB.ClassBars.configDirty[entry.id] then
@@ -1588,7 +1794,8 @@ function Utility:Refresh(record, usableOnly)
             end
             -- Mage choices stay individually shown even when their parent is closed.
             -- Prime once after binding and reconcile a secure selection even after closing.
-            if #entry.choices > 0 and (entry.id ~= "mageTools" or entry.choicesDirty or entry.panel:IsShown()) then
+            if #entry.choices > 0 and (entry.id ~= "mageTools" and not entry.definition.sharpening
+                or entry.choicesDirty or entry.panel:IsShown()) then
                 self:RefreshChoices(entry, selected)
             end
             if GameTooltip:IsOwned(entry.button) then self:ShowTooltip(entry.button) end
@@ -1671,9 +1878,10 @@ function Utility:OnEvent(event, ...)
             YAB.BarManager:QueueSpecialRefresh("totems", event)
         end
     end
-    local itemWeapons = active.rogueTools or active.warlockTools
+    local itemWeapons = self.trackEnhancements or active.rogueTools or active.warlockTools
     local enchantChanged = event == "WEAPON_ENCHANT_CHANGED" or event == "PLAYER_REGEN_ENABLED"
     if itemWeapons and enchantChanged then self.inventoryDirty = true end
+    if self.trackEnhancements and event == "SPELL_UPDATE_USABLE" then self.enhancementUsabilityDirty = true end
     if itemWeapons and event == "PLAYER_EQUIPMENT_CHANGED" and self.weapons then
         local slot = Number((...))
         for index = 16, 17 do
@@ -1694,8 +1902,8 @@ function Utility:OnEvent(event, ...)
             -- Team blessings consume reagent counts during visual refresh and own their roster invalidation.
             -- Only stones and weapon supplies change the prepared actions on inventory updates.
             -- The mage scroll host checks its bag coordinates and choices separately.
-            if (not bagOnly or id == "rogueTools" or id == "warlockTools")
-                and id ~= "paladinBlessings" and id ~= "aspects" and (id ~= "totems" or not weaponChanged) then
+            if (not bagOnly and not weaponChanged or id == "rogueTools" or id == "warlockTools")
+                and id ~= "paladinBlessings" and id ~= "aspects" then
                 YAB.ClassBars.configDirty[id] = true
             end
         end
@@ -1735,8 +1943,11 @@ function Utility:Stop(id)
     end
     self.inventoryDirty, self.bookDirty, self.auraDirty = true, true, true
     self.inventoryBar, self.inventoryItems = nil, nil
-    if id == "rogueTools" or id == "warlockTools" or id == "totems" then self.weapons = nil end
-    if id == "rogueTools" or id == "warlockTools" then self.weaponVariants, self.poisonLearned = nil, nil end
+    if id ~= "paladinBlessings" then
+        self.trackEnhancements = nil
+        self.enhancementUsable, self.enhancementUsabilityDirty = nil, nil
+        self.weapons, self.weaponVariants, self.poisonLearned, self.enhancementsChanged, self.oilUses = nil, nil, nil, nil, nil
+    end
 end
 
 function Utility:GetPreviewKeys(id, config)
@@ -1764,5 +1975,6 @@ function Utility:GetSampleSpellID(id, position, config)
     if id == "paladinBlessings" then return key~="manage" and config.teamBlessings and config.teamBlessings[key] or nil,key end
     local gemSlot = id == "mageTools" and key and Tools.manaGemSlot[key]
     if gemSlot and self.manaGemSpells then return self.manaGemSpells[gemSlot], key end
-    return Data.preview[id] and Data.preview[id][key], key
+    local definition = Data.catalog[id] and Data.catalog[id][key]
+    return Data.preview[id] and Data.preview[id][key], key, definition and definition.previewIcon
 end

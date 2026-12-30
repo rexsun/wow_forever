@@ -41,14 +41,10 @@ Data.catalog.warlockTools = {
     ritual = { counter = 6265, families = { {698} }, right = {437169} },
 }
 local poisons = {6947,6949,6950,8926,8927,8928,2892,2893,8984,8985,20844,3775,3776,5237,6951,9186,10918,10920,10921,10922}
--- Forever 1.60.1.71037: ItemSparse, ItemXItemEffect, SpellEffect and SpellEquippedItems.
-local sharpening = {}
 Data.poisonSkillLine, Data.poisonSkillSpell = 40, 2842
 Data.catalog.rogueTools = {
     mainhand = { mode = "cast", poison = true, weaponSlot = 16, items = poisons },
     offhand = { mode = "cast", poison = true, weaponSlot = 17, items = poisons },
-    mainhandStone = { mode = "cast", sharpening = true, weaponSlot = 16, items = sharpening, previewItem = 2862 },
-    offhandStone = { mode = "cast", sharpening = true, weaponSlot = 17, items = sharpening, previewItem = 2862 },
 }
 Data.catalog.priestTools = {
     fortitude = { friend = true, aura = true, families = { Family(1243,1244,1245,2791,10937,10938) }, right = {21562,21564} },
@@ -142,13 +138,10 @@ for _, row in ipairs({{1254,1803,758},{13699,1823,17945},{13700,1824,17947},{137
 end
 Data.sharpeningByEnchant = {}
 Data.sharpeningAlternates = {}
-for _, row in ipairs({{2862,1,40,2828,33219},{287978,1,40,2828,33219},{3239,1,19,3112,9264},
-    {2863,5,13,2829,33219},{3240,5,20,3113,9264},{2871,15,14,2830,33219},{3241,15,21,3114,9264},
-    {7964,25,483,9900,33219},{7965,25,484,9903,9264},{12404,35,1643,16138,33219},{12643,35,1703,16622,9264},
-    {18262,50,2506,22756,42483},{287980,1,2506,22756,42483},{23122,50,2684,28891,1097203},{211845,0,7098,430392,42483}}) do
-    local item, level, enchant, spell, mask = row[1], row[2], row[3], row[4], row[5]
-    sharpening[#sharpening + 1] = item
-    Data.items[item] = {level=level, useSpellID=spell, weaponMask=mask}
+local supplies = YAB.ItemBarConsumables
+for _, spec in ipairs(supplies and supplies.weapons or {}) do
+    local item, enchant = spec.id, spec.enchantID
+    Data.items[item] = {level=spec.minLevel, useSpellID=spec.spellID, spec=spec}
     local original = Data.sharpeningByEnchant[enchant]
     if original then Data.sharpeningAlternates[original] = item
     else Data.sharpeningByEnchant[enchant] = item end
@@ -165,13 +158,27 @@ for _, item in ipairs({5232,16892,16893,16895,16896}) do Data.items[item] = { le
 Data.preview = {
     mageTools = { scroll=1296017, intellect=1459, armor=6117, water=10140, bread=28612, teleport=3561, portal=10059 },
     aspects = { aspect1=13163,aspect2=13165,aspect3=5118,aspect4=13161,aspect5=13159,aspect6=20043,
-        aspect7=415423,aspect8=469145,trueshotAura=TRUESHOT_AURA[1],pet=883 },
+        aspect7=415423,aspect8=469145,trueshotAura=TRUESHOT_AURA[1],tracking=1494,pet=883 },
     totems = { summon=66842,earth=8071,fire=3599,water=5394,air=8512,recall=36936,imbue=8232,shield=324 },
     warlockTools = { demon=688,soulLink=19028,healthstone=6201,soulstone=693,firestone=6366,spellstone=2362,armor=706,ritual=698 },
-    rogueTools = { mainhand=8679,mainhandStone=2828,offhand=2823,offhandStone=2828 }, priestTools={fortitude=1243,spirit=14752,shadow=976,innerfire=588},
+    rogueTools = { mainhand=8679,offhand=2823 }, priestTools={fortitude=1243,spirit=14752,shadow=976,innerfire=588},
     paladinBlessings={manage=25898,MAGE=25894,HUNTER=25782,SHAMAN=25894,WARLOCK=25894,ROGUE=25782,PRIEST=25894,PALADIN=25898,DRUID=25898,WARRIOR=25782},
     paladinTools={blessing=19740,teamBlessing=25898,righteous=25780,seal=20154},druidTools={mark=1126,thorns=467},warriorTools={battle=6673},
 }
+
+local enhancementSlots = {mainhandStone=16, offhandStone=17}
+for id, catalog in pairs(Data.catalog) do
+    local order = supplies and supplies:WeaponOrder(YAB.ClassTools:GetClassToken(id)) or {}
+    for _, key in ipairs(YAB.ClassTools.buttonKeys[id]) do
+        local slot = enhancementSlots[key]
+        if slot then
+            -- Dual wielders have the sharpening stone and weightstone first.
+            local item = Data.items[order[slot - 15]]
+            catalog[key] = {mode="cast", sharpening=true, hoverMenu="enhancement", weaponSlot=slot, items=order,
+                previewIcon=item and item.spec.icon}
+        end
+    end
+end
 
 for slot, key in ipairs(YAB.ClassTools.manaGemKeys) do
     Data.catalog.mageTools[key] = {manaGemSlot=slot, conjured=true, hideCount=true, consumeText="use",
@@ -180,6 +187,9 @@ for slot, key in ipairs(YAB.ClassTools.manaGemKeys) do
 end
 
 function Data:SupportsSelection(id, key, value)
+    if id == "aspects" and key == "tracking" then
+        return YAB.HunterTracking and YAB.HunterTracking:IsTrackingSpell(value) or false
+    end
     local definition = self.catalog[id] and self.catalog[id][key]
     if not definition then return false end
     for _, item in ipairs(definition.items or {}) do if item == value then return true end end

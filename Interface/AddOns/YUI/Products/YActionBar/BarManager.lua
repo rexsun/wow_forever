@@ -7880,6 +7880,7 @@ function BarManager:RegisterEvents()
         end
     end
     self:SyncClassBarEvents()
+    self:SyncItemBarEvents()
     self:RefreshActionBroadcasterMode("register")
 end
 
@@ -7889,7 +7890,7 @@ function BarManager:SyncClassBarEvents()
     local ordinary, extra = self:HasOrdinaryActionButtons(), self.bars and self.bars.extraAction ~= nil
     local auraEnabled = AuraTimersEnabled(GetDB())
     for _, event in ipairs(bars.events) do
-        local wanted = bars:ConsumesEvent(event) or (BASE_HOT_EVENTS[event]
+        local wanted = bars:ConsumesEvent(event) or (YAB.ItemBars and YAB.ItemBars.contextEvents and YAB.ItemBars:WantsEvent(event)) or (BASE_HOT_EVENTS[event]
             and ShouldRegisterHotEvent(event, auraEnabled, ordinary, extra))
         local registered = frame:IsEventRegistered(event)
         local groupAura=event=="UNIT_AURA" and ((bars.active.paladinBlessings and YAB.PaladinBlessings and YAB.PaladinBlessings.groupAuraActive)
@@ -7920,9 +7921,35 @@ function BarManager:SyncClassBarEvents()
     end
 end
 
+-- Class tools and ordinary action buttons can independently own the target
+-- and weapon events. Reconcile subscriptions only when ownership changes.
+function BarManager:SyncItemBarEvents()
+    local frame, items = self.hotEventFrame, YAB.ItemBars
+    if not (frame and items and items.contextEvents) then return end
+    for _, event in ipairs(items.contextEvents) do
+        local wanted = items:WantsEvent(event) or (YAB.ClassBars and YAB.ClassBars:ConsumesEvent(event))
+            or (BASE_HOT_EVENTS[event] and ShouldRegisterHotEvent(event, false,
+                self:HasOrdinaryActionButtons(), self.bars and self.bars.extraAction ~= nil))
+        local registered = frame:IsEventRegistered(event)
+        if wanted and not registered then
+            if pcall(frame.RegisterEvent, frame, event) then self.eventCount = self.eventCount + 1 end
+        elseif not wanted and registered then
+            frame:UnregisterEvent(event)
+            self.eventCount = math.max(self.eventCount - 1, 0)
+        end
+    end
+end
+
 function BarManager:OnEvent(event, ...)
+    if event == "PLAYER_TARGET_CHANGED" or event == "WEAPON_ENCHANT_CHANGED"
+        or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ENCOUNTER_END" then
+        local items = YAB.ItemBars
+        if items and items.contextEvents and items:WantsEvent(event) then items:OnEvent(event, ...) end
+        if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ENCOUNTER_END" then return end
+    end
     if YAB.ClassBars and YAB.ClassBars:ConsumesEvent(event) then
         YAB.ClassBars:OnEvent(event, ...)
+        if event == "MINIMAP_UPDATE_TRACKING" then return end
         -- A restriction boundary can change the readability of every slot. Only
         -- reuse mappings if the generation before this burst was complete.
         if event == "ADDON_RESTRICTION_STATE_CHANGED" and YAB.Client and YAB.Client.id == "forever" then

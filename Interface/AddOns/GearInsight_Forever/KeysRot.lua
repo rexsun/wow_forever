@@ -670,7 +670,7 @@ ev:SetScript("OnEvent", function(_, e, a1, a2, a3)
         -- 12-15 多轴仪表盘开着：复盘小窗代替聊天框这一句（只看自己，不发任何频道）
         if r and ns.KeysDash and ns.KeysDash.Active() then
             if ns.KeysDash.OnFightEnd then ns.KeysDash.OnFightEnd(r) end   -- 弹不弹由它按设置定（默认只首领战）
-        elseif f.n >= 10 and board and board:IsShown() then
+        elseif f.n >= 10 and board and board:IsShown() and not (ns.KeysDash and ns.KeysDash.RMode and ns.KeysDash.RMode() == "never") then
             ns.Print(string.format(ns.L("上一场跟手法一致 %d%%（%d 下）", "Last fight: %d%% matched the rotation (%d casts)"), math.floor(f.hit / f.n * 100 + 0.5), f.n))
         end
         S.cp = 0

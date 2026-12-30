@@ -4694,16 +4694,22 @@ end
 
 function View:ReassertDesignProjectionLiveSuppression()
     local projection = self.designProjection
-    if not (self.designMode and projection and projection.liveStates) then
+    if not (self.designMode and projection) then
         return false
     end
     local suppressed = false
-    for groupId in pairs(projection.liveStates) do
-        suppressed = SuppressLiveProjectionGroup(
-            self,
-            projection,
-            groupId
-        ) or suppressed
+    if projection.liveStates then
+        for groupId in pairs(projection.liveStates) do
+            suppressed = SuppressLiveProjectionGroup(self, projection, groupId) or suppressed
+        end
+    end
+    -- 关闭职业监控登录后首次在设计中启用，已就绪的投影还没有实战框体快照。
+    if self.designReadyGroups then
+        for groupId, ready in pairs(self.designReadyGroups) do
+            if ready and not (projection.liveStates and projection.liveStates[groupId]) then
+                suppressed = SuppressLiveProjectionGroup(self, projection, groupId) or suppressed
+            end
+        end
     end
     return suppressed
 end
@@ -5392,7 +5398,11 @@ end
 -- 切分类只切换独立的设计投影。保留组内布局、计时策略及实时框体的原始透明度。
 function View:SetDesignerClassLayer(active, ghost)
     local layer
-    if not active then layer = ghost and "ghost" or "hidden" end
+    self.designClassGhostRequested = not active and ghost == true or nil
+    if not active then
+        layer = ghost and (not YHUD.IsClassMonitorEnabled or YHUD:IsClassMonitorEnabled())
+            and "ghost" or "hidden"
+    end
     if self.designClassLayer == layer then return false end
     self:CancelDesignerDrags()
     self.designClassLayer = layer
@@ -5402,7 +5412,7 @@ function View:SetDesignerClassLayer(active, ghost)
     if self.ApplyGroupDisplayLayers then self:ApplyGroupDisplayLayers(projection.profile, projection) end
     for id, runtime in pairs(projection.groups) do
         if layer then self:FinishStagedDesignGroup(id) end
-        runtime.frame:SetAlpha(layer == "ghost" and 0.25 or 1)
+        runtime.frame:SetAlpha(1)
         runtime.frame:EnableMouse(not layer and not self.designLayoutMode)
         self:RefreshDesignProjectionVisibility(runtime)
     end
@@ -5430,7 +5440,7 @@ function View:EnterStagedDesignGroup(groupId, animationOwner)
         runtime.designAlpha = frame.GetAlpha and frame:GetAlpha() or 1
     end
     if frame.SetAlpha then
-        frame:SetAlpha(self.designClassLayer == "ghost" and 0.25 or (animationOwner and 0 or 1))
+        frame:SetAlpha(animationOwner and not self.designClassLayer and 0 or 1)
     end
     frame:EnableMouse(not self.designLayoutMode and not self.designClassLayer)
     if not runtime.designClick then
@@ -5581,6 +5591,7 @@ function View:PrepareDesignMode(
     local wasEnabled = self.designMode == true
     if not enabled then
         self.designClassLayer = nil
+        self.designClassGhostRequested = nil
         self:SetDesignGlowPreview(nil, nil, nil)
         self:SetDesignDurationPreviewEnabled(false)
         FinishDesignGroupDrag(self.activeDesignGroupDrag)

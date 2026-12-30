@@ -1,6 +1,46 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-146|forever|7c048245b2188d641d97888ac98996d912cbc496a3bfd9f1e1ad1d7e3153b168
+    {
+        version = "orbit-146",
+        date = "2026-12-30",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：信息条 可固定模块宽度，在设计器中预览不同队伍人数下的标记条。",
+                "新增：传送 可固定使用背包中的某颗炉石，也可随机选择。",
+                "新增：专业 启用专业助手后，可查看就绪数量、剩余时间和缺少的材料。",
+                "新增：专业冷却 可从专业菜单选择提醒项目，共享冷却的炼金配方合并计数。",
+                "优化：布局编辑器 顶部工具栏可下移，支持按分类筛选、查找框体和搜索锚定对象。",
+            },
+            enUS = {
+                "Added: Info Bar supports fixed module widths and marker bar previews for different group sizes.",
+                "Added: Teleports lets you pin a Hearthstone from your bags or choose one at random.",
+                "Added: Professions shows ready counts, time remaining and missing materials with Profession Assistant enabled.",
+                "Added: Profession Cooldowns let you choose reminders from the menu and count shared transmutation cooldowns once.",
+                "Improved: Layout Editor lets you lower the toolbar, filter by category and search frames and anchors.",
+            },
+        },
+    },
+-- YUI-Notes-Record: orbit-146|mainline|89858a46f680e08f8820dcc952802c50fa8445f6bf4de66adcb41347af937282
+    {
+        version = "orbit-146",
+        date = "2026-12-30",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：信息条 可固定模块宽度，在设计器中预览不同队伍人数下的标记条。",
+                "优化：传送 补充可选炉石，未携带普通炉石时也能随机使用已收藏的炉石玩具。",
+                "优化：布局编辑器 顶部工具栏可下移，支持按分类筛选、查找框体和搜索锚定对象。",
+            },
+            enUS = {
+                "Added: Info Bar supports fixed module widths and marker bar previews for different group sizes.",
+                "Improved: Teleports supports more Hearthstones and can randomize collected toys without a regular Hearthstone.",
+                "Improved: Layout Editor lets you lower the toolbar, filter by category and search frames and anchors.",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-145|mainline|86ad3d8a3eb56e948c84502006d0fe2036def7699e30cbfad2308ceb0aeb825a
 -- YUI-Notes-Record: orbit-145|forever|98ed7f6cfd6e2ed06112edeb356b2a017a7dd8eb85d1f7ae62e0cb111f5a38b1
     {
@@ -238,20 +278,6 @@ CL:Register("ybar", {
             },
         },
     },
--- YUI-Notes-Record: orbit-136|forever|f79e43738040536559e700f66028167602246c2c2e0c716e7da2b536fe019e0f
-    {
-        version = "orbit-136",
-        date = "2026-11-26",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "修复部分角色金币未计入统计的问题。",
-            },
-            enUS = {
-                "Fixed missing character balances in gold totals.",
-            },
-        },
-    },
 -- YUI-Notes-Record: orbit-134|mainline|a1bc0c04e35731231842fb24af74129a723cc86f506aaaf01d107d96e8342751
     {
         version = "orbit-134",
@@ -279,20 +305,6 @@ CL:Register("ybar", {
             },
             enUS = {
                 "Improved profession-rank colors so ranks below the cap no longer use an error color.",
-            },
-        },
-    },
--- YUI-Notes-Record: orbit-132|mainline|450c817310190f1ac30906f706bb6e03bb4d7545d2f4f03d287a478cb62833e1
-    {
-        version = "orbit-132",
-        date = "2026-11-13",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated compatibility with newer YUI addons.",
             },
         },
     },

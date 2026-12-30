@@ -6,4 +6,5 @@ local Appearance = GUI2 and GUI2.WindowAppearance
 if not Appearance then return end
 
 ns.AuctionHelperAppearance = Appearance
+
 return Appearance

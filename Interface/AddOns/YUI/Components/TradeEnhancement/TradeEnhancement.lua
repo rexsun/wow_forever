@@ -69,6 +69,7 @@ local batchBuyControls
 local batchBuyContext
 local batchBuyQueue
 local batchBuyQueueFrame
+local Batch = { timeout = 5 }
 local batchBuyFrameEventOwner = {
     traceName = "TradeEnhancement.BatchBuyFrame",
     appearance = {},
@@ -80,6 +81,17 @@ YUI.Trade.Record = YUI.Trade.Record or {}
 
 local function T(key)
     return LC[key] or key
+end
+
+function Batch.IsPublic(value)
+    local security = YUI.API and YUI.API.Security
+    if security and security.IsSecretValue then return not security.IsSecretValue(value) end
+    return not (_G.issecretvalue and _G.issecretvalue(value))
+end
+
+function Batch.Merchant()
+    local guid = UnitGUID and UnitGUID("npc")
+    if Batch.IsPublic(guid) and type(guid) == "string" and guid ~= "" then return guid end
 end
 
 local function GetDB()
@@ -1219,13 +1231,15 @@ local function GetCurrencyQuantityFromLink(link)
     return quantity
 end
 
-local function GetMerchantCurrencyCostPurchaseLimit(merchantIndex, stackCount)
+local function GetMerchantCurrencyCostPurchaseLimit(merchantIndex, stackCount, costs)
     if type(GetMerchantItemCostInfo) ~= "function" or type(GetMerchantItemCostItem) ~= "function" then
         return nil, false
     end
 
-    local costCount = tonumber(GetMerchantItemCostInfo(merchantIndex)) or 0
-    if costCount < 1 then
+    local costCount = GetMerchantItemCostInfo(merchantIndex)
+    if not Batch.IsPublic(costCount) then return nil, false end
+    costCount = tonumber(costCount) or 0
+    if costCount < 1 or (costs and costs.count and costs.count ~= costCount) then
         return nil, false
     end
 
@@ -1233,7 +1247,16 @@ local function GetMerchantCurrencyCostPurchaseLimit(merchantIndex, stackCount)
     local limit, hasItemCost
     for costIndex = 1, costCount do
         local _, cost, costLink = GetMerchantItemCostItem(merchantIndex, costIndex)
+        if not Batch.IsPublic(cost) or not Batch.IsPublic(costLink) then return nil, false end
         cost = tonumber(cost)
+        -- Keep the exact payment items/currencies and amounts from the confirmation.
+        if costs then
+            if not costs.count then
+                costs[costIndex] = { link = costLink, amount = cost }
+            elseif costs[costIndex].link ~= costLink or costs[costIndex].amount ~= cost then
+                return nil, false
+            end
+        end
         local owned = GetCurrencyQuantityFromLink(costLink)
         if YUI.IsRetail and IsItemHyperlink(costLink) then
             -- Limited currency items require the native delayed confirmation.
@@ -1258,17 +1281,18 @@ local function GetMerchantCurrencyCostPurchaseLimit(merchantIndex, stackCount)
         end
     end
 
+    if costs then costs.count = costCount end
     return limit, limit ~= nil, hasItemCost
 end
 
-local function GetMerchantPurchaseLimit(owner, merchantIndex, nativeMaxStack, productLink)
+local function GetMerchantPurchaseLimit(owner, merchantIndex, nativeMaxStack, productLink, costs)
     local limit = GetBatchBuyMaxQuantity()
     nativeMaxStack = tonumber(nativeMaxStack)
 
     local _, _, price, stackCount, numAvailable, extendedCost, _, isPurchasable = GetMerchantInfoForIndex(merchantIndex)
     if YUI.IsRetail and isPurchasable == false then return 0, false end
     stackCount = ClampInteger(stackCount, 1, nil, 1)
-    local currencyCostLimit, currencyCostQueue, hasItemCost = GetMerchantCurrencyCostPurchaseLimit(merchantIndex, stackCount)
+    local currencyCostLimit, currencyCostQueue, hasItemCost = GetMerchantCurrencyCostPurchaseLimit(merchantIndex, stackCount, costs)
     currencyCostQueue = extendedCost == true
         and not (owner and owner.showNonrefundablePrompt)
         and IsItemHyperlink(productLink)
@@ -1343,11 +1367,12 @@ local function GetMerchantPurchaseLimit(owner, merchantIndex, nativeMaxStack, pr
         currencyCostQueue and hasItemCost or false
 end
 
-local function GetMerchantNativeMaxStack(merchantIndex)
+local function GetMerchantNativeMaxStack(merchantIndex, strict)
     if type(GetMerchantItemMaxStack) == "function" then
-        return ClampInteger(GetMerchantItemMaxStack(merchantIndex), 1, nil, 1)
+        local limit = GetMerchantItemMaxStack(merchantIndex)
+        if Batch.IsPublic(limit) and type(limit) == "number" and limit >= 1 then return math.floor(limit) end
     end
-    return 1
+    if not strict then return 1 end
 end
 
 local function IsBatchBuySpecialPurchase(context)
@@ -1356,6 +1381,18 @@ end
 
 local function IsBatchBuyCurrencyCostQueue(context)
     return context and context.currencyCostQueue == true
+end
+
+function Batch.WholePacks(context)
+    return YUI.IsForever or (YUI.IsRetail and (not IsBatchBuySpecialPurchase(context) or context.currencyCostQueue))
+end
+
+function Batch.NormalizePurchaseLimit(context)
+    if Batch.WholePacks(context) then
+        local step = context.stackCount
+        context.purchaseLimit = math.floor(context.purchaseLimit / step) * step
+    end
+    return context.purchaseLimit > 0
 end
 
 local function GetMerchantItemLinkSafe(merchantIndex)
@@ -1452,7 +1489,7 @@ local function IsSinglePurchaseMerchantItem(context)
     return (tonumber(context.nativeMaxStack) or 0) <= 1
 end
 
-local function RefreshBatchBuyContext(context)
+local function RefreshBatchBuyContext(context, queue)
     if not context or not MerchantFrame or not MerchantFrame:IsShown() or not IsMerchantBuyTabActive() then
         return false
     end
@@ -1465,13 +1502,38 @@ local function RefreshBatchBuyContext(context)
         return false
     end
 
-    local name, texture, price, stackCount, numAvailable, extendedCost, currencyID = GetMerchantInfoForIndex(merchantIndex)
+    local name, texture, price, stackCount, numAvailable, extendedCost, currencyID, purchasable = GetMerchantInfoForIndex(merchantIndex)
+    local currentLink = GetMerchantItemLinkSafe(merchantIndex)
+    local currentID = GetMerchantItemIDSafe(merchantIndex)
+    local nativeMaxStack = GetMerchantNativeMaxStack(merchantIndex, queue and queue.verify)
+    if queue and queue.verify then
+        local guid = Batch.Merchant()
+        if not Batch.IsPublic(currentID) or not Batch.IsPublic(currentLink) or not Batch.IsPublic(name)
+            or not Batch.IsPublic(price) or not Batch.IsPublic(stackCount) or not Batch.IsPublic(numAvailable)
+            or not Batch.IsPublic(extendedCost) or not Batch.IsPublic(currencyID) or not Batch.IsPublic(purchasable) then
+            return false, true
+        end
+        if (queue.guid and guid and queue.guid ~= guid)
+            or (context.link and currentLink and currentLink ~= context.link)
+            or (context.itemID and currentID and currentID ~= context.itemID)
+            or numAvailable == 0 then return false end
+        -- The same slot can briefly have no quote between a receipt and MERCHANT_UPDATE.
+        if (queue.guid and not guid) or not name or not price or not stackCount or stackCount < 1
+            or not numAvailable or not nativeMaxStack or purchasable ~= true
+            or (context.link and not currentLink) or (not currentID and not currentLink) then
+            return false, true
+        end
+        queue.guid = queue.guid or guid
+        if price ~= context.price or stackCount ~= context.stackCount
+            or (extendedCost or false) ~= (context.extendedCost or false)
+            or currencyID ~= context.currencyID
+            or (context.owner and context.owner.showNonrefundablePrompt) then return false end
+    end
     if YUI.IsForever and (extendedCost or currencyID or (context.owner and context.owner.showNonrefundablePrompt)) then return false end
     if not name and not texture and price == nil and not extendedCost and not currencyID then
         return false
     end
 
-    local currentLink = GetMerchantItemLinkSafe(merchantIndex)
     if YUI.IsForever and IsCurrencyHyperlink(currentLink) then return false end
     if context.link and currentLink and currentLink ~= context.link then
         return false
@@ -1483,18 +1545,20 @@ local function RefreshBatchBuyContext(context)
     context.name = name or context.name
     context.texture = texture or context.texture
     context.link = currentLink or context.link
-    context.itemID = GetMerchantItemIDSafe(merchantIndex) or context.itemID
+    context.itemID = currentID or context.itemID
     context.price = price
     context.stackCount = ClampInteger(stackCount, 1, nil, 1)
     context.numAvailable = numAvailable
     context.extendedCost = extendedCost or nil
     context.currencyID = currencyID
     context.showNonrefundablePrompt = context.owner and context.owner.showNonrefundablePrompt or nil
-    context.nativeMaxStack = GetMerchantNativeMaxStack(merchantIndex)
+    context.nativeMaxStack = nativeMaxStack
     local itemInfo = context.link or context.itemID or GetMerchantItemInfoKey(context.owner, merchantIndex)
-    context.quality = GetItemQuality(itemInfo)
-    context.itemStackLimit = GetMerchantItemStackLimit(context.owner, merchantIndex) or 1
-    context.bagCount = GetMerchantItemBagCount(context.owner, merchantIndex)
+    if not queue then
+        context.quality = GetItemQuality(itemInfo)
+        context.itemStackLimit = GetMerchantItemStackLimit(context.owner, merchantIndex) or 1
+        context.bagCount = GetMerchantItemBagCount(context.owner, merchantIndex)
+    end
     context.classID = GetItemClassID(itemInfo)
     if IsEquipmentItemClassID(context.classID) then
         return false
@@ -1505,12 +1569,14 @@ local function RefreshBatchBuyContext(context)
         context.owner,
         merchantIndex,
         context.nativeMaxStack,
-        context.link
+        context.link,
+        context.costs
     )
-    if context.purchaseLimit < (YUI.IsForever and context.stackCount or 1) then
+    if context.costs and not context.currencyCostQueue then return false end
+    if not Batch.NormalizePurchaseLimit(context) then
         return false
     end
-    context.totalCost = GetMerchantTotalGoldCost(merchantIndex, context.quantity or 1)
+    if not queue then context.totalCost = GetMerchantTotalGoldCost(merchantIndex, context.quantity or 1) end
     return true
 end
 
@@ -1564,7 +1630,7 @@ local function CreateBatchBuyContext(owner, nativeMaxStack)
         nativeMaxStack,
         context.link
     )
-    if context.purchaseLimit < (YUI.IsForever and context.stackCount or 1) then
+    if not Batch.NormalizePurchaseLimit(context) then
         return nil
     end
     context.totalCost = GetMerchantTotalGoldCost(merchantIndex, 1)
@@ -1582,6 +1648,9 @@ local function GetBatchBuyQueueChunkSize(context, quantity)
     end
 
     if context.singlePurchaseOnly then
+        if (YUI.IsRetail or YUI.IsForever) and context.stackCount > 1 and not context.itemCostQueue then
+            return context.nativeMaxStack >= context.stackCount and context.stackCount or 0
+        end
         return context.itemCostQueue and context.stackCount or 1
     end
 
@@ -1600,7 +1669,7 @@ local function GetBatchBuyQueueChunkSize(context, quantity)
         chunk = purchaseLimit
     end
 
-    if YUI.IsForever or context.itemCostQueue then
+    if Batch.WholePacks(context) then
         return math.floor(chunk / context.stackCount) * context.stackCount
     end
     return math.max(1, chunk)
@@ -1713,10 +1782,18 @@ local function FormatBatchBuyTotalCost(context, quantity)
     return FormatMoneyText(totalGoldCost)
 end
 
-local function StopBatchBuyQueue()
+local function StopBatchBuyQueue(interrupted)
     batchBuyFrameEventOwner.generation = (batchBuyFrameEventOwner.generation or 0) + 1
     if batchBuyQueue and YUI.Event and YUI.Event.OffOwner then YUI.Event:OffOwner(batchBuyQueue) end
     if batchBuyQueue then
+        if interrupted and batchBuyQueue.pending then
+            -- Do not carry callbacks into a new visit. Keep only the unfinished quantity check.
+            Batch.unsettled = {
+                item = batchBuyQueue.item, deadline = batchBuyQueue.deadline,
+                expected = batchBuyQueue.before + batchBuyQueue.pending,
+            }
+        end
+        if batchBuyQueue.timer then batchBuyQueue.timer:Cancel() end
         batchBuyQueue.cancelled = true
         batchBuyQueue = nil
     end
@@ -1728,12 +1805,84 @@ local function StopBatchBuyQueue()
     end
 end
 
-local RunBatchBuyQueueStep
+Batch.errors = {
+    ERR_NOT_ENOUGH_MONEY = "money",
+    ERR_INV_FULL = "bags_full",
+    ERR_BAG_FULL = "bags_full",
+    ERR_ITEM_SOLD_OUT = "sold_out",
+    ERR_ITEM_MAX_COUNT = "unavailable",
+    ERR_CANT_CARRY_MORE_OF_THIS = "unavailable",
+    ERR_CANT_BUY_QUANTITY = "unavailable",
+    ERR_VENDOR_TOO_FAR = "unavailable",
+}
+
+function Batch.ErrorReason(errorID, message)
+    local hasID = type(errorID) == "number" and Batch.IsPublic(errorID)
+    if hasID and type(GetGameMessageInfo) == "function" then
+        local ok, name = pcall(GetGameMessageInfo, errorID)
+        if ok and Batch.IsPublic(name) and Batch.errors[name] then return Batch.errors[name] end
+    end
+    local hasMessage = type(message) == "string" and Batch.IsPublic(message)
+    for key, reason in pairs(Batch.errors) do
+        if (hasMessage and message == _G[key]) or (hasID and errorID == _G["LE_GAME_" .. key]) then
+            return reason
+        end
+    end
+end
+
+function Batch.Count(queue)
+    local items = YUI.API and YUI.API.Item
+    local count = items and items.GetCount or (C_Item and C_Item.GetItemCount) or GetItemCount
+    if not count or not queue.item then return end
+    local ok, value = pcall(count, queue.item, false, false, false, false)
+    if ok and Batch.IsPublic(value) and type(value) == "number" and value >= 0 then return value end
+end
+
+function Batch.StopShort(queue)
+    if batchBuyQueue ~= queue then return end
+    StopBatchBuyQueue()
+    if not queue.verify or not YUI.Print then return end
+    local current = queue.pending and Batch.Count(queue)
+    local partial = current and math.max(0, math.min(queue.pending, current - queue.before)) or 0
+    local missing = queue.remaining - partial
+    if missing > 0 then
+        YUI:Print(T("settings.general.feature.trade_enhancement.batch_buy.shortfall"):format(
+            queue.context.name or "", queue.total - missing, missing))
+    end
+end
+
+function Batch.OnError(_, errorID, message)
+    local queue = batchBuyQueue
+    if queue and queue.pending and Batch.ErrorReason(errorID, message) then Batch.StopShort(queue) end
+end
+
+function Batch.IsUnsettled(item)
+    local prior = Batch.unsettled
+    if not prior then return false end
+    if GetTime() >= prior.deadline or (Batch.Count(prior) or 0) >= prior.expected then
+        Batch.unsettled = nil
+        return false
+    end
+    return not item or item == prior.item
+end
+
+function Batch.Item(context)
+    return context.itemID or (context.link and tonumber(context.link:match("|Hitem:(%d+)"))) or context.link
+end
+
+function Batch.Busy(context)
+    local restock = Components.MerchantRestock
+    if (batchBuyQueue and batchBuyQueue.verify) or (restock and restock:IsBuying(context and Batch.Item(context)))
+        or Batch.IsUnsettled() then
+        if YUI.Print then YUI:Print(T("settings.general.feature.trade_enhancement.batch_buy.busy")) end
+        return true
+    end
+end
 
 local function OnBatchBuyQueueDelayUpdate(frame, elapsed)
     frame.elapsed = (frame.elapsed or 0) + (elapsed or 0)
     local queue = frame.queue
-    local interval = queue and queue.interval or BATCH_BUY_QUEUE_INTERVAL
+    local interval = queue and queue.delay or BATCH_BUY_QUEUE_INTERVAL
     if frame.elapsed < interval then
         return
     end
@@ -1743,14 +1892,24 @@ local function OnBatchBuyQueueDelayUpdate(frame, elapsed)
     frame:SetScript("OnUpdate", nil)
     frame:Hide()
 
-    RunBatchBuyQueueStep(queue)
+    Batch.Run(queue)
 end
 
-local function ScheduleBatchBuyQueueStep(queue)
-    local interval = queue and queue.interval or BATCH_BUY_QUEUE_INTERVAL
+local function ScheduleBatchBuyQueueStep(queue, interval)
+    queue.delay = interval
+    if C_Timer and type(C_Timer.NewTimer) == "function" then
+        local timer
+        timer = C_Timer.NewTimer(interval, function()
+            if queue.timer ~= timer then return end
+            queue.timer = nil
+            Batch.Run(queue)
+        end)
+        queue.timer = timer
+        return
+    end
     if C_Timer and type(C_Timer.After) == "function" then
         C_Timer.After(interval, function()
-            RunBatchBuyQueueStep(queue)
+            Batch.Run(queue)
         end)
         return
     end
@@ -1767,57 +1926,88 @@ local function ScheduleBatchBuyQueueStep(queue)
         return
     end
 
-    RunBatchBuyQueueStep(queue)
+    Batch.StopShort(queue)
 end
 
-RunBatchBuyQueueStep = function(queue)
+function Batch.Run(queue)
     if not queue or queue.cancelled or batchBuyQueue ~= queue then
         return
     end
-    if not RefreshBatchBuyContext(queue.context) then
-        StopBatchBuyQueue()
-        return
-    end
-    if queue.currencyCostQueue and not IsBatchBuyCurrencyCostQueue(queue.context) then
-        StopBatchBuyQueue()
-        return
-    end
-    if queue.remaining <= 0 then
-        StopBatchBuyQueue()
-        return
-    end
-
-    local chunk = GetBatchBuyQueueChunkSize(queue.context, queue.remaining)
-    if chunk < 1 then
-        StopBatchBuyQueue()
-        return
+    local current
+    if queue.pending then
+        current = Batch.Count(queue)
+        if not current or current - queue.before < queue.pending then
+            local left = queue.deadline - GetTime()
+            if left <= 0 then return Batch.StopShort(queue) end
+            queue.waiting = true
+            return ScheduleBatchBuyQueueStep(queue, math.min(left, 0.25))
+        end
+        queue.remaining = queue.remaining - queue.pending
+        queue.pending, queue.waiting = nil, nil
+        if queue.remaining == 0 then return StopBatchBuyQueue() end
     end
 
-    if type(BuyMerchantItem) == "function" then
-        BuyMerchantItem(queue.context.merchantIndex, chunk)
+    local context = queue.context
+    local valid, retry = RefreshBatchBuyContext(context, queue)
+    if retry and queue.retries < 8 then
+        queue.retries = queue.retries + 1
+        return ScheduleBatchBuyQueueStep(queue, 0.12)
     end
-    queue.remaining = queue.remaining - chunk
+    if not valid or (queue.currencyCostQueue and not IsBatchBuyCurrencyCostQueue(context)) then
+        return Batch.StopShort(queue)
+    end
+    local chunk = GetBatchBuyQueueChunkSize(context, queue.remaining)
+    if chunk < 1 or chunk > queue.remaining or type(BuyMerchantItem) ~= "function" then
+        return Batch.StopShort(queue)
+    end
+    if queue.verify then
+        queue.before = current or Batch.Count(queue)
+        if not queue.before then return Batch.StopShort(queue) end
+        queue.pending, queue.deadline, queue.retries = chunk, GetTime() + Batch.timeout, 0
+    end
+    queue.issuing = true
+    local ok = pcall(BuyMerchantItem, context.merchantIndex, chunk)
+    queue.issuing = nil
+    if batchBuyQueue ~= queue then return end
+    if not ok then return Batch.StopShort(queue) end
+    if not queue.verify then queue.remaining = queue.remaining - chunk end
+    if queue.remaining == 0 then return StopBatchBuyQueue() end
+    ScheduleBatchBuyQueueStep(queue, queue.interval)
+end
 
-    if queue.remaining > 0 then
-        ScheduleBatchBuyQueueStep(queue)
-    else
-        StopBatchBuyQueue()
+function Batch.OnBagChanged()
+    local queue = batchBuyQueue
+    if not queue or not queue.pending or queue.issuing then return end
+    -- Never shorten normal pacing. Wake a delayed receipt as soon as it is complete.
+    if not queue.waiting and queue.pending ~= queue.remaining then return end
+    local current = Batch.Count(queue)
+    if not current or current - queue.before < queue.pending then return end
+    if queue.pending == queue.remaining then return StopBatchBuyQueue() end
+    if queue.timer then
+        queue.timer:Cancel()
+        queue.waiting = nil
+        ScheduleBatchBuyQueueStep(queue, 0)
     end
 end
 
 local function StartBatchBuyQueue(context, quantity, interval)
+    if Batch.Busy(context) then return end
     if Components.MerchantRestock then Components.MerchantRestock:StopBuying("pending") end
     StopBatchBuyQueue()
     batchBuyQueue = {
         context = context,
+        verify = YUI.IsRetail or YUI.IsForever,
+        item = Batch.Item(context),
+        total = quantity,
+        retries = 0,
         remaining = quantity,
         interval = interval or BATCH_BUY_QUEUE_INTERVAL,
         currencyCostQueue = IsBatchBuyCurrencyCostQueue(context),
     }
-    if YUI.IsForever and YUI.Event and YUI.Event.On then
-        YUI.Event:On("UI_ERROR_MESSAGE", StopBatchBuyQueue, batchBuyQueue)
+    if batchBuyQueue.verify and YUI.Event and YUI.Event.On then
+        YUI.Event:On("UI_ERROR_MESSAGE", Batch.OnError, batchBuyQueue)
     end
-    RunBatchBuyQueueStep(batchBuyQueue)
+    Batch.Run(batchBuyQueue)
 end
 
 local PerformBatchBuy
@@ -1864,12 +2054,15 @@ local function ShowBatchBuyPriceWarning(context, quantity, totalCost)
         itemName = name or ""
     end
 
+    local generation = batchBuyFrameEventOwner.generation
     Settings:ShowConfirmPopup(string.format(
         T("settings.general.feature.trade_enhancement.batch_buy.price_warning_confirm"),
         itemName,
         FormatMoneyText(totalCost)
     ), function()
-        if PerformBatchBuy then
+        if PerformBatchBuy and generation == batchBuyFrameEventOwner.generation and IsBatchBuyEnabled()
+            and RefreshBatchBuyContext(context) and not IsBatchBuySpecialPurchase(context)
+            and GetMerchantTotalGoldCost(context.merchantIndex, quantity) == totalCost then
             PerformBatchBuy(context, quantity, true)
         end
     end, {
@@ -1894,6 +2087,7 @@ local function ShouldWarnBatchBuyPrice(context, quantity)
 end
 
 PerformBatchBuy = function(context, quantity, skipWarning)
+    if YUI.IsRetail and context.currencyCostQueue and not skipWarning then context.costs = {} end
     if not RefreshBatchBuyContext(context) then
         if HideBatchBuyFrame then
             HideBatchBuyFrame()
@@ -1902,11 +2096,7 @@ PerformBatchBuy = function(context, quantity, skipWarning)
     end
 
     quantity = ClampInteger(quantity, 1, context.purchaseLimit, 1)
-    if context.itemCostQueue then
-        quantity = math.floor(quantity / context.stackCount) * context.stackCount
-        if quantity < context.stackCount then return end
-    end
-    if YUI.IsForever then
+    if Batch.WholePacks(context) then
         quantity = math.floor(quantity / context.stackCount) * context.stackCount
         if quantity < 1 then return end
     end
@@ -2046,7 +2236,7 @@ local function SetBatchBuyFrameQuantity(quantity)
         local step = batchBuyContext.stackCount
         quantity = math.min(math.ceil(quantity / step) * step, GetBatchBuyFrameQuantityLimit())
     end
-    if YUI.IsForever then
+    if Batch.WholePacks(batchBuyContext) then
         local step = batchBuyContext.stackCount
         quantity = math.max(step, math.floor(quantity / step) * step)
     end
@@ -2094,7 +2284,8 @@ local function OnBatchBuyFrameStepButtonClick(button, mouseButton)
 end
 
 local function OnBatchBuyFrameAdjustButtonClick(button)
-    SetBatchBuyFrameQuantity(GetBatchBuyFrameQuantity() + (button.__YUIBatchBuyDelta or 0))
+    local step = batchBuyContext and Batch.WholePacks(batchBuyContext) and batchBuyContext.stackCount or 1
+    SetBatchBuyFrameQuantity(GetBatchBuyFrameQuantity() + (button.__YUIBatchBuyDelta or 0) * step)
     FocusBatchBuyQuantityEditBox(false)
 end
 
@@ -2744,7 +2935,7 @@ RefreshBatchBuyFrameContent = function()
     local quantity = GetBatchBuyFrameQuantity()
     local limit = GetBatchBuyFrameQuantityLimit()
     if frame.minusButton and frame.minusButton.SetDisabled then
-        frame.minusButton:SetDisabled(quantity <= 1)
+        frame.minusButton:SetDisabled(quantity <= (Batch.WholePacks(context) and context.stackCount or 1))
     end
     if frame.plusButton and frame.plusButton.SetDisabled then
         frame.plusButton:SetDisabled(quantity >= limit)
@@ -2819,8 +3010,6 @@ local function ShowBatchBuyFrame(context, anchor)
     if not frame or not context then
         return false
     end
-    if Components.MerchantRestock then Components.MerchantRestock:StopBuying("pending") end
-
     batchBuyContext = context
     context.quantity = 1
     RefreshBatchBuyFrameLabels()
@@ -2835,6 +3024,7 @@ end
 
 local function OpenBatchBuyFrame(owner, nativeMaxStack)
     local context = CreateBatchBuyContext(owner, nativeMaxStack)
+    if Batch.Busy(context) then return true end
     if not context then
         return false
     end
@@ -2879,7 +3069,7 @@ local function CloseBatchBuyForMerchantNavigation()
     if HideBatchBuyFrame then
         HideBatchBuyFrame()
     end
-    StopBatchBuyQueue()
+    StopBatchBuyQueue(true)
 end
 
 local function InstallBatchBuyHooks()
@@ -3048,9 +3238,14 @@ if YUI.IsForever then
             local item = GetMerchantItem(i)
             local title = GameTooltipTextLeft1
             if not item or not title or MerchantSkinCompat.IsForbiddenObject(tooltip) or MerchantSkinCompat.IsForbiddenObject(title) then return end
-            if MerchantSkinCompat.ReadRegion(tooltip, "GetOwner") == item.ItemButton
-                and MerchantSkinCompat.ReadRegion(title, "GetText") == slot.name then
+            if MerchantSkinCompat.ReadRegion(tooltip, "GetOwner") ~= item.ItemButton then return end
+            if MerchantSkinCompat.ReadRegion(title, "GetText") == slot.name then
                 title:SetText(slot.localized)
+            else
+                local skin = YUI._MouseEnhancementTooltipSkin
+                if skin and skin.LocalizeMerchantTitle then
+                    skin.LocalizeMerchantTitle(tooltip, title, slot.name, slot.localized)
+                end
             end
         end
     end
@@ -3628,8 +3823,11 @@ local function InstallMerchantHooks()
     if Components.MerchantRestock and type(MerchantFrame_Update) == "function" then
         hooksecurefunc("MerchantFrame_Update", function() Components.MerchantRestock:OnWindowUpdate() end)
     end
-    if Components.MerchantRestock and type(BuyMerchantItem) == "function" then
-        hooksecurefunc("BuyMerchantItem", function() Components.MerchantRestock:OnExternalPurchase() end)
+    if (YUI.IsRetail or YUI.IsForever) and type(BuyMerchantItem) == "function" then
+        hooksecurefunc("BuyMerchantItem", function()
+            if batchBuyQueue and not batchBuyQueue.issuing then StopBatchBuyQueue(true) end
+            if Components.MerchantRestock then Components.MerchantRestock:OnExternalPurchase() end
+        end)
     end
 
     merchantHooksInstalled = true
@@ -4199,6 +4397,8 @@ end)()
 
 if Components.MerchantRestock then
     Components.MerchantRestock:Configure({
+        getPurchaseError = Batch.ErrorReason,
+        isBatchPending = Batch.IsUnsettled,
         getConfig = GetDB,
         getGlobal = function()
             if YUI.DB and YUI.DB:IsReady() then return YUI.DB:GetGlobal(PRODUCT_ID) end
@@ -4287,7 +4487,7 @@ local function OnMerchantClosed()
     if HideBatchBuyFrame then
         HideBatchBuyFrame()
     end
-    StopBatchBuyQueue()
+    StopBatchBuyQueue(true)
 end
 
 function KnownItems.OnBagUpdate()
@@ -4299,6 +4499,7 @@ function KnownItems.OnBagUpdate()
 end
 
 local function OnBagUpdateDelayed()
+    if batchBuyQueue then Batch.OnBagChanged() end
     JunkSeller:OnActivity()
     KnownItems.OnBagUpdate()
     if Components.MerchantRestock then Components.MerchantRestock:OnBagChanged() end
@@ -4580,7 +4781,7 @@ local function OnEnable(enable)
         if HideBatchBuyFrame then
             HideBatchBuyFrame()
         end
-        StopBatchBuyQueue()
+        StopBatchBuyQueue(true)
         if MerchantFrame and MerchantFrame.IsShown and MerchantFrame:IsShown()
             and type(MerchantFrame_Update) == "function"
         then
@@ -4868,7 +5069,7 @@ local Feature = {
                         if HideBatchBuyFrame then
                             HideBatchBuyFrame()
                         end
-                        StopBatchBuyQueue()
+                        StopBatchBuyQueue(true)
                     end
                 end,
             }

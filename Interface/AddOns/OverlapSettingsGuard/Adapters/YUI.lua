@@ -660,7 +660,43 @@ local function RevertAddSpells()
   return true, false, names
 end
 
+-- v384 keeps this switch per character, so each character is handled at its own login.
+-- IsBattlegroundEnabled answers false while the preferences cannot be read, which must not pass for off.
+local function BattlegroundHud()
+  local hud = type(_G.YUI) == "table" and _G.YUI.YHUD
+  if not (type(hud) == "table" and type(hud.IsBattlegroundEnabled) == "function"
+    and type(hud.SetBattlegroundEnabled) == "function" and type(hud.LoadConsolePreferences) == "function") then
+    return nil, "YUI battleground monitor API is unavailable"
+  end
+  if not (hud.consolePreferences or hud:LoadConsolePreferences()) then
+    return nil, "YUI has not finished loading"
+  end
+  return hud
+end
+
+local function ReadBattleground()
+  local hud, problem = BattlegroundHud()
+  if not hud then return nil, problem end
+  return hud:IsBattlegroundEnabled() == true
+end
+
+-- The setter also stops a running monitor, which gives Blizzard's score display back. Watch hooks the same
+-- setter, so its own call is not reported: a refused one would otherwise be retried without end.
+local revertingBattleground = false
+
+local function RevertBattleground()
+  local hud, problem = BattlegroundHud()
+  if not hud then return false, problem end
+  revertingBattleground = true
+  local called, done, reason = pcall(hud.SetBattlegroundEnabled, hud, false)
+  revertingBattleground = false
+  if not called then done, reason = false, done end
+  if not done then return false, "YUI battleground monitor refresh failed: " .. tostring(reason) end
+  return true, false
+end
+
 local OWN = {
+  Battleground = { read = ReadBattleground, revert = RevertBattleground },
   AutoAddSpells = { read = ReadAddSpells, revert = RevertAddSpells },
   CityNameplates = { read = ReadCity, revert = RevertCity },
   InviteGuard = { read = ReadInvite, revert = RevertInvite },
@@ -762,6 +798,11 @@ function adapter.Watch(onChange)
   local hud = _G.YUI and _G.YUI.YHUD
   if hud and type(hud.OnLifecycleConfigChanged) == "function" then
     hooksecurefunc(hud, "OnLifecycleConfigChanged", onChange)
+  end
+  if hud and type(hud.SetBattlegroundEnabled) == "function" then
+    hooksecurefunc(hud, "SetBattlegroundEnabled", function()
+      if not revertingBattleground then onChange() end
+    end)
   end
   local chat = _G.YUI and _G.YUI.YChat
   if chat and type(chat.SetMessageFilterEnabled) == "function" then

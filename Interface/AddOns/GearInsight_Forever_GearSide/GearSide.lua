@@ -859,6 +859,17 @@ local function placeDetailPop(f, panel)
     end
 end
 
+local function insertOrPrint(txt, label)
+    if not txt or txt == "" then return end
+    if ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() and ChatEdit_InsertLink then
+        pcall(ChatEdit_InsertLink, txt)
+        return
+    end
+    if ns.Print then
+        ns.Print((label or "") .. txt .. L("（先按回车打开聊天框再点即可直接插入）", " (open chat first to insert)"))
+    end
+end
+
 local function enchClickAction(ei)
     local nm = (ei and ei.zh and ei.zh ~= "") and ei.zh or ""
     if nm == "" then return end
@@ -867,13 +878,7 @@ local function enchClickAction(ei)
         if ns.Print then ns.Print(L("已填入拍卖行搜索：", "Filled AH search: ") .. nm) end
         return
     end
-    if ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() and ChatEdit_InsertLink then
-        ChatEdit_InsertLink(nm)
-    elseif ChatFrame_OpenChat then
-        ChatFrame_OpenChat(nm)
-    elseif ChatEdit_InsertLink then
-        ChatEdit_InsertLink(nm)
-    end
+    insertOrPrint(nm, L("附魔：", "Enchant: "))
 end
 
 local function ensureDetailPop()
@@ -1437,10 +1442,8 @@ local function buildPanel(kind, host)
 
     p.shareBtn = makeChip(p, "", IC_NOTE, 24, 22, function()
         local txt = GS.SummaryText(p.scan)
-        if txt ~= "" then
-            if ChatFrame_OpenChat then ChatFrame_OpenChat(txt) elseif ChatEdit_InsertLink then ChatEdit_InsertLink(txt) end
-        end
-    end, L("复制配装简报到聊天框", "Copy gear summary to chat"))
+        if txt ~= "" then insertOrPrint(txt, L("配装简报：", "Summary: ")) end
+    end, L("复制配装简报（开聊天框时直接插入）", "Copy gear summary"))
     p.shareBtn:SetPoint("RIGHT", p.closeBtn, "LEFT", -5, 0)
 
     p.bisBtn = makeChip(p, L("最佳装备", "Best"), IC_CROWN, 76, 22, function()

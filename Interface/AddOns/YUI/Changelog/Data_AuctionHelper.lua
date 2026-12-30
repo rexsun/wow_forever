@@ -1,6 +1,46 @@
 -- Generated from Docs/Products/YUI_AuctionHelper/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("auction_helper", {
+-- YUI-Notes-Record: yah-141|forever|fd16a452cf3cec42b52a8638c3b252bb20d614baba8b5ac9bd3ec75f68e9607b
+    {
+        version = "yah-141",
+        date = "2026-12-30",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：专业材料 按已学专业和技能点推荐材料。",
+                "新增：贸易委托 可按交付地区查看文书，估算升到下一声望阶段的最低采购费。",
+                "新增：自选清单 右键推荐物品可将其加入自定义清单。",
+                "新增：板条箱 输入目标青睐可按总花费比价，也可只算背包缺少的材料。",
+                "优化：购物助手 编辑清单时可预览物品标签的实际样式。",
+                "优化：配方追踪 调整配方和合计区域的排版，滚动时更容易查看材料。",
+                "修复：购物助手 拍卖行分批加载挂单时，预填数量可能少于目标数量。",
+            },
+            enUS = {
+                "Added: Profession Materials suggests items based on your professions and skill levels.",
+                "Added: Trade groups writs by destination and estimates the lowest purchase cost for your next reputation rank.",
+                "Added: Shopping Lists let you right-click a recommended item to add it to a custom list.",
+                "Added: Crates compares total costs for a target Favor balance and can count only materials missing from your bags.",
+                "Improved: Shopping Assistant previews item labels as they appear on the shopping list.",
+                "Improved: Recipe Tracking separates recipe and total rows from the footer for easier scrolling.",
+                "Fixed: Shopping Assistant could fill in too small a quantity when auctions loaded in batches.",
+            },
+        },
+    },
+-- YUI-Notes-Record: yah-141|mainline|170d8964aa72040999f8c5a7df9c9ec25f14a793903338203a6508ede45b2fa7
+    {
+        version = "yah-141",
+        date = "2026-12-30",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "优化：购物助手 编辑清单时可预览物品标签的实际样式。",
+            },
+            enUS = {
+                "Improved: Shopping Assistant previews item labels as they appear on the shopping list.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yah-140|mainline|de6e30ba92e485b3044c6c1321194cd1a4c400450ca6d0eec2d851689fc991ae
 -- YUI-Notes-Record: yah-140|forever|b909700c0442ec7d42f1683ebd2e8d3e917ea2b1bebfbf4f02c4668266babd75
     {
@@ -207,36 +247,6 @@ CL:Register("auction_helper", {
             },
             enUS = {
                 "Improved native-style borders and header button placement.",
-                "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yah-131|forever|f2ec717f98e56075873771483f75b093900d23fa490de8e9ef87bdfa2cbfaf82
-    {
-        version = "yah-131",
-        date = "2026-11-12",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增无限服支持。",
-                "推荐清单按角色阵营筛选物品，食物分类优先显示。",
-            },
-            enUS = {
-                "Added support for Forever.",
-                "The recommended list filters items by character faction and puts food first.",
-            },
-        },
-    },
--- YUI-Notes-Record: yah-130|mainline|0a090010c9abf5e8ad5eba15f7b4cdf4247537c49921ca9b1d145835ee6c787d
-    {
-        version = "yah-130",
-        date = "2026-11-11",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
                 "Updated compatibility with newer YUI addons.",
             },
         },
