@@ -9971,6 +9971,71 @@
               "$text": "text-0005822"
             },
             "value": true
+          },
+          {
+            "key": {
+              "$text": "text-0006187"
+            },
+            "value": {
+              "$table": [
+                {
+                  "key": {
+                    "$text": "text-0003773"
+                  },
+                  "value": {
+                    "$number": "number-0000961"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0003774"
+                  },
+                  "value": {
+                    "$number": "number-0001590"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0006188"
+                  },
+                  "value": {
+                    "$number": "number-0001587"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0006189"
+                  },
+                  "value": {
+                    "$number": "number-0000002"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0006190"
+                  },
+                  "value": {
+                    "$number": "number-0001588"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0006191"
+                  },
+                  "value": {
+                    "$number": "number-0001589"
+                  }
+                },
+                {
+                  "key": {
+                    "$text": "text-0006192"
+                  },
+                  "value": {
+                    "$number": "number-0001591"
+                  }
+                }
+              ]
+            }
           }
         ]
       }
