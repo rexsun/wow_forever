@@ -1,0 +1,77 @@
+{
+  "$table": [
+    {
+      "key": {
+        "$text": "text-0006239"
+      },
+      "value": {
+        "$table": [
+          {
+            "key": {
+              "$text": "text-0003394"
+            },
+            "value": {
+              "$table": []
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0004052"
+            },
+            "value": {
+              "$table": []
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0006240"
+            },
+            "value": {
+              "$table": []
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0006241"
+            },
+            "value": {
+              "$table": []
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0006242"
+            },
+            "value": {
+              "$number": "number-0000001"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0006243"
+            },
+            "value": {
+              "$table": []
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0006244"
+            },
+            "value": {
+              "$table": []
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0006245"
+            },
+            "value": {
+              "$table": []
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
