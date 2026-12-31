@@ -179,11 +179,12 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local friends = ReadFile(ADDON_ROOT .. "../MapUtils/friendmembers.lua")
     local settings = ReadFile(ADDON_ROOT .. "../MapUtils/settings.lua")
     ok(settings:find('AddPinEnabled("FRIENDMEMBERPINS"', 1, true), "friend pins are a pin category")
-    ok(settings:find('AddCheckbox("FRIENDMEMBERSHARE", true', 1, true), "friend sharing defaults on")
+    ok(settings:find('MapUtils:SetPositionShareMode("FRIEND", value)', 1, true), "friend sharing is a mode since 1.10.108")
     ok(friends:find('if not MapUtils:IsPinCategoryEnabled("FRIENDMEMBERPINS") then return false end', 1, true),
       "friend pins read the category switch")
-    ok(friends:find('return MapUtils:GetConfig("FRIENDMEMBERSHARE", true) == true', 1, true), "sharing reads MAUTTAB")
-    ok(friends:find("return Friends.IsShown() or Friends.IsSharing()", 1, true), "active needs one switch")
+    ok(friends:find('return MapUtils:CanSharePosition("FRIEND")', 1, true), "sharing reads the mode")
+    ok(friends:find('return MapUtils:IsPositionShareEnabled("FRIEND")', 1, true), "the switch reads the mode")
+    ok(friends:find("return Friends.IsShown() or Friends.IsSharingEnabled()", 1, true), "active needs one switch")
     ok(friends:find("local active, shown = Friends.IsActive(), Friends.IsShown()", 1, true), "greetings need a switch")
     ok(friends:find("if not Friends.IsSharing() or next(Friends.known) == nil then return end", 1, true),
       "positions need sharing")
@@ -204,12 +205,13 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local community = ReadFile(ADDON_ROOT .. "../MapUtils/communitymembers.lua")
     local settings = ReadFile(ADDON_ROOT .. "../MapUtils/settings.lua")
     ok(settings:find('AddPinEnabled("COMMUNITYMEMBERPINS"', 1, true), "community pins are a pin category")
-    ok(settings:find('AddCheckbox("COMMUNITYMEMBERSHARE", true', 1, true), "community sharing defaults on")
+    ok(settings:find('MapUtils:SetPositionShareMode("COMMUNITY", value)', 1, true),
+      "community sharing is a mode since 1.10.108")
     ok(community:find('if not MapUtils:IsPinCategoryEnabled("COMMUNITYMEMBERPINS") then return false end', 1, true),
       "community pins read the category switch")
-    ok(community:find('return MapUtils:GetConfig("COMMUNITYMEMBERSHARE", true) == true', 1, true),
-      "sharing reads MAUTTAB")
-    ok(community:find("return Community.IsShown() or Community.IsSharing()", 1, true), "active needs one switch")
+    ok(community:find('return MapUtils:CanSharePosition("COMMUNITY")', 1, true), "sharing reads the mode")
+    ok(community:find('return MapUtils:IsPositionShareEnabled("COMMUNITY")', 1, true), "the switch reads the mode")
+    ok(community:find("return Community.IsShown() or Community.IsSharingEnabled()", 1, true), "active needs one switch")
     ok(community:find("function Community%.GreetAll%(%)\r?\n\tif not Community%.IsActive%(%) then return end"),
       "greetings need a switch")
     ok(community:find("if not Community.IsSharing() or next(Community.known) == nil then return end", 1, true),
@@ -240,6 +242,51 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     other.Login()
     eq(saved.COMMUNITYMEMBERSHARE, true, "left on without YUI")
     eq(saved.COMMUNITYMEMBERPINS_ENABLED, nil, "nothing written without YUI")
+  end)
+
+  -- 1.10.108 replaces the sharing switches with a mode (OFF, SAFE outside PvP areas, ALWAYS) that wins
+  -- over the old switch, so a rule writing only the switch would leave sharing on.
+  test("MapUtils position sharing modes are off for friends and communities; the guild's is kept", function()
+    local source = ReadFile(ADDON_ROOT .. "../MapUtils/guildmembers.lua"):gsub("\r\n", "\n")
+    ok(source:find('FRIEND = {"FRIENDMEMBERSHAREMODE", "FRIENDMEMBERSHARE"}', 1, true), "friend mode key")
+    ok(source:find('COMMUNITY = {"COMMUNITYMEMBERSHAREMODE", "COMMUNITYMEMBERSHARE"}', 1, true), "community mode key")
+    ok(source:find("if rawMode ~= nil then return MapUtils:NormalizePositionShareMode(rawMode) end", 1, true),
+      "a stored mode wins over the switch")
+    ok(source:find('return MapUtils:GetPositionShareMode(channel) ~= "OFF"', 1, true), "only OFF stops the traffic")
+    for _, mode in ipairs({ "SAFE", "ALWAYS" }) do
+      -- The switch alone already reads off here: the mode must be enough to trip the rule.
+      local saved = { FRIENDMEMBERSHAREMODE = mode, FRIENDMEMBERSHARE = false, COMMUNITYMEMBERSHAREMODE = mode,
+        COMMUNITYMEMBERSHARE = false, GUILDMEMBERSHAREMODE = mode, GUILDMEMBERSHARE = true }
+      local w = Stubs.Fresh(ADDON_ROOT, { loaded = Loaded(), beforeGuard = Saved(saved) })
+      eq(saved.FRIENDMEMBERSHAREMODE, "OFF", "friends " .. mode)
+      eq(saved.COMMUNITYMEMBERSHAREMODE, "OFF", "communities " .. mode)
+      w.Login()
+      eq(StatusOf(w.ns.Check(), "mu.friendshare"), "off")
+      eq(StatusOf(w.ns.Check(), "mu.communityshare"), "off")
+      saved.FRIENDMEMBERSHAREMODE, saved.FRIENDMEMBERSHARE = mode, true
+      saved.COMMUNITYMEMBERSHAREMODE, saved.COMMUNITYMEMBERSHARE = mode, true
+      w.Tick()
+      eq(saved.FRIENDMEMBERSHAREMODE, "OFF", "choosing " .. mode .. " again is caught")
+      eq(saved.FRIENDMEMBERSHARE, false, "the old switch follows")
+      eq(saved.COMMUNITYMEMBERSHAREMODE, "OFF", "choosing " .. mode .. " again is caught")
+      eq(saved.COMMUNITYMEMBERSHARE, false, "the old switch follows")
+      eq(saved.GUILDMEMBERSHAREMODE, mode, "guild mode kept")
+      eq(saved.GUILDMEMBERSHARE, true, "guild switch kept")
+    end
+
+    local fresh = Stubs.Fresh(ADDON_ROOT, { loaded = Loaded() })
+    eq(MAUTTAB.FRIENDMEMBERSHAREMODE, "OFF", "first run")
+    eq(MAUTTAB.COMMUNITYMEMBERSHAREMODE, "OFF", "first run")
+    eq(MAUTTAB.GUILDMEMBERSHAREMODE, nil, "the guild mode is left to MapUtils")
+    fresh.Login()
+
+    local loaded = Loaded()
+    loaded.YUI = nil
+    local kept = { FRIENDMEMBERSHAREMODE = "SAFE", COMMUNITYMEMBERSHAREMODE = "ALWAYS" }
+    local other = Stubs.Fresh(ADDON_ROOT, { loaded = loaded, beforeGuard = Saved(kept) })
+    other.Login()
+    eq(kept.FRIENDMEMBERSHAREMODE, "SAFE", "kept without YUI")
+    eq(kept.COMMUNITYMEMBERSHAREMODE, "ALWAYS", "kept without YUI")
   end)
 
   -- 1.9.x shares dungeon positions with the group: a groupmate's open dungeon map sends "W:", which

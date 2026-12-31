@@ -149,6 +149,7 @@ local STAT_MAP = {
 }
 
 local PW, ROW_H, HEAD_H, HERO_H, FOOT_H = 356, 22, 42, 68, 22
+local THR_ROW_H, THR_GAP, THR_PAD = 20, 2, 3
 local IC_SPYGLASS = "Interface\\Icons\\INV_Misc_Spyglass_02"
 local IC_CROWN    = "Interface\\Icons\\INV_Crown_01"
 local IC_NOTE     = "Interface\\Icons\\INV_Misc_Note_01"
@@ -332,6 +333,284 @@ local function detectSpec(unit, cls, tok, overrideKey)
         end
     end
     return list[1] or { key = "default", sgKey = nil, ws = nil, zh = cls or "", icon = specIconOf(cls, nil, tok) }, list, true
+end
+
+-- ==================== 专精属性阈值（无限服 1.60.1 团本首领 +3 / 练级同级） ====================
+-- 1.60.1 客户端实测硬上限：物理近战/远程命中 8%、法术命中 17%、坦克防御免爆 440（基础 300+140）；
+-- 治疗专精无命中硬上限，参考海山 WCL 前 10 高手治疗效果均值（与 StatThrData 同源）。
+local THR_HEAL_REF = {
+    ["Paladin/Holy"]       = 570,
+    ["Priest/Holy"]        = 586,
+    ["Priest/Discipline"]  = 552,
+    ["Shaman/Restoration"] = 602,
+    ["Druid/Restoration"]  = 584,
+}
+local THR_SPEC_MAP = {
+    ["Warrior/Arms"]        = { "mhit" },
+    ["Warrior/Fury"]        = { "mhit" },
+    ["Warrior/Protection"]  = { "def", "mhit" },
+    ["Paladin/Retribution"] = { "mhit" },
+    ["Paladin/Protection"]  = { "def", "mhit" },
+    ["Paladin/Holy"]        = { "heal" },
+    ["Hunter/BeastMastery"] = { "rhit" },
+    ["Hunter/Marksmanship"] = { "rhit" },
+    ["Hunter/Survival"]     = { "rhit" },
+    ["Rogue/Assassination"] = { "mhit" },
+    ["Rogue/Combat"]        = { "mhit" },
+    ["Rogue/Subtlety"]      = { "mhit" },
+    ["Priest/Shadow"]       = { "shit" },
+    ["Priest/Discipline"]   = { "heal" },
+    ["Priest/Holy"]         = { "heal" },
+    ["Shaman/Enhancement"]  = { "mhit" },
+    ["Shaman/Elemental"]    = { "shit" },
+    ["Shaman/Restoration"]  = { "heal" },
+    ["Mage/Arcane"]         = { "shit" },
+    ["Mage/Fire"]           = { "shit" },
+    ["Mage/Frost"]          = { "shit" },
+    ["Warlock/Affliction"]  = { "shit" },
+    ["Warlock/Demonology"]  = { "shit" },
+    ["Warlock/Destruction"] = { "shit" },
+    ["Druid/Feral"]         = { "mhit" },
+    ["Druid/Guardian"]      = { "def", "mhit" },
+    ["Druid/Balance"]       = { "shit" },
+    ["Druid/Restoration"]   = { "heal" },
+}
+local THR_SG_FALLBACK = {
+    arms = { "mhit" }, fury = { "mhit" }, tank = { "def", "mhit" },
+    ret = { "mhit" }, prot = { "def", "mhit" }, holy = { "heal" },
+    mm = { "rhit" }, bm = { "rhit" }, sv = { "rhit" },
+    combat = { "mhit" }, assa = { "mhit" }, sub = { "mhit" },
+    shadow = { "shit" }, heal = { "heal" },
+    enh = { "mhit" }, ele = { "shit" }, resto = { "heal" },
+    frost = { "shit" }, fire = { "shit" }, arcane = { "shit" },
+    aff = { "shit" }, demo = { "shit" }, destro = { "shit" },
+    cat = { "mhit" }, bear = { "def", "mhit" }, balance = { "shit" },
+}
+local THR_DW_SPECS = {
+    ["Warrior/Fury"] = true, ["Rogue/Assassination"] = true, ["Rogue/Combat"] = true,
+    ["Rogue/Subtlety"] = true, ["Shaman/Enhancement"] = true,
+}
+-- 观察对象 / 离线回退用的永久附魔命中与防御表（与 1.60.1 SpellItemEnchantment 对齐）
+local THR_ENCH = {
+    [2523] = { r = 3 }, [8057] = { r = 3 }, [2586] = { m = 1 }, [2588] = { s = 1 }, [7098] = { m = 2 },
+    [7614] = { m = 1, s = 1 }, [7617] = { m = 1, s = 1 }, [7625] = { m = 1, s = 1 },
+    [7627] = { m = 1, s = 1 }, [7630] = { m = 1, s = 1 }, [7631] = { m = 1, s = 1, d = 7 },
+    [7866] = { m = 3, s = 3 },
+    [923] = { d = 7 }, [924] = { d = 3 }, [925] = { d = 5 }, [2503] = { d = 3 }, [2583] = { d = 7 },
+    [2584] = { d = 7 }, [7616] = { d = 7 }, [7618] = { d = 7 }, [7624] = { d = 7 }, [7629] = { d = 7 },
+    [7633] = { d = 7 }, [7885] = { d = 7 }, [8214] = { d = 9 }, [8719] = { d = 4 },
+}
+local lastCleanStat = {}
+
+local function shadowFocusBonus()
+    local CT = rawget(_G, "C_Traits")
+    if not (CT and CT.GetActiveConfigID and CT.GetNodeInfo) then return 0 end
+    local okC, cfg = pcall(CT.GetActiveConfigID)
+    cfg = okC and clean(cfg) or nil
+    if not cfg or cfg == 0 then return 0 end
+    local okN, ni = pcall(CT.GetNodeInfo, cfg, 110851)
+    if okN and type(ni) == "table" then
+        local rk = tonumber(clean(ni.activeRank or ni.currentRank)) or 0
+        if rk > 0 then return math.min(5, rk) end
+    end
+    return 0
+end
+
+local function readLiveStat(kind, cls, ws)
+    local function cacheOrFallback(k, val)
+        if val ~= nil then
+            lastCleanStat[k] = val
+            return val
+        end
+        return lastCleanStat[k]
+    end
+    if kind == "mhit" or kind == "rhit" or kind == "shit" then
+        local getCR = rawget(_G, "GetCombatRatingBonus")
+        local crId = kind == "rhit" and (rawget(_G, "CR_HIT_RANGED") or 7)
+            or (kind == "shit" and (rawget(_G, "CR_HIT_SPELL") or 8) or (rawget(_G, "CR_HIT_MELEE") or 6))
+        local modFn = kind == "rhit" and (rawget(_G, "GetRangedHitModifier") or rawget(_G, "GetHitModifier"))
+            or (kind == "shit" and rawget(_G, "GetSpellHitModifier") or rawget(_G, "GetHitModifier"))
+        if not getCR and not modFn then return nil end
+        local bonus, flat
+        if getCR then
+            local ok, v = pcall(getCR, crId)
+            bonus = ok and clean(v) or nil
+            if bonus == nil and kind == "rhit" then
+                local ok2, v2 = pcall(getCR, rawget(_G, "CR_HIT_MELEE") or 6)
+                bonus = ok2 and clean(v2) or nil
+            end
+        end
+        if modFn then
+            local ok, v = pcall(modFn)
+            flat = ok and clean(v) or nil
+        end
+        if type(bonus) ~= "number" and type(flat) ~= "number" then
+            return lastCleanStat[kind]
+        end
+        local tot = math.max(0, type(bonus) == "number" and bonus or 0) + math.max(0, type(flat) == "number" and flat or 0)
+        if kind == "shit" and cls == "Priest" and ws == "Shadow" then
+            tot = tot + shadowFocusBonus()
+        end
+        return cacheOrFallback(kind, tot)
+    elseif kind == "def" then
+        local fn = rawget(_G, "UnitDefenseSkill") or rawget(_G, "UnitDefense")
+        if not fn then return nil end
+        local ok, base, mod = pcall(fn, "player")
+        base, mod = ok and clean(base) or nil, ok and clean(mod) or nil
+        if type(base) ~= "number" and type(mod) ~= "number" then return lastCleanStat.def end
+        return cacheOrFallback("def", (type(base) == "number" and base or 0) + (type(mod) == "number" and mod or 0))
+    elseif kind == "heal" then
+        local fn = rawget(_G, "GetSpellBonusHealing")
+        if not fn then return nil end
+        local ok, v = pcall(fn)
+        v = ok and clean(v) or nil
+        if type(v) ~= "number" then return lastCleanStat.heal end
+        return cacheOrFallback("heal", math.max(0, v))
+    end
+    return nil
+end
+
+local function scanWornThresholds(worn, lv)
+    local SG = ns.SpecGear
+    local sgData = ns.SpecGearData
+    local f = (SG and SG.RatingFactor and SG.RatingFactor(lv)) or 1
+    local getSt = (C_Item and C_Item.GetItemStats) or GetItemStats
+    local mhit, rhit, shit, def, heal = 0, 0, 0, math.max(1, lv or 60) * 5, 0
+    for _, w in pairs(worn) do
+        if w and (w.link or w.id) then
+            local gotApi = false
+            if getSt and w.link then
+                local ok, raw = pcall(getSt, w.link)
+                if ok and type(raw) == "table" then
+                    for k, v in pairs(raw) do
+                        local mk, nv = STAT_MAP[k], tonumber(clean(v))
+                        if mk and nv and nv ~= 0 then
+                            gotApi = true
+                            if mk == "hitR" then
+                                local p = nv / (10 * f)
+                                mhit, rhit, shit = mhit + p, rhit + p, shit + p
+                            elseif mk == "shitR" then
+                                shit = shit + nv / (8 * f)
+                            elseif mk == "defR" then
+                                def = def + nv / (1.5 * f)
+                            elseif mk == "heal" or mk == "sp" then
+                                heal = heal + nv
+                            end
+                        end
+                    end
+                end
+            end
+            if not gotApi and w.id and sgData and sgData.st and sgData.st[w.id] then
+                local st = sgData.st[w.id]
+                local hp = (st.hitP or 0) + (st.hitR or 0) / (10 * f)
+                mhit, rhit = mhit + hp, rhit + hp
+                shit = shit + hp + (st.shitP or 0) + (st.shitR or 0) / (8 * f)
+                def = def + (st.def or 0) + (st.defR or 0) / (1.5 * f)
+                heal = heal + (st.heal or 0) + (st.sp or 0)
+            end
+            local en = w.enchId and THR_ENCH[w.enchId]
+            if en then
+                if en.m then mhit, rhit = mhit + en.m, rhit + en.m end
+                if en.r then rhit = rhit + en.r end
+                if en.s then shit = shit + en.s end
+                if en.d then def = def + en.d end
+            end
+        end
+    end
+    return { mhit = mhit, rhit = rhit, shit = shit, def = math.floor(def + 0.5), heal = math.floor(heal + 0.5) }
+end
+
+local function thrTipNote(kind, full, is60)
+    if kind == "rhit" then
+        return is60 and L("60级团本首领(+3级)远程命中上限 8%；同级/PvP 需 5%。满后溢出无收益，可转堆暴击/敏捷。",
+            "Raid boss (+3) ranged hit cap is 8%; equal-level/PvP is 5%. Excess hit adds no value.")
+            or L("练级打同级怪远程命中需 5%；满级团本首领需 8%。", "5% ranged hit for equal-level mobs; 8% for level-60 raid bosses.")
+    elseif kind == "mhit" then
+        if THR_DW_SPECS[full] then
+            return is60 and L("60级团本首领技能(黄字)硬上限 8% 优先堆满；双持平砍上限 27%，达标后可转堆暴击/攻强。",
+                "8% special-attack (yellow) hit cap vs raid boss; dual-wield white cap is 27%.")
+                or L("练级打同级怪技能命中需 5%；满级团本首领技能硬上限 8%。", "5% melee hit vs equal-level mobs; 8% yellow cap vs raid bosses.")
+        end
+        return is60 and L("60级团本首领(+3级)近战命中上限 8%（同级/PvP 5%）；达标后溢出无收益，建议转堆暴击/攻强。",
+            "Raid boss (+3) melee hit cap is 8% (5% PvP). Excess hit adds no value.")
+            or L("练级打同级怪近战命中需 5%；满级团本首领需 8%。", "5% melee hit vs equal-level mobs; 8% vs level-60 raid bosses.")
+    elseif kind == "shit" then
+        local talNote = ""
+        if full == "Priest/Shadow" then talNote = L("（暗牧天赋「暗影」满级 +5% 已自动计入）", " (Shadow Focus +5% included)")
+        elseif full == "Druid/Balance" then talNote = L("（平衡天赋「自然延伸」满级 +4% 仅作用于平衡法术）", " (Nature's Reach +4% for Balance spells)")
+        elseif full == "Mage/Arcane" or full == "Mage/Fire" or full == "Mage/Frost" then talNote = L("（含法师天赋「精准」最高 +6%）", " (includes Mage Precision up to +6%)")
+        elseif full == "Warlock/Affliction" or full == "Warlock/Demonology" or full == "Warlock/Destruction" then talNote = L("（含术士天赋「镇压」最高 +5%）", " (includes Suppression up to +5%)")
+        elseif full == "Shaman/Elemental" then talNote = L("（含萨满天赋「潮汐集中」最高 +5%）", " (includes Tidal Focus up to +5%)")
+        end
+        return is60 and (L("60级团本首领(+3级)法术命中上限 17%（同级/PvP 4%）。", "Raid boss (+3) spell hit cap is 17% (4% PvP).") .. talNote)
+            or (L("练级打同级怪法术命中需 4%；满级团本首领需 17%。", "4% spell hit vs equal-level mobs; 17% vs raid bosses.") .. talNote)
+    elseif kind == "def" then
+        return is60 and L("60级团本首领(+3级) 440 防御技能可免暴击（基础 300 + 装备/附魔/天赋 140）。",
+            "440 Defense makes you uncrittable by level-63 raid bosses (300 base + 140 bonus).")
+            or L("练级期参考防御目标（基础等级×5 + 40）；满级团本免爆上限 440。", "Leveling defense target (lv*5 + 40); raid boss uncrittable cap is 440.")
+    else
+        return is60 and L("治疗无命中硬上限，目标值取自海山 WCL 前 10 同专精高手平均治疗效果。",
+            "Healers have no hit cap; target is Hyjal WCL Top 10 spec average healing power.")
+            or L("练级期治疗效果参考值（随等级缩放），满级海山高手参考 550~600+。", "Level-scaled healing power reference; Hyjal top 10 avg is 550-600+.")
+    end
+end
+
+local function computeThresholds(unit, cls, specObj, lv, is60, worn)
+    local ws = specObj and specObj.ws
+    local full = ws and (cls .. "/" .. ws) or nil
+    local kinds = (full and THR_SPEC_MAP[full]) or (specObj and specObj.sgKey and THR_SG_FALLBACK[specObj.sgKey]) or { "mhit" }
+    local gearStats
+    local out = {}
+    for _, kind in ipairs(kinds) do
+        local cur, src
+        if unit == "player" then
+            cur = readLiveStat(kind, cls, ws)
+            if cur ~= nil then src = "live" end
+        end
+        if cur == nil then
+            gearStats = gearStats or scanWornThresholds(worn, lv)
+            cur = gearStats[kind] or 0
+            src = "gear"
+        end
+        local cap, isPct, hardCap, lbl
+        if kind == "rhit" or kind == "mhit" then
+            cap = is60 and 8 or 5
+            isPct, hardCap = true, true
+            lbl = L("命中", "Hit")
+        elseif kind == "shit" then
+            cap = is60 and 17 or 4
+            isPct, hardCap = true, true
+            lbl = L("法术命中", "Spell Hit")
+        elseif kind == "def" then
+            cap = is60 and 440 or (math.max(1, lv or 60) * 5 + 40)
+            isPct, hardCap = false, false
+            lbl = L("防御", "Defense")
+        else
+            local ref = (full and THR_HEAL_REF[full]) or 570
+            cap = is60 and ref or math.max(40, math.floor(ref * (math.min(60, lv or 60) / 60) ^ 2 + 0.5))
+            isPct, hardCap = false, false
+            lbl = L("治疗效果", "Healing")
+        end
+        out[#out + 1] = {
+            kind = kind, label = lbl, cur = cur, cap = cap, isPct = isPct, hardCap = hardCap,
+            src = src, is60 = is60, full = full, note = thrTipNote(kind, full, is60),
+        }
+    end
+    return out
+end
+
+local function thrFmt(v, isPct)
+    if isPct then
+        local r = math.floor((v or 0) * 10 + 0.5) / 10
+        if r == math.floor(r) then return string.format("%.0f%%", r) end
+        return string.format("%.1f%%", r)
+    end
+    return tostring(math.floor((v or 0) + 0.5))
+end
+
+local function thrCurFmt(v, isPct)
+    if isPct then return string.format("%.1f%%", v or 0) end
+    return tostring(math.floor((v or 0) + 0.5))
 end
 
 -- 读取某单位全部装备、套装、平均装等、BiS 排名与附魔状态
@@ -591,6 +870,7 @@ function GS.Scan(unit, overrideSpec)
     end
 
     local readyPct = slotDenom > 0 and math.floor(scorePts * 100 / slotDenom + 0.5) or 0
+    local thresholds = computeThresholds(unit, cls, specObj, lv, is60 and curTop ~= nil, worn)
     return {
         unit = unit, name = name, cls = cls, tok = tok, lv = lv, is60 = is60 and curTop ~= nil,
         spec = specObj, specList = specList, specGuess = specGuess,
@@ -599,7 +879,7 @@ function GS.Scan(unit, overrideSpec)
         duraAvg = duraAvg, duraLo = duraLo,
         readyPct = readyPct, bisDone = bisDone, top5Done = top5Done, slotDenom = slotDenom,
         enchOk = enchOk, enchBis = enchBis, enchNeed = enchNeed, enchMiss = enchMiss,
-        rows = rows,
+        rows = rows, thresholds = thresholds,
     }
 end
 
@@ -1584,10 +1864,101 @@ local function buildPanel(kind, host)
         p.rows[i] = row
     end
 
-    -- 底栏（22px）
-    local footY = listTop - #SLOTS * ROW_H - 3
-    local divFoot = p:CreateTexture(nil, "ARTWORK"); divFoot:SetPoint("TOPLEFT", 10, footY); divFoot:SetPoint("TOPRIGHT", -10, footY); divFoot:SetHeight(1)
-    divFoot:SetColorTexture(0.58, 0.66, 0.78, 0.12)
+    -- 专精阈值要求条（1~2 条动态高度：物理/法系命中、坦克防御+命中、治疗效果参考；紧贴 17 格装备下方）
+    local thrTop = listTop - #SLOTS * ROW_H - 4
+    p.thrWrap = CreateFrame("Frame", nil, p)
+    p.thrWrap:SetPoint("TOPLEFT", 8, thrTop); p.thrWrap:SetPoint("TOPRIGHT", -8, thrTop)
+    p.thrWrap:SetHeight(THR_ROW_H + THR_PAD * 2)
+    p.thrBg = p.thrWrap:CreateTexture(nil, "BACKGROUND"); p.thrBg:SetAllPoints()
+    p.thrBg:SetColorTexture(0.058, 0.076, 0.122, 0.92)
+    border1px(p.thrWrap, 0.58, 0.66, 0.78, 0.13)
+
+    p.thrBars = {}
+    local trackW = (PW - 20) - 66 - 92
+    for i = 1, 2 do
+        local tb = CreateFrame("Button", nil, p.thrWrap)
+        tb:SetSize(PW - 20, THR_ROW_H)
+        tb:SetPoint("TOPLEFT", 2, -(THR_PAD + (i - 1) * (THR_ROW_H + THR_GAP)))
+        tb.panel = p
+        tb.hl = tb:CreateTexture(nil, "ARTWORK"); tb.hl:SetAllPoints()
+        tb.hl:SetColorTexture(0.55, 0.72, 0.98, 0.10); tb.hl:Hide()
+
+        tb.lbl = tb:CreateFontString(nil, "OVERLAY"); tb.lbl:SetFont(FONT, 11, "")
+        tb.lbl:SetPoint("LEFT", 6, 0); tb.lbl:SetWidth(58); tb.lbl:SetJustifyH("LEFT")
+        tb.lbl:SetTextColor(0.84, 0.89, 0.96)
+        if tb.lbl.SetWordWrap then tb.lbl:SetWordWrap(false) end
+
+        tb.track = CreateFrame("Frame", nil, tb)
+        tb.track:SetSize(trackW, 8); tb.track:SetPoint("LEFT", 66, 0)
+        tb.trackBg = tb.track:CreateTexture(nil, "BACKGROUND"); tb.trackBg:SetAllPoints()
+        tb.trackBg:SetColorTexture(0.035, 0.048, 0.082, 0.98)
+        border1px(tb.track, 0.58, 0.66, 0.78, 0.16)
+
+        tb.fill = tb.track:CreateTexture(nil, "ARTWORK")
+        tb.fill:SetPoint("TOPLEFT", 1, -1); tb.fill:SetSize(1, 6)
+
+        -- 阈值目标刻度线（固定在 80% 轨道处 = 100% 达标，超出刻度直观可见溢出/余量）
+        tb.tick = tb.track:CreateTexture(nil, "OVERLAY")
+        tb.tick:SetSize(2, 12)
+        tb.tick:SetPoint("CENTER", tb.track, "LEFT", math.floor(trackW * 0.80), 0)
+        tb.tick:SetColorTexture(0.95, 0.98, 1.00, 0.90)
+        tb._trackW = trackW
+
+        tb.val = tb:CreateFontString(nil, "OVERLAY"); tb.val:SetFont(FONT, 11, "OUTLINE")
+        tb.val:SetPoint("RIGHT", -6, 0); tb.val:SetWidth(86); tb.val:SetJustifyH("RIGHT")
+
+        tb:SetScript("OnEnter", function(self)
+            self.hl:Show()
+            local t = self.thr
+            if not (t and GameTooltip) then return end
+            local leftSpace = (p.GetLeft and p:GetLeft()) or 320
+            GameTooltip:SetOwner(self, leftSpace >= 260 and "ANCHOR_LEFT" or "ANCHOR_RIGHT")
+            GameTooltip:ClearLines()
+            local specZh = (p.scan and p.scan.spec and p.scan.spec.zh) or ""
+            local modeZh = t.is60 and L("60级团本首领", "Lv60 Raid Boss") or L("练级参考", "Leveling")
+            GameTooltip:AddLine(string.format("%s%s · %s（%s）", t.label, L("阈值", " Cap"), specZh, modeZh), 0.98, 0.84, 0.30)
+            local diff = (t.cur or 0) - (t.cap or 0)
+            local tol = t.isPct and 0.05 or 0.5
+            local statusTxt
+            if diff >= -tol then
+                if t.hardCap and diff >= 1.0 then
+                    statusTxt = string.format("|cfffbbf24%s (+%s)|r", L("已达标·略溢出", "Capped · Over"), thrFmt(diff, t.isPct))
+                else
+                    statusTxt = "|cff4ade80" .. L("已达标", "Reached") .. "|r"
+                end
+            else
+                statusTxt = string.format("|cfffb7185%s %s|r", L("还差", "Short"), thrFmt(-diff, t.isPct))
+            end
+            GameTooltip:AddLine(string.format(L("当前 %s   目标 %s   %s", "Current %s   Goal %s   %s"),
+                "|cffffffff" .. thrCurFmt(t.cur, t.isPct) .. "|r", "|cff38bdf8" .. thrFmt(t.cap, t.isPct) .. "|r", statusTxt), 0.90, 0.94, 0.98)
+            GameTooltip:AddLine(t.src == "live"
+                and L("口径：实时角色属性（含装备、附魔与天赋）", "Source: Live character stats (gear + enchants + talents)")
+                or L("口径：装备与附魔合计（不含对方天赋与 BUFF）", "Source: Equipped gear & enchants (excludes talents/buffs)"), 0.62, 0.70, 0.82)
+            if t.note and t.note ~= "" then
+                GameTooltip:AddLine(t.note, 0.82, 0.88, 0.95, true)
+            end
+            GameTooltip:AddLine("|cff33ff99GI|r " .. L("点击打开「阈值·高手配装」查看全属性对比", "Click to open GI Caps & Top Sets"), 0.56, 0.76, 0.86)
+            GameTooltip:Show()
+        end)
+        tb:SetScript("OnLeave", function(self)
+            self.hl:Hide()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        tb:SetScript("OnClick", function()
+            if ns.OpenPage then
+                pcall(ns.OpenPage, "stat")
+            elseif ns.ToggleMain then
+                pcall(ns.ToggleMain, "stat")
+            end
+        end)
+        tb:Hide()
+        p.thrBars[i] = tb
+    end
+
+    -- 底栏（22px，锚定在面板底部以便阈值区 1/2 行动态伸缩）
+    p.divFoot = p:CreateTexture(nil, "ARTWORK")
+    p.divFoot:SetPoint("BOTTOMLEFT", 10, FOOT_H + 1); p.divFoot:SetPoint("BOTTOMRIGHT", -10, FOOT_H + 1); p.divFoot:SetHeight(1)
+    p.divFoot:SetColorTexture(0.58, 0.66, 0.78, 0.12)
 
     p.footIc = p:CreateTexture(nil, "OVERLAY"); p.footIc:SetSize(11, 11); p.footIc:SetPoint("BOTTOMLEFT", 10, 5); p.footIc:SetTexture(IC_SPYGLASS)
     if p.footIc.SetTexCoord then p.footIc:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
@@ -1829,6 +2200,60 @@ function GS.Render(p, d)
         end
     end
 
+    -- 专精阈值要求条渲染 + 面板动态高度适配
+    local thrs = d.thresholds or {}
+    local thrN = math.min(2, #thrs)
+    local thrH = thrN > 0 and (thrN * THR_ROW_H + (thrN - 1) * THR_GAP + THR_PAD * 2) or 0
+    if p.thrWrap then
+        if thrN > 0 then
+            p.thrWrap:SetHeight(thrH)
+            p.thrWrap:Show()
+        else
+            p.thrWrap:Hide()
+        end
+        for i = 1, 2 do
+            local tb = p.thrBars[i]
+            local t = thrs[i]
+            if tb and t then
+                tb.thr = t
+                tb.lbl:SetText(t.label)
+                local cap = (t.cap and t.cap > 0) and t.cap or 1
+                local cur = t.cur or 0
+                local ratio = cur / cap
+                local frac = math.max(0, math.min(1, ratio / 1.25))
+                local maxFillW = math.max(1, (tb._trackW or 174) - 2)
+                if cur <= 0 then
+                    tb.fill:Hide()
+                else
+                    tb.fill:SetWidth(math.max(2, math.floor(maxFillW * frac + 0.5)))
+                    tb.fill:Show()
+                end
+                local tol = t.isPct and 0.05 or 0.5
+                local met = (cur >= cap - tol)
+                local over = met and t.hardCap and ((cur - cap) >= 1.5)
+                if over then
+                    setGradH(tb.fill, 0.16, 0.72, 0.48, 0.98, 0.98, 0.76, 0.24, 0.98)
+                    tb.val:SetText(string.format("|cff4ade80%s|r|cff64748b/%s|r", thrCurFmt(cur, t.isPct), thrFmt(cap, t.isPct)))
+                elseif met then
+                    setGradH(tb.fill, 0.12, 0.68, 0.45, 0.98, 0.29, 0.88, 0.54, 0.98)
+                    tb.val:SetText(string.format("|cff4ade80%s|r|cff64748b/%s|r", thrCurFmt(cur, t.isPct), thrFmt(cap, t.isPct)))
+                elseif ratio >= 0.75 then
+                    setGradH(tb.fill, 0.88, 0.54, 0.12, 0.98, 0.98, 0.78, 0.26, 0.98)
+                    tb.val:SetText(string.format("|cfffbbf24%s|r|cff64748b/%s|r", thrCurFmt(cur, t.isPct), thrFmt(cap, t.isPct)))
+                else
+                    setGradH(tb.fill, 0.86, 0.28, 0.36, 0.98, 0.96, 0.54, 0.22, 0.98)
+                    tb.val:SetText(string.format("|cfffb7185%s|r|cff64748b/%s|r", thrCurFmt(cur, t.isPct), thrFmt(cap, t.isPct)))
+                end
+                tb:Show()
+            elseif tb then
+                tb.thr = nil
+                tb:Hide()
+            end
+        end
+        local totalH = HEAD_H + HERO_H + (#SLOTS * ROW_H) + (thrH > 0 and (thrH + 6) or 0) + FOOT_H + 16
+        p:SetHeight(totalH)
+    end
+
     if d.is60 then
         p.footL:SetText(string.format(L("海山总BOSS前20实测 · 样本 %d", "Hyjal Top 20 Boss DPS · n=%d"), d.sampleN or 20))
     else
@@ -1981,14 +2406,17 @@ function GS.HookFrames()
 end
 
 local ev = CreateFrame("Frame")
-ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-ev:RegisterEvent("INSPECT_READY")
-ev:RegisterEvent("UPDATE_INVENTORY_DURABILITY")
-ev:RegisterEvent("CHARACTER_POINTS_CHANGED")
+for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "INSPECT_READY", "UPDATE_INVENTORY_DURABILITY", "CHARACTER_POINTS_CHANGED", "COMBAT_RATING_UPDATE", "PLAYER_TALENT_UPDATE" }) do
+    if not (C_EventUtils and C_EventUtils.IsEventValid) or C_EventUtils.IsEventValid(e) then
+        pcall(ev.RegisterEvent, ev, e)
+    end
+end
 ev:SetScript("OnEvent", function(_, event)
     GS.HookFrames()
     if event == "INSPECT_READY" then
         GS.UpdatePanel("inspect")
+    elseif event == "COMBAT_RATING_UPDATE" or event == "PLAYER_TALENT_UPDATE" then
+        if panels.player and panels.player:IsShown() then GS.UpdatePanel("player") end
     else
         GS.UpdatePanel("player")
     end

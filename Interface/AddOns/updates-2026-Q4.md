@@ -2,6 +2,30 @@
 
 This log records changes made from October to December 2026 in `World of Warcraft/_forever_/Interface/AddOns` (previously `_classic_beta_`). See [readme.md](readme.md) for the current inventory and sources, and [CHANGELOG.md](../CHANGELOG.md) for the list of quarterly logs.
 
+## 2026-12-31 - Update three addon packages (OverlapSettingsGuard 0.57.1)
+
+- Update EllesmereUI 10.2.8 to 10.2.9 (the eight installed modules, [file 10767904](https://www.curseforge.com/wow/addons/ellesmereui/files/10767904), 2026-12-31, stable), GearInsight Forever 1.15.16 to 1.15.17 (beta channel, which counts for it, [file 10761049](https://www.curseforge.com/wow/addons/gearinsight-forever/files/10761049), 2026-12-31) and MapUtils 1.10.106 to 1.10.108 (forever build, [file 10768950](https://www.curseforge.com/wow/addons/maputils/files/10768950), 2026-12-31, stable). Replaced folders hold the release contents, with the local patches reapplied. Every TOC keeps Interface 16001 and its load conditions, and no addon folder is added or removed. The TOC of EllesmereUI's load-on-demand options module lists nine new files.
+- MapUtils 1.10.107-1.10.108 review:
+  - Position sharing with guild, friends and communities changes from a switch to a mode: off, safe zones only (not while PvP-flagged or in contested, hostile or arena areas), or always. The mode wins over the old switch, so the guard's two sharing rules would no longer have stopped friend and community sharing once a mode was picked. They now cover the mode too.
+  - Guild sharing keeps the stored choice: on becomes "always", off or unset becomes off. The guard does not touch it.
+  - A one-time window about sharing opens the first time the world map is opened, not at login, and returns with the map until Save or Turn All Off is clicked. Left as it is, because the guild choice is the player's. Friend or community sharing picked there is switched off again within seconds.
+  - A guild master can set a password that encrypts guild positions. MapUtils then announces to the guild, by hidden addon message, that one is in use. Passwords are saved as plain text in `MAUTTAB`, in nested tables whose contents the settings export leaves out.
+  - The rest is layout work beside Leatrix Maps, which is not installed.
+- GearInsight 1.15.17 review, no new guard rule needed: one or two bars at the bottom of the gear insight panel compare your hit, defense or healing with a goal for your specialization, and a click opens GearInsight's stat goal page. The panel is still kept from opening by itself (`gi.gearside`). No new chat posts, addon messages, console settings, key bindings or login windows. What's New 1.15.17 is held by `QuietLogin.lua`.
+- EllesmereUI 10.2.9 review, no new guard rule needed:
+  - Most of it is Compare & Import on the Profiles page: it shows where two profiles differ, on the settings pages and on a map of the screen, and copies single settings into the active profile on a click.
+  - Enemy nameplates get a Max Buffs slider; unset keeps the old limits. The pet happiness icon's feed menu also lists food in the reagent bag.
+  - No new chat or addon messages, automatic purchases, key bindings or login windows.
+  - Review scope: the core, nameplate, unit frame, Blizzard Skins+ and Forever Essentials changes were read. The new comparison files, the raid-frame Buff Manager and the other options pages were searched for chat, addon messages, console settings, bindings, purchases and saved-data writes, not read line by line.
+- Guard 0.57.1, still 103 rules: `mu.friendshare` and `mu.communityshare` also read `FRIENDMEMBERSHAREMODE` and `COMMUNITYMEMBERSHAREMODE`, count "safe zones only" as on, and write `OFF` beside the old switch, before login and when changed later. The new test was written first and failed before the change. It also checks that the guild mode is kept and that nothing is written without YUI. Six older source checks follow the moved MapUtils code.
+- Local patches: 46, all at their anchors; `tools/apply_addon_patches.py` is unchanged. MapUtils' error reporter stays unloaded.
+- Backup: `WoW Addon Backups/_forever_/daily-20261231-130010`.
+- Verification:
+  - 3,559 Lua files under AddOns compile under Lua 5.1.
+  - 175 guard tests, 168 pytest tests, the 10 price feed tests, the CharacterUIBaseline tests and the patch check (46 patches) pass.
+  - The adoption suite, wizard (100), sync (250), helper (3) and watcher (43) checks pass.
+  - Nothing was run in game or checked at the three supported resolutions.
+
 ## 2026-12-30 - Adopt MapUtils 1.10.106 without its error reporter (OverlapSettingsGuard 0.57.0)
 
 - Update MapUtils 1.10.65 to 1.10.106 (forever build, [file 10747634](https://www.curseforge.com/wow/addons/maputils/files/10747634), 2026-12-30, stable), held since 2026-12-21. The folder holds the release contents, with two local patches applied. The TOC keeps Interface 16001.

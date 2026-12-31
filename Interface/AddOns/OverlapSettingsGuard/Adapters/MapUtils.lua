@@ -28,6 +28,14 @@ local FIELDS = {
   SearchWidget = "SEARCHWIDGET",
 }
 
+-- 1.10.108: position sharing is a mode ("OFF", "SAFE" outside PvP areas, "ALWAYS") kept beside the old
+-- switch. A stored mode wins over the switch, so both are read and both are written.
+local MODE_FIELDS = {
+  FriendShare = "FRIENDMEMBERSHAREMODE",
+  CommunityShare = "COMMUNITYMEMBERSHAREMODE",
+}
+local MODE_OFF = "OFF"
+
 -- The exceptions to "missing counts as on"; leaving them missing keeps first runs quiet.
 local DEFAULT_OFF = {
   RareAlertWorld = true,
@@ -38,13 +46,17 @@ function adapter.Knows(key) return FIELDS[key] ~= nil end
 function adapter.Read(key)
   local db = _G.MAUTTAB
   if DEFAULT_OFF[key] then return type(db) == "table" and db[FIELDS[key]] == true end
-  return type(db) ~= "table" or db[FIELDS[key]] ~= false
+  if type(db) ~= "table" then return true end
+  local mode = MODE_FIELDS[key] and db[MODE_FIELDS[key]]
+  if mode and mode ~= MODE_OFF then return true end
+  return db[FIELDS[key]] ~= false
 end
 
 -- Before login MapUtils has not applied anything yet, so no reload is needed.
 function adapter.Revert(key)
   if type(_G.MAUTTAB) ~= "table" then _G.MAUTTAB = {} end
   _G.MAUTTAB[FIELDS[key]] = false
+  if MODE_FIELDS[key] then _G.MAUTTAB[MODE_FIELDS[key]] = MODE_OFF end
   return true, IsLoggedIn() == true
 end
 
