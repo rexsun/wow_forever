@@ -422,7 +422,7 @@
             "key": {
               "$text": "text-0004222"
             },
-            "value": true
+            "value": false
           },
           {
             "key": {
@@ -686,7 +686,7 @@
             "key": {
               "$text": "text-0004265"
             },
-            "value": false
+            "value": true
           },
           {
             "key": {
@@ -744,7 +744,7 @@
             "key": {
               "$text": "text-0004274"
             },
-            "value": false
+            "value": true
           },
           {
             "key": {
@@ -1611,6 +1611,36 @@
               "$text": "text-0006221"
             },
             "value": false
+          },
+          {
+            "key": {
+              "$text": "text-0006246"
+            },
+            "value": {
+              "$text": "text-0006247"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0006248"
+            },
+            "value": {
+              "$text": "text-0006247"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0006249"
+            },
+            "value": {
+              "$text": "text-0006247"
+            }
+          },
+          {
+            "key": {
+              "$text": "text-0006250"
+            },
+            "value": true
           }
         ]
       }
