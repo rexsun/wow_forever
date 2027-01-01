@@ -141,7 +141,8 @@ L.Button_ResetWindowSize			= "설정 창 크기 초기화"
 L.Editbox_WindowWidth				= "설정 창 너비"
 L.Editbox_WindowHeight				= "설정 창 높이"
 
-L.UIGroupingOptions					= "UI 그룹 설정 (이미 로딩이 된 모드는 UI 재시작을 해야 변경됩니다)"
+L.UIGroupingOptions					= "UI 그룹 설정 (일부 변경 사항은 UI를 다시 불러와야 적용됩니다)"
+L.ShowModOptionsInline				= "옵션 버튼 대신 각 우두머리 모듈 설정 옆에 조절 항목 표시"
 L.GroupOptionsExcludeIcon			= "주문 단위로 형성된 그룹에서 '공격대 징표' 설정 제외 (제외된 설정들은 '공격대 징표' 카테고리에 배치)"
 L.GroupOptionsExcludePrivateAura	= "주문 단위로 형성된 그룹에서 '오라' 효과음 설정 제외 (제외된 설정들은 '오라' 카테고리에 배치)"
 L.AutoExpandSpellGroups2			= "주문 단위로 그룹이 형성된 설정들을 자동으로 펼치기"
@@ -332,7 +333,7 @@ L.AnnouncementMidnightNotice		= "이 패널엔 블리자드에서 '하급'으로
 L.Panel_SpecWarnFrame				= "특수 알림"
 L.Area_SpecWarn						= "특수 알림 설정"
 L.ShowSWarningsInChat 				= "대화창에 특수 알림 보기"
-L.SWarnNameInNote					= "특수 알림 메모에 내 이름이 있으면 5번 설정 사용"
+L.SWarnNameInNote					= "알림 메모에 내 이름이 있으면 5번 설정 사용 (일반 알림은 소리만 적용)"
 L.SpecialWarningIcon				= "특수 알림에 아이콘 사용"
 L.ShortTextSpellname				= "알림 텍스트에 변경한 주문 이름 사용"
 L.SpecWarn_FlashFrameRepeat			= "점멸회 반복"
@@ -369,6 +370,7 @@ L.SetPAIconSpacing					= "아이콘 간격"--Slider, Reused for personal and tan
 L.HidePATooltip						= "주문 툴팁 끄기"--checkbox
 L.HidePABorder						= "테두리 끄기"--checkbox
 L.OnlyBossOrRoleAuras				= "보스/역할 오라만 표시 (블리자드가 선별한 것으로 중요한 오라가 전부 표시되지는 않습니다)"
+L.HideOnPartyFramesFilter			= "블리자드 내장 파티 프레임에서 숨겨짐 필터 사용 (중요한 오라가 숨겨질 수 있음)"
 L.Area_TankPrivateAuras				= "다른 탱커 디버프 오라 설정"
 L.EnableTankPrivateAuraIcons		= "나를 제외한 1번 탱커의 오라 아이콘 표시"--checkbox
 L.CoTankVisibility					= "다른 탱커 표시 조건:"
@@ -746,7 +748,7 @@ L.ConfigAreaFooter2					= "모든 역할들의 설정을 검토하는 것을 권
 
 L.Area_receivingOptions				= "수신 설정 (미구현, 향후 구현 예정)"--NYI
 L.NoAnnounceOverride				= "공대장의 알림 강제 적용을 수락하지 않습니다."--NYI
-L.NoTimerOverridee					= "공대장의 타이머 바 강제 적용을 수락하지 않습니다."--NYI
+L.NoTimerOverride					= "공대장의 타이머 바 강제 적용을 수락하지 않습니다."--NYI
 L.ReplaceMyConfigOnOverride			= "경고: 강제 적용시 공대장의 설정이 내 모드 설정을 대체하게 되며 되돌릴 수 없습니다"--NYI
 L.ReceivingFooter					= "공격대 징표와 말풍선 설정이 주변 다른 사람들에게 적용되고 나면 나만 예외로 빠질 수 없습니다"--NYI
 L.ReceivingFooter2					= "이러한 설정을 활성화했을때 내 설정이 의도한 것과 충돌할 경우 당신과 공대장 둘만 조정하면 됩니다"--NYI
@@ -767,7 +769,7 @@ L.EnableWBSharing 					= "길드와 같이 필드 보스 전투를 시작/처치
 
 -- Tab: Frames & Integrations
 L.TabCategory_Frames				= "창 및 통합 기능"
-L.Area_NamelateInfo					= "DBM 이름표 오라 정보"
+L.Area_NameplateInfo					= "DBM 이름표 오라 정보"
 -- Panel: InfoFrame
 L.Panel_InfoFrame					= "정보 창"
 
@@ -847,3 +849,12 @@ L.BossModColor						= "텍스트 색상"
 L.ColorCustom						= "사용자 지정"
 L.BossModCVoice						= "초읽기 음성"
 L.BossModSWSound					= "알림 소리"
+L.BossModOptions					= "옵션"
+L.BossModRegular					= "일반"
+L.BossModSpecial					= "특수"
+L.BossModAuto						= "자동 - %s (제작자 기본값)"
+L.BossModAutoShort					= "자동"
+L.BossModRegularSound				= "음성팩 / 일반 알림"
+L.BossModNote						= "메모"
+L.ShareNoteOnSave					= "저장할 때 메모 공유"
+L.BossModProfileChanged				= "프로필이 변경되었습니다. 현재 프로필을 편집하려면 옵션을 다시 여세요."

@@ -688,6 +688,7 @@ assert(loadfile(TESTS_ROOT .. "yui_v374.lua"))()(test, eq, ok, Stubs, CurrentLoa
 assert(loadfile(TESTS_ROOT .. "yui_v379.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "yui_v383.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
 assert(loadfile(TESTS_ROOT .. "yui_v384.lua"))()(test, eq, ok, Stubs, CurrentLoaded, StatusOf)
+assert(loadfile(TESTS_ROOT .. "yui_v385.lua"))()(test, eq, ok)
 assert(loadfile(TESTS_ROOT .. "gearinsight_pvploader.lua"))()(test, eq, ok, Stubs)
 
 for _, t in ipairs(tests) do

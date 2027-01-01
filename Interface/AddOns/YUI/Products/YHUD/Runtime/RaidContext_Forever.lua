@@ -17,8 +17,8 @@ end
 
 -- Beta diagnostics share the existing encounter lifetime. No combat log,
 -- player identity, free text, absolute clock or native child is recorded.
--- 团本逻辑修订号只在开场时写入，历史记录不随插件更新补标。
-local RAID_REVISION = 69
+-- 团本修订号只在开场时写入，不补标旧记录。R84 增加荒野之王前段闪电链参考。
+local RAID_REVISION = 84
 local FRAME_LIMIT, WILD_LIMIT, DISPLAY_LIMIT = 64, 96, 128
 local MAX_PULLS, PER_BOSS, MAX_ROWS, PEAK, MAX_TAGS = 48, 4, 256, 24, 64
 local function Numeric(v)
@@ -441,7 +441,7 @@ local function TrimHistory(runs, run)
     end
     while #runs > MAX_PULLS do table.remove(runs, 1) end
 end
-local function StartCapture(pull, size)
+local function StartCapture(pull, size, replace)
     if not Context.active or not Context.monitoring or YUI.Sound:IsRaidMonitorEnabled() ~= true then return end
     local start = Numeric(API.Now())
     if not start then return end
@@ -468,7 +468,9 @@ local function StartCapture(pull, size)
     end
     if pull.unmatched and run.map == 3052 then run.observedBoss = ObservedID(pull.id) end
     local runs = Context.captureLog.pulls
-    runs[#runs + 1] = run
+    -- 首领框略早于正式开战时，复用末尾的临时位置，避免一场占用两条历史。
+    if replace and runs[#runs] == replace then runs[#runs] = run
+    else runs[#runs + 1] = run end
     TrimHistory(runs, run)
     run.outputs = { rows={}, skipped=0 }
     run.displays = {rows={}, skipped=0, failed=0}
@@ -738,7 +740,7 @@ local function Broadcast(self, force, roster)
                 if lead then
                     self.snapshot.prepare = self.snapshot.prepare or {}
                     self.snapshot.prepare[item.uid] = { lead = lead,
-                        text = YHUD:T("designer.raid.prepare." .. spec.kind) }
+                        text = YHUD:T("designer.raid.prepare." .. (spec.textKey or spec.kind)) }
                 end
             end
             if pull.boss.practice and pull.display[item] and (item.source == "cast" or item.castIDs) then
@@ -775,9 +777,9 @@ end
 
 -- Voice compiles its own audience at registration time. In particular a
 -- caller can hear a team cue while this role's overlay remains hidden.
-local function WantsSound(self, sound, item)
+local function WantsSound(self, sound, item, edge)
     if not sound or item.visualOnly == true then return false end
-    if sound.WantsEvent then return sound:WantsEvent(item) end
+    if sound.WantsEvent then return sound:WantsEvent(item, edge) end
     return self:Accepts(item.who)
 end
 
@@ -1033,7 +1035,7 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
     local checked = pull.cueOnly and pull.cueOnly[item]
     local play = (not checked or edge == "confirmedCue" or edge == "avoidPair" or prepare)
         and not moveHint and (not candidate or novaTone) and not visualOnly
-        and (prepare or edge ~= "prepare" and WantsSound(self, sound, item))
+        and (prepare or edge ~= "prepare" and WantsSound(self, sound, item, edge))
     local show = view and not soundOnly and pull.display[item]
     if self.capture then
         if index and item.source ~= "timeline" and not item.visualOnly then
@@ -1066,7 +1068,8 @@ function Context:Emit(item, edge, seconds, visualOnly, soundOnly, evidence, tank
             elseif edge == "confirmedCue" and item == pull.items.passion and evidence == reasons.candidate then
                 mode = NovaVoice(pull, sound)
             end
-            ok, why, ticket = sound:Notify(item, (novaTone or veilImpact or raven or edge == "avoidPair") and edge or item.source or edge, round, mode)
+            local groupText = item.id == 1295752 and round and YHUD:T("raid.orbGroup" .. round) or nil
+            ok, why, ticket = sound:Notify(item, (novaTone or veilImpact or raven or edge == "avoidPair") and edge or item.source or edge, round, mode, groupText)
         end
         if soundOnly or novaTone then submitted = API.Public(ok) == true end
         if self.capture then pcall(TraceSubmission, ok, why, item.id, index, reason, seconds) end
@@ -1122,6 +1125,18 @@ local function On(owner, name, handler, filter)
     owner.raidHandlers[name] = type(handler) == "string" and owner[handler] or handler
     owner.DispatchRaid = Dispatch
     YUI.Event:On(name, "DispatchRaid", owner, filter or options)
+end
+
+-- 索尼娅无换坦血量监听。仅在确立唯一化身后订阅其姓名板，移除、死亡或脱战即释放。
+function Context:WatchAvatarHealth(pull, unit, handler)
+    if pull.avatarHealth then
+        YUI.Event:Off("UNIT_HEALTH", "DispatchRaid", pull)
+        pull.raidHandlers.UNIT_HEALTH = nil
+    end
+    pull.avatarHealth = unit
+    if unit then
+        On(pull, "UNIT_HEALTH", handler, {unit=unit, moduleId=YHUD.PRODUCT_ID, traceName="YHUD.Raid.Avatar"})
+    end
 end
 
 -- 仅监听换坦的两个团队单位。只在单位集合变化或开关切换时重绑，结算随 pull 释放。
@@ -1359,6 +1374,7 @@ function Context:EndPull(leaving,closed)
     CloseFrames(closed)
 end
 
+local START_GRACE = 2
 function Context:BeginPull(id, recovering, size)
     local room = self.room
     if not room then return end
@@ -1371,18 +1387,38 @@ function Context:BeginPull(id, recovering, size)
         return
     end
     EndUnknown("unknown")
-    if self.pull and self.pull.boss == boss then return end
-    self:EndPull(true)
+    local prior, replace = self.pull
+    if prior and prior.boss == boss then
+        -- 恢复并没有开战时钟。正式开始可接管它，但恢复、重复开始不能重置正式场次。
+        -- 漏结算时还需有脱战边沿，单凭开战已过多久不切场。
+        if recovering or boss.practice then return end
+        local elapsed = API.Now() - prior.openedAt
+        if not prior.recovered and (not prior.regenChecks or elapsed < START_GRACE) then return end
+        local closed = self.capture
+        if closed then
+            if prior.recovered and elapsed < START_GRACE and self.emitted == closed.emitted then
+                replace = closed.run
+            end
+            pcall(FinishCapture, "unknown")
+        end
+        self:EndPull(true, closed)
+    elseif prior then
+        self:EndPull(true)
+    end
+    if room.recoverPending then
+        room.recoverPending = nil
+        if YUI.Monitor and YUI.Monitor.CancelTask then YUI.Monitor:CancelTask(room, "raid.recover") end
+    end
     self.epoch = self.epoch + 1
     self.starts = self.starts + 1
-    local pull = { epoch = self.epoch, boss = boss, items = {}, display = {}, recovered = recovering }
+    local pull = { epoch = self.epoch, boss = boss, items = {}, display = {}, recovered = recovering, openedAt = API.Now() }
     -- 只在开战或恢复时检查，随本场释放。无法确认加载时沿用原点名。
     local loaded = YUI.API and YUI.API.System and YUI.API.System.IsAddOnLoadedSafe
     if loaded and not boss.practice then
         pull.hasBossMod = loaded("DBM-Core") or loaded("BigWigs")
     end
     self.pull = pull
-    pcall(StartCapture, pull, size)
+    pcall(StartCapture, pull, size, replace)
     pull.dead = API.Dead()
     pull.watchRaid = not boss.practice
     for _, item in ipairs(boss.items) do pull.items[item.key] = item end
@@ -1392,7 +1428,7 @@ function Context:BeginPull(id, recovering, size)
     if self.pull ~= pull then return end
     if boss.practice and boss.probe then return end
     local origin
-    if not recovering then origin = API.Now() end
+    if not recovering then origin = pull.openedAt end
     Timeline:Begin(pull, origin)
     if self.pull ~= pull then return end
     if not boss.practice and (Timeline.pull or self.capture) then
@@ -1435,19 +1471,33 @@ local function Recover(room)
     ObserveUnknown(room, nil, nil, true)
 end
 
+-- 玩家脱战可能早于团队结算。只在本场补查，后续不重复刷新名单、声音和画面。
+local regenDelays = { 1, 3, 6 }
+local ScheduledRecheck
 local function Recheck(owner, key)
     local room = Context.room
     if not room then return end
     if key == "raid.regen" then
         -- 正常结算会随本场撤销兜底。即使旧回调已经出队，也不能结算下一场。
         if owner ~= (Context.pull or Context.unknown or room) then return end
-        if owner ~= room and API.InProgress() == false then
-            if Context.pull then Context:EndPull(); return end
-            EndUnknown("unknown")
+        if owner ~= room then
+            if API.InProgress() == false then
+                if Context.pull then Context:EndPull(); return end
+                EndUnknown("unknown")
+            else
+                owner.regenChecks = owner.regenChecks + 1
+                local delay = regenDelays[owner.regenChecks]
+                if delay and YUI.Monitor and YUI.Monitor.ScheduleTask then
+                    YUI.Monitor:ScheduleTask(owner, key, API.Now() + delay, ScheduledRecheck)
+                end
+                if owner.regenChecks > 1 then return end
+            end
         end
     elseif owner ~= room then return
     elseif key == "raid.roster" then room.rosterPending = nil
     elseif key == "raid.recover" then
+        if not room.recoverPending then return end
+        room.recoverPending = nil
         Recover(room)
         if Context.pull or Context.room ~= room then return end
     end
@@ -1461,7 +1511,7 @@ local function Recheck(owner, key)
     end
 end
 
-local function ScheduledRecheck(owner, key)
+ScheduledRecheck = function(owner, key)
     YHUD:GuardRaidCall(Recheck, owner, key)
 end
 
@@ -1471,6 +1521,9 @@ local function Schedule(room, key, delay)
     if key == "raid.regen" then
         owner = Context.pull or Context.unknown or room
         if owner == room and not (YHUD.RaidView and YHUD.RaidView.prewarmPending) then return end
+        if owner ~= room then owner.regenChecks = 0 end
+    elseif key == "raid.recover" then
+        room.recoverPending = true
     end
     if YUI.Monitor and YUI.Monitor.ScheduleTask then
         if YUI.Monitor:ScheduleTask(owner, key, API.Now() + delay, ScheduledRecheck) then return end
@@ -1500,8 +1553,15 @@ local function InstanceEvent(room, event)
                 pull.charmedPeer, pull.charmAt = nil, nil
             end
             if pull.dead then pull.ravenAt, pull.ravenSource = nil, nil end
+            if pull.dead and pull.units then
+                for _, r in pairs(pull.units) do r.stoppedAt = nil end
+            end
             if pull.dead and pull.deep and pull.deep.sonya then Context:ClearSonyaCasts(pull) end
-            if pull.dead and pull.deep then pull.deep.pulseUnit, pull.deep.pulsePair = nil, nil end
+            if pull.field and (pull.dead or wasDead) then YHUD.RaidField.Reset(pull) end
+            if pull.dead and pull.deep then
+                pull.deep.pulseUnit, pull.deep.pulsePair = nil, nil
+                if pull.deep.orbReads then pull.deep.orbReads = {} end
+            end
             -- 旁观时也可能收到新的开读，复活前再撤掉其个人复查。重复存活通知不动新条。
             if (pull.dead or wasDead) and Context.ResetRaidTargets then Context:ResetRaidTargets(pull) end
             if pull.dead and YHUD.RaidView then YHUD.RaidView:Reset() end
@@ -2125,7 +2185,7 @@ do
         [3484]={1303673,1305127,1305867,1322304,1304518},
         [3487]={1295651,1295752,1298674,1296873,1296945,1297898,1297966,1297971},
         [3485]={1292397,1292407,1292375,1292376,1293180,1292465},
-        [3490]={1305343,1292387,1310753,1293002,1292396,1292753,1292467,1292989,1305053,1308915,1295565},
+        [3490]={1305343,1292387,1310753,1293002,1292396,1292753,1292467,1292989,1305053,1308915,1295565,1308908},
         [3488]={1295704,1295767,1295903,1295719,1295984,1295983,1296016,1295809,1295687,1295722,1296468,1296469,1301741,1304890,1304892},
         [1084]={1297517,1298428,267197,18392,22686,18431,18435,1298427,1298437,18500},
     }
@@ -2417,7 +2477,8 @@ do
     end
     local function decisionLine(run)
         local rev, rows = integer(rawget(run,"raidRevision")), rawget(run,"decisions")
-        if (rev ~= 48 and rev ~= 49 and rev ~= 51 and rev ~= 52 and rev ~= 57 and rev ~= 58 and rev ~= 67 and rev ~= RAID_REVISION) or not plain(rows) or #rows < 1 or #rows > 32 or public(rawget(run,"witnessRoleChanged"))
+        if (rev ~= 48 and rev ~= 49 and rev ~= 51 and rev ~= 52 and rev ~= 57 and rev ~= 58 and rev ~= 67
+            and rev ~= 70 and rev ~= 71 and rev ~= 72 and rev ~= 73 and rev ~= 74 and rev ~= 75 and rev ~= 76 and rev ~= 78 and rev ~= RAID_REVISION) or not plain(rows) or #rows < 1 or #rows > 32 or public(rawget(run,"witnessRoleChanged"))
             or public(rawget(run,"recovered")) or not integer(run.boss) or run.boss == 0 then return end
         local full = public(rawget(run,"decisionFull"))
         if full and #rows ~= 32 then return end

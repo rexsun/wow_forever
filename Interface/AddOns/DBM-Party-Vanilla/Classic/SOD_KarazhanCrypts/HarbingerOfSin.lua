@@ -2,7 +2,7 @@ if not DBM:IsSeasonal("SeasonOfDiscovery") then return end
 local mod	= DBM:NewMod("HarbingerOfSin", "DBM-Party-Vanilla", 22)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261013200352")
+mod:SetRevision("20270101050158")
 mod:SetEncounterID(3141)
 mod:SetModelID(126313)
 --mod:SetCreatureID()
@@ -32,10 +32,10 @@ else
 	local timerInfero	= mod:NewCastTimer(18.2, 1220927, nil, nil, nil, 2)
 	local timerPull		= mod:NewVarTimer("v43.7-48.6", 1219420)
 
-	local specWarnPull	= mod:NewSpecialWarningSoon(1219420, nil, nil, nil, 4, 2)
+	local warnPull	= mod:Warning({type = "soon", spellId = 1219420, color = 4, special = true, voiceVersion = 2, legacyOption = "SpecWarn1219420soon"})
 
 	-- Flame thingy to dodge, generic "soon" announce because the actual damaging spell triggers way after the cast of this is done
-	local warnFlameWhirl = mod:NewSoonAnnounce(1219387, nil, nil, "Healer|Tank", 2)
+	local warnFlameWhirl = mod:Warning({type = "soon", spellId = 1219387, color = 1, optionDefault = "Healer|Tank", optionVersion = 2, legacyOption = "announce1219387soon2"})
 
 	function mod:OnCombatStart(delay)
 		enrageTimer:Start(-delay)
@@ -45,9 +45,9 @@ else
 	function mod:SPELL_CAST_START(args)
 		if args:IsSpell(1219420) then -- 3 sec cast
 			timerInfero:Start()
-			specWarnPull:Show()
-			specWarnPull:ScheduleVoiceOverLap(2, "justrun")
-			specWarnPull:ScheduleVoiceOverLap(18, "safenow") -- 200ms before it's actually safe, it's fine, it's fine with the time to play audio/start walking
+			warnPull:Show()
+			warnPull:ScheduleVoiceOverLap(2, "justrun")
+			warnPull:ScheduleVoiceOverLap(18, "safenow") -- 200ms before it's actually safe, it's fine, it's fine with the time to play audio/start walking
 			-- update timer to exactly 3 sec remaining, a bit ugly with var timers?
 			local _, pullTimerTotal = timerPull:GetTime()
 			if not pullTimerTotal or pullTimerTotal == 0 then

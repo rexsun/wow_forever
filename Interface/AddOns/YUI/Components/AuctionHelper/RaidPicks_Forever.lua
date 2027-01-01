@@ -49,7 +49,7 @@ local function Item(id)
     return item
 end
 
--- 首项为职业默认打法。换角色后不沿用其他职业的打法及专用品。
+-- 首项为主系不明确时的默认打法。换角色后不沿用其他职业的打法及专用品。
 local roles = {
     WARRIOR = { "arms", "tank" }, PALADIN = { "ret", "heal", "tank" },
     SHAMAN = { "enhance", "elemental", "heal" }, DRUID = { "cat", "balance", "tank", "heal" },
@@ -72,7 +72,7 @@ local function Bandage(rank)
     if rank >= 200 then return 14529 end
 end
 
-function RaidPicks:Build(ctx, role, L)
+function RaidPicks:Build(ctx, role, L, job)
     local class, level = ctx.class, ctx.level
     local options = roles[class]
     local data = {}
@@ -82,10 +82,17 @@ function RaidPicks:Build(ctx, role, L)
         if options[i] == role then selected = role end
     end
     role = selected
-    local tank, heal, hunter = role == "tank", role == "heal", role == "hunter"
+    local survival = role == "hunter" and job and job.survival
+    local tank, heal, hunter = role == "tank", role == "heal", role == "hunter" and not survival
+    -- 单一打法的职业仍区分学派。未确定主系时保留原来的多学派候选。
+    local mage, warlock = role == "mage", role == "warlock"
+    local focused = ctx.tree and job
+    local fire = (mage or warlock) and (not focused or job.school == 6373)
+    local frost = mage and (not focused or job.school == 17708)
+    local shadow = warlock and (not focused or job.school == 9264)
     local paladin = class == "PALADIN"
     local feral = role == "cat" or (tank and class == "DRUID")
-    local melee = tank or feral or role == "arms" or role == "ret" or role == "enhance" or role == "rogue"
+    local melee = tank or feral or survival or role == "arms" or role == "ret" or role == "enhance" or role == "rogue"
     local physical = melee or hunter
     local caster = not (physical or heal)
     local hybrid = role == "ret" or role == "enhance" or (tank and paladin)
@@ -121,8 +128,8 @@ function RaidPicks:Build(ctx, role, L)
         Group("hunter", 13452, 250328, 250341, 21151)
     elseif melee then
         if role == "ret" then
-            Group("food", 13935, 13933)
-        elseif role == "rogue" or feral then
+            Group("food", 20452, 13935, 13933)
+        elseif role == "rogue" or feral or survival then
             Group("food", 250072, 250069, 13932, 13934)
         else
             Group("food", 20452, 250071, 250070, 13932, 13934)
@@ -131,13 +138,13 @@ function RaidPicks:Build(ctx, role, L)
         Group("pairs", 13452, 9206, 250351, 9187)
         local school = paladin and 21546 or role == "enhance" and 250343
         Group("firewater", 12820, 246948, 12217, 21151, mana and 250341,
-            hybrid and 13454, school, hybrid and 6373)
+            hybrid and 13454, school, role == "enhance" and 6373)
     else
         Group("food", 13935, 13933, 13931, 13928, 13929)
         Group("crit", 250337, 250338, 250348, 13452, 250351, role == "mage" and 277493)
         Group("school", 13454, (role == "balance" or role == "elemental") and 250343,
-            (role == "shadow" or role == "warlock") and 9264, role == "mage" and 17708,
-            (role == "mage" or role == "warlock" or role == "elemental") and 6373, 250341, 21151)
+            (role == "shadow" or shadow) and 9264, frost and 17708,
+            (fire or role == "elemental") and 6373, 250341, 21151)
     end
 
     -- 屠魔、屠兽均有近战和远程效果，元素清除仅提高法术伤害。安全型号无工程门槛。
@@ -155,7 +162,7 @@ function RaidPicks:Build(ctx, role, L)
     if hunter then
         Group("scope", level == 60 and 279272, 18283, 10548, 20748, 20747, kit)
     elseif role == "mage" then
-        Group("staff", 20749, 20750, kit, 277502, 277500, 277501, 277494)
+        Group("staff", 20749, 20750, kit, 277502, fire and 277500, frost and 277501, 277494)
     elseif caster or heal or feral then
         Group("gear", not feral and 20749, caster and 20750, 20748, 20747, kit)
     else
@@ -167,5 +174,5 @@ function RaidPicks:Build(ctx, role, L)
         (role == "rogue" or role == "cat") and 7676, aid, heal and 250949,
         not tank and 250329, not tank and 250335, not mana and not tank and 20004, not mana and not tank and 3387)
     Group("defense", 13457, 13456, 13458, 13459, 13461, 5634, 13462)
-    return { data = data }
+    return { data = data, role = role }
 end

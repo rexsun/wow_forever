@@ -6318,18 +6318,20 @@ do
         settings = type(settings) == "table" and settings or {}
         local layout = type(settings.layout) == "table" and settings.layout or {}
         local result = { layout = {}, vis = {}, hideTargetsWithBossMod = settings.hideTargetsWithBossMod ~= false }
-        local prep = settings.prepare
-        if type(prep) == "table" then
-            local clean = { enabled = prep.enabled == true }
-            if prep.timing == "early" or prep.timing == "late" then clean.timing = prep.timing end
+        -- R73 统一启用旧方案的提前语音。独立标记设置格式，今后升级不再重置玩家的选择。
+        local prep = type(settings.prepare) == "table" and settings.prepare
+        local clean = { version = 1, enabled = true }
+        if prep and (prep.timing == "early" or prep.timing == "late") then clean.timing = prep.timing end
+        if prep and prep.version == clean.version then
+            clean.enabled = prep.enabled ~= false
             for key, value in pairs(prep) do
                 if value == false and type(key) == "string" and (key == "heavy" or key == "aoe"
                     or key == "share" or key == "move" or key == "adds" or key:match("^%d+%.%d+%.%w+$")) then
                     clean[key] = false
                 end
             end
-            result.prepare = clean
         end
+        result.prepare = clean
         for kind, defaults in pairs(placements) do
             local row = type(layout[kind]) == "table" and layout[kind] or {}
             -- 拖动会清除锚点并保存屏幕坐标。只有完全未设位置时才补默认锚点。

@@ -28,6 +28,7 @@ Group('movement', 132307)
 Voice('VC-6f9cbbec', 'raid_prepare_move.ogg', 0.765, '准备走位', '準備走位', 'Prepare to reposition')
 Voice('VC-d929ed1b', 'raid_3052_3484_expulsion.ogg', 0.73, '准备移动', '準備移動', 'Prepare to move')
 Voice('VC-8e6b2d1b', 'raid_2981_3344_putrefaction.ogg', 0.805, '保持移动', '保持移動', 'Keep moving')
+Voice('VC-81926410', 'raid_move_all.ogg', 0.795, '全团移动', '全團移動', 'Everyone, move')
 Shared('VC-0ec430f5') -- 快跑开
 Voice('VC-bedc38d8', 'raid_dodge_now.ogg', 0.607, '快躲开', '快躲開', 'Dodge now')
 Voice('VC-0e1a5c1b', 'raid_prepare_frontal.ogg', 0.83, '准备头前', '準備頭前', 'Prepare for frontal')
@@ -51,6 +52,9 @@ Voice('VC-921369f9', 'raid_get_ashore.ogg', 0.602, '快上岸', '快上岸', 'Ge
 Group('stack', 135994)
 Voice('VC-23f2a664', 'raid_gather_now.ogg', 0.66, '快集合', '快集合', 'Stack now')
 Voice('VC-a7d860b7', 'raid_prepare_soak.ogg', 0.797, '准备分摊', '準備分攤', 'Prepare to soak')
+Voice('VC-9bb4b188', 'raid_soak_now.ogg', 0.665, '快分摊', '快分攤', 'Soak now')
+Voice('VC-028e000f', 'raid_soak_one.ogg', 0.850, '一组分摊', '一組分攤', 'Group one, soak')
+Voice('VC-fcdbe287', 'raid_soak_two.ogg', 0.852, '二组分摊', '二組分攤', 'Group two, soak')
 Shared('VC-e5c5028b') -- 分散
 
 Group('interrupt', 135430)
@@ -74,6 +78,7 @@ Voice('VC-7d19bb23', 'raid_pick_up_adds.ogg', 0.622, '接小怪', '接小怪', '
 
 Group('healing', 135913)
 Voice('VC-27025944', 'raid_2981_3338_wail.ogg', 0.85, '准备群疗', '準備群療', 'Prepare group healing')
+Voice('VC-77fb4a38', 'raid_heal_up.ogg', 0.765, '抬团血', '抬團血', 'Heal the raid')
 Voice('VC-a134f4eb', 'raid_heal_reduced.ogg', 0.797, '治疗降低', '治療降低', 'Healing reduced')
 Voice('VC-5ab13389', 'raid_prepare_mana.ogg', 0.815, '准备回蓝', '準備回藍', 'Prepare to restore mana')
 Voice('VC-ec91a1a6', 'raid_mana_recovery.ogg', 0.553, '回蓝', '回藍', 'Restore mana')
@@ -94,7 +99,9 @@ Voice('VC-5bb8551d', 'raid_bleed.ogg', 0.515, '流血', '流血', 'Bleeding')
 
 Group('mechanic', 136116)
 Voice('VC-fff46109', 'raid_249_1084_roar.ogg', 0.865, '准备防恐', '準備防恐', 'Prepare for fear')
+Voice('VC-4910b97d', 'raid_fear_now.ogg', 0.695, '快防恐', '快防恐', 'Use fear protection now')
 Voice('VC-58bb267e', 'raid_prepare_aoe.ogg', 1.05, '准备 AOE', '準備 AOE', 'Prepare for AoE')
+Voice('VC-600cee0a', 'raid_damage.ogg', 0.920, '全团伤害', '全團傷害', 'Raid damage')
 Voice('VC-c0e80bde', 'raid_prepare_target.ogg', 0.847, '准备点名', '準備點名', 'Prepare for marks')
 Voice('VC-054329ba', 'raid_watch_target.ogg', 0.71, '注意点名', '注意點名', 'Watch for marks')
 Voice('VC-a03a50fa', 'raid_watch_pull.ogg', 0.78, '注意拉人', '注意拉人', 'Watch for pull')

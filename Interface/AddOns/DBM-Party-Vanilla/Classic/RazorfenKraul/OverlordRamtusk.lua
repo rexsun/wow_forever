@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("OverlordRamtusk", "DBM-Party-Vanilla", 11)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,7 +21,7 @@ else
 		"SPELL_CAST_START 8259"
 	)
 
-	local warningWhirlingBarrage		= mod:NewCastAnnounce(8259, 2)
+	local warningWhirlingBarrage		= mod:Warning({type = "cast", spellId = 8259, color = 1, legacyOption = "announce8259cast"})
 
 	function mod:SPELL_CAST_START(args)
 		if args:IsSpell(8259) and self:AntiSpam(3, 1) then

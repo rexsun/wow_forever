@@ -149,6 +149,13 @@ function Panel:SetVisual(item, patch)
     if not Available(item) then return self:Finish(false, "unavailable") end
     return self:Finish(settings:PatchVisual(item, patch) == true)
 end
+-- 两个页签共用布局草稿。即使从声音页进入，也不把预警写入即时声音偏好。
+function Panel:SetPrepare(field, on)
+    if self.locked or not self.frame:IsVisible() then return false end
+    local settings = HUD.RaidSettings
+    if not (Draft() and settings and settings.PatchPrepare) then return self:Finish(false, "readonly") end
+    return self:Finish(settings:PatchPrepare(field, on) == true)
+end
 function Panel:ToggleRole(channel, role)
     local item = self.item
     if not item or TankOnly(item) or not Available(item) then return end
@@ -183,7 +190,7 @@ function Panel:Bulk(action)
                 voices[item.uid] = reset and {reset=true} or ScopePatch(item, Sound(item), self.role, enabled, "enabled")
             end
             if editVisual then
-                visuals[item.uid] = reset and {reset=true} or ScopePatch(item, Visual(item), self.role, enabled, "on")
+                visuals[item.uid] = reset and {reset=true, resetPrepare=true} or ScopePatch(item, Visual(item), self.role, enabled, "on")
             end
         end
     end
@@ -384,7 +391,7 @@ local categoryColors = {
     tankBuster="color.state.warning", tankSwap="color.state.warning", frontal="color.state.warning",
     debuff="color.badge.pink", control="color.badge.pink", target="color.badge.pink", fixate="color.badge.pink",
     ground="color.badge.orange", avoid="color.badge.orange", knockback="color.badge.orange",
-    move="color.state.info", spread="color.state.info", timeline="color.state.info",
+    move="color.state.info", spread="color.state.info", share="color.state.info", timeline="color.state.info",
     dispel="color.state.success", rescue="color.state.success", clear="color.state.success", buff="color.state.success",
     interrupt="color.text.rewardHeading", adds="color.text.rewardHeading", balance="color.text.rewardHeading",
     summon="color.text.rewardHeading",
@@ -582,8 +589,7 @@ function Panel:CreateDetail()
     d.audioRoles = AudienceButtons(parent, "audio")
     d.prepareTitle = Label(parent, "", "font.size.sm", "color.text.secondary")
     d.prepare = Switch(parent, function(on)
-        if self.locked or not self.item then return end
-        self:Finish(HUD.RaidSettings:PatchPrepare(self.item.uid, on))
+        if self.item then self:SetPrepare(self.item.uid, on) end
     end)
     d.audio = Switch(parent, function(on) self:SetSound(self.item, {enabled=on}) end)
     d.clip = Drop(parent, function() return self.clips or {} end, function(value)
@@ -824,9 +830,10 @@ function Panel:PaintDetail()
         local choices = rules and rules.Choices and rules:Choices(item.uid) or {}
         self.clips = {}
         local available = false
+        local recommended = item.uid == "3052.3487.orb" and T("orbRotation") or item.voice
         for i, opt in ipairs(choices) do
-            self.clips[i] = opt.value == "native" and opt.text ~= item.voice
-                and Option(opt.value, opt.text.." · "..item.voice) or opt
+            self.clips[i] = opt.value == "native" and opt.text ~= recommended
+                and Option(opt.value, opt.text.." · "..recommended) or opt
             if audio and opt.value == audio.clip then available = true end
         end
         if audio and not available then
@@ -843,13 +850,20 @@ function Panel:PaintDetail()
         local spec = settings and settings.prepare and settings.prepare[item.uid]
         if spec and draft then
             local options = settings:Read(true).prepare or {}
-            local enabled = options.enabled and options[spec.kind] ~= false
-            local title = HUD:T((spec.cue and "designer.raid.prepareLabel." or "designer.raid.prepare.") .. spec.kind)
-            if not enabled then title = title .. " · " .. HUD:T("designer.raid.prepareOff") end
+            local ready = audio and audio.enabled
+            local enabled = options.enabled ~= false and options[spec.kind] ~= false
+            local prefix = spec.cue and "designer.raid.prepareLabel." or "designer.raid.prepare."
+            local caption = HUD:T(prefix .. (spec.textKey or spec.kind))
+            local label = not ready and "prepareMuted" or not enabled and "prepareOff" or "prepareTitle"
+            local title = string.format(HUD:T("designer.raid." .. label), caption)
             At(d.prepare, 0, y)
-            d.prepare:SetValue(options[item.uid] ~= false, true)
-            d.prepare:SetDisabled(not (enabled and editable and audio and audio.enabled))
-            y = math.max(y + 32, Paragraph(d.prepareTitle, title, d.prepare:GetWidth()+8, y+4, w-d.prepare:GetWidth()-8))
+            d.prepare:SetValue(ready and enabled and options[item.uid] ~= false or false, true)
+            d.prepare:SetDisabled(not (editable and ready))
+            local width = d.prepare:GetWidth()
+            local bottom = Paragraph(d.prepareTitle, title, width+8, y+4, w-width-8)
+            -- 整行文字可点。包含换行后的文字，在下一行之前留出间隙。
+            d.prepare:SetHitRectInsets(0, width-w, 0, math.min(0, d.prepare:GetHeight()-(bottom-y-4)))
+            y = math.max(y + 32, bottom)
         end
         if audio and audio.trigger then
             PlaceDropdown(d.soundTriggerText, d.soundTrigger, w, y)
@@ -1197,12 +1211,18 @@ function Panel:Build()
         self:Finish(ok)
     end, T("masterTip"))
     self.master:SetPoint("LEFT", self.masterLabel, "RIGHT", 9, 0)
+    self.prepareMasterLabel = Label(f, T("prepareMaster"), nil, "color.text.heading")
+    self.prepareMasterLabel:SetPoint("LEFT", self.master, "RIGHT", 24, 0)
+    self.prepareMaster = Switch(f, function(on) self:SetPrepare("enabled", on) end, T("prepareMasterTip"))
+    self.prepareMaster:SetPoint("LEFT", self.prepareMasterLabel, "RIGHT", 9, 0)
+    self.prepareMaster:SetHitRectInsets(-self.prepareMasterLabel:GetStringWidth()-9, 0, -4, -4)
     self.status = Label(f, "", "font.size.sm", "color.text.secondary")
-    self.status:SetPoint("LEFT", self.master, "RIGHT", 12, 0)
+    self.status:SetPoint("LEFT", self.prepareMaster, "RIGHT", 16, 0)
+    self.status:SetWordWrap(true)
     local done = Button(f, T("done"), 84, function() self:Close() end, "accent")
     self.controls = {self.moduleLabel, self.module, self.leader, self.leaderLabel, self.assistant,
         self.assistantLabel, self.tabs, self.rail, self.middle, self.right, self.masterLabel, self.master,
-        self.status, done}
+        self.prepareMasterLabel, self.prepareMaster, self.status, done}
     done:SetPoint("BOTTOMRIGHT", -14, 11)
     self.status:SetPoint("RIGHT", done, "LEFT", -12, 0)
     f:SetScript("OnHide", function() self:Release() end)
@@ -1270,9 +1290,15 @@ function Panel:Refresh()
     local prefs = sound and sound.GetPreferences and sound:GetPreferences()
     self.master:SetValue(prefs and prefs.enabled == true or false, true)
     self.master:SetDisabled(not (prefs and sound.SetPreferences))
+    local settings, draft = HUD.RaidSettings, Draft()
+    local options = settings:Read(draft ~= nil).prepare
+    self.prepareMaster:SetValue(not options or options.enabled ~= false, true)
+    self.prepareMaster:SetDisabled(not (draft and settings.PatchPrepare))
     local hint = self.notice and T(self.notice) or not rules and T("noSound")
         or T(prefs and prefs.enabled and "immediate" or "muted")
-    if not soundMode and not self.notice then hint = hint.."  "..T(Draft() and "draft" or "readonly") end
+    if not self.notice then
+        hint = hint.."\n"..T(draft and "draft" or "readonly")
+    end
     self.status:SetText(hint)
 end
 

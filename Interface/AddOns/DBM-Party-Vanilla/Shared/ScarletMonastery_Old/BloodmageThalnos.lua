@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("BloodmageThalnos", "DBM-Party-Vanilla", DBM:IsPostCata() and 17 or 12)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -23,8 +23,8 @@ else
 	)
 
 	--TODO, still can't use CD timer yet because only have initial timers from a single log, Fire nova timer too variable (8.5, 21 wtf?) to be useful
-	local warningFlameSpike				= mod:NewSpellAnnounce(8814, 2)
-	local warningFireNova				= mod:NewSpellAnnounce(12470, 2)
+	local warningFlameSpike				= mod:Warning({type = "spell", spellId = 8814, color = 1, legacyOption = "announce8814spell"})
+	local warningFireNova				= mod:Warning({type = "spell", spellId = 12470, color = 1, legacyOption = "announce12470spell"})
 
 	local timerFlameSpikeCD				= mod:NewAITimer(180, 8814, nil, nil, nil, 3)
 

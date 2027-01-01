@@ -4,7 +4,12 @@ One line per version, newest first. Each links to its full entry in the quarterl
 
 Quarterly logs:
 
+- [2027 Q1](AddOns/updates-2027-Q1.md)
 - [2026 Q4](AddOns/updates-2026-Q4.md)
+
+## 2027 Q1
+
+- 2027-01-01 · **YUI v385, MapUtils 1.10.110, DBM-Core 12.1.31, DBM dungeons r276, DBM-Raids-Forever r848**: [Update YUI, MapUtils and the DBM packages](AddOns/updates-2027-Q1.md#2027-01-01---update-yui-maputils-and-the-dbm-packages)
 
 ## 2026 Q4
 

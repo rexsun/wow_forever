@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("Akumai", "DBM-Party-Vanilla", 1)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,8 +21,8 @@ else
 		"SPELL_CAST_SUCCESS 3490"
 	)
 
-	local warningPoisonCloud		= mod:NewSpellAnnounce(3815, 4)
-	local warningFrenziedRage		= mod:NewSpellAnnounce(3490, 4)
+	local warningPoisonCloud		= mod:Warning({type = "spell", spellId = 3815, color = 3, legacyOption = "announce3815spell"})
+	local warningFrenziedRage		= mod:Warning({type = "spell", spellId = 3490, color = 3, legacyOption = "announce3490spell"})
 
 	local timerPoisonCloudCD		= mod:NewAITimer(180, 3815, nil, nil, nil, 3)
 	local timerFrenziedRageCD		= mod:NewAITimer(180, 3490, nil, nil, nil, 5, nil, DBM_COMMON_L.TANK_ICON)

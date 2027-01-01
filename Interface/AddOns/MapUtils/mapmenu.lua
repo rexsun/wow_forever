@@ -101,6 +101,31 @@ function MapMenu.AddDiscoveryAreas(entries)
 	})
 end
 
+function MapMenu.AddMap3DToggles(entries)
+	if MapUtils.HasMap3DData == nil or not MapUtils:HasMap3DData() then return end
+	if MapUtils.IsMap3DActiveStyle == nil or not MapUtils:IsMap3DActiveStyle(MapUtils:GetMapStyleOption("MAPSTYLE")) then return end
+	tinsert(entries, {
+		["text"] = MapUtils:Trans("LID_MAP3DTREES"),
+		["keepOpen"] = true,
+		["checked"] = function() return MapUtils:GetMap3DTreesMode() ~= "OFF" end,
+		["func"] = function()
+			MapUtils:ToggleMap3DTrees()
+
+			return MenuResponse ~= nil and MenuResponse.Refresh or nil
+		end,
+	})
+	tinsert(entries, {
+		["text"] = MapUtils:Trans("LID_MAP3DROOFS"),
+		["keepOpen"] = true,
+		["checked"] = function() return MapUtils:GetMap3DRoofsMode() ~= "OFF" end,
+		["func"] = function()
+			MapUtils:ToggleMap3DRoofs()
+
+			return MenuResponse ~= nil and MenuResponse.Refresh or nil
+		end,
+	})
+end
+
 function MapMenu.GetEntries()
 	local isInstanceMap = MapUtils.IsInstanceMapShown ~= nil and MapUtils:IsInstanceMapShown()
 	local entries = {
@@ -116,7 +141,10 @@ function MapMenu.GetEntries()
 		},
 	}
 
-	if not isInstanceMap then MapMenu.AddDiscoveryAreas(entries) end
+	if not isInstanceMap then
+		MapMenu.AddDiscoveryAreas(entries)
+		MapMenu.AddMap3DToggles(entries)
+	end
 	if MapUtils.ToggleIgnoredQuestsWindow ~= nil then
 		local ignoredCount = MapUtils.GetIgnoredQuestCount ~= nil and MapUtils:GetIgnoredQuestCount() or 0
 		local ignoredText = ignoredCount > 0 and format("%s (%d)", MapUtils:Trans("LID_IGNOREDQUESTS"), ignoredCount) or MapUtils:Trans("LID_IGNOREDQUESTS")
@@ -316,6 +344,66 @@ function MapUtils:ShowEntryMenu(owner, entries)
 	ToggleDropDownMenu(1, nil, MapMenu.dropdown, owner, 0, 0)
 end
 
+local function SameOffset(a, b)
+	return type(a) == "number" and type(b) == "number" and not MapUtils:AnySecret(a, b) and math.abs(a - b) < 0.5
+end
+
+function MapMenu.ApplyNavOffset(nav)
+	if InCombatLockdown() and nav:IsProtected() then
+		MapMenu.pendingLayout = true
+
+		return
+	end
+
+	for index = 1, nav:GetNumPoints() do
+		local point, relativeFrame, relativePoint, x, y = nav:GetPoint(index)
+		if point == "BOTTOMRIGHT" or point == "TOPRIGHT" or point == "RIGHT" then
+			if type(x) ~= "number" or MapUtils:IsSecret(x) then return end
+			if relativeFrame ~= MapMenu.navAnchorFrame or not SameOffset(x, MapMenu.navWrittenX) then
+				MapMenu.navRightOffset = x
+				MapMenu.navAnchorFrame = relativeFrame
+			end
+
+			local targetX = (MapMenu.navRightOffset or x) - MapMenu.navSize - MapMenu.navGap
+			if not SameOffset(x, targetX) then
+				nav:SetPoint(point, relativeFrame, relativePoint, targetX, y)
+				local _, _, _, actualX = nav:GetPoint(index)
+				MapMenu.navWrittenX = type(actualX) == "number" and not MapUtils:IsSecret(actualX) and actualX or targetX
+			else
+				MapMenu.navWrittenX = x
+			end
+
+			return
+		end
+	end
+end
+
+function MapMenu.ApplyFilterOffset()
+	local filter = map.WorldMapTrackingOptionsButton
+	if filter == nil or filter:GetNumPoints() ~= 1 then return end
+	if InCombatLockdown() and filter:IsProtected() then
+		MapMenu.pendingLayout = true
+
+		return
+	end
+
+	local point, relativeFrame, relativePoint, x, y = filter:GetPoint(1)
+	if type(x) ~= "number" or MapUtils:IsSecret(x) then return end
+	if relativeFrame ~= MapMenu.filterAnchorFrame or not SameOffset(x, MapMenu.filterWrittenX) then
+		MapMenu.filterOffset = x
+		MapMenu.filterAnchorFrame = relativeFrame
+	end
+
+	local targetX = (MapMenu.filterOffset or x) + MapMenu.filterShift
+	if not SameOffset(x, targetX) then
+		filter:SetPoint(point, relativeFrame, relativePoint, targetX, y)
+		local _, _, _, actualX = filter:GetPoint(1)
+		MapMenu.filterWrittenX = type(actualX) == "number" and not MapUtils:IsSecret(actualX) and actualX or targetX
+	else
+		MapMenu.filterWrittenX = x
+	end
+end
+
 function MapMenu.RestoreFilter()
 	local filter = map.WorldMapTrackingOptionsButton
 	if MapMenu.filterOffset == nil or filter == nil or filter:GetNumPoints() ~= 1 then return end
@@ -329,6 +417,7 @@ function MapMenu.RestoreFilter()
 	filter:SetPoint(point, relativeFrame, relativePoint, MapMenu.filterOffset, y)
 	MapMenu.filterOffset = nil
 	MapMenu.filterWrittenX = nil
+	MapMenu.filterAnchorFrame = nil
 end
 
 function MapMenu.ReserveNav()
@@ -347,13 +436,21 @@ function MapMenu.ReserveNav()
 	for index = 1, nav:GetNumPoints() do
 		local point, relativeFrame, relativePoint, x, y = nav:GetPoint(index)
 		if point == "BOTTOMRIGHT" then
-			if x ~= MapMenu.navReservedX then MapMenu.navBaseX = x end
+			if type(x) ~= "number" or MapUtils:IsSecret(x) then return end
+			if relativeFrame ~= MapMenu.navReservedFrame or not SameOffset(x, MapMenu.navReservedX) then
+				MapMenu.navBaseX = x
+				MapMenu.navReservedFrame = relativeFrame
+			end
+
 			local targetX = (MapMenu.navBaseX or x) - reserve
-			if x ~= targetX then
-				MapMenu.navReservedX = targetX
+			if not SameOffset(x, targetX) then
 				MapMenu.reserving = true
 				nav:SetPoint(point, relativeFrame, relativePoint, targetX, y)
 				MapMenu.reserving = false
+				local _, _, _, actualX = nav:GetPoint(index)
+				MapMenu.navReservedX = type(actualX) == "number" and not MapUtils:IsSecret(actualX) and actualX or targetX
+			else
+				MapMenu.navReservedX = x
 			end
 
 			return
@@ -556,33 +653,8 @@ function MapUtils:LayoutMapMenuButton()
 	if nav ~= nil then
 		button:SetSize(MapMenu.navSize, MapMenu.navSize)
 		button:SetPoint("LEFT", nav, "RIGHT", MapMenu.navGap + MapMenu.buttonShift, -3)
-		if InCombatLockdown() and nav:IsProtected() then
-			MapMenu.pendingLayout = true
-		else
-			for index = 1, nav:GetNumPoints() do
-				local point, relativeFrame, relativePoint, x, y = nav:GetPoint(index)
-				if point == "BOTTOMRIGHT" or point == "TOPRIGHT" or point == "RIGHT" then
-					if x ~= MapMenu.navWrittenX then MapMenu.navRightOffset = x end
-					local targetX = (MapMenu.navRightOffset or x) - MapMenu.navSize - MapMenu.navGap
-					MapMenu.navWrittenX = targetX
-					nav:SetPoint(point, relativeFrame, relativePoint, targetX, y)
-					break
-				end
-			end
-		end
-
-		local filter = map.WorldMapTrackingOptionsButton
-		if filter ~= nil and filter:GetNumPoints() == 1 then
-			if InCombatLockdown() and filter:IsProtected() then
-				MapMenu.pendingLayout = true
-			else
-				local point, relativeFrame, relativePoint, x, y = filter:GetPoint(1)
-				if x ~= MapMenu.filterWrittenX then MapMenu.filterOffset = x end
-				local targetX = (MapMenu.filterOffset or x) + MapMenu.filterShift
-				MapMenu.filterWrittenX = targetX
-				filter:SetPoint(point, relativeFrame, relativePoint, targetX, y)
-			end
-		end
+		MapMenu.ApplyNavOffset(nav)
+		MapMenu.ApplyFilterOffset()
 
 		button:SetFrameLevel(nav:GetFrameLevel() + 5)
 
@@ -738,7 +810,7 @@ function QuestMenu.IsRealQuest(info)
 	if info == nil or info.isHeader or info.isHidden or info.isBounty or info.isTask then return false end
 	local questID = info.questID
 
-	return type(questID) == "number" and questID > 0 and not MapUtils:IsSecret(questID)
+	return not MapUtils:IsSecret(questID) and type(questID) == "number" and questID > 0
 end
 
 function QuestMenu.IsGreyQuest(info)
@@ -831,7 +903,7 @@ function QuestMenu.GetWatchedList()
 	local count = C_QuestLog.GetNumQuestWatches() or 0
 	for index = 1, count do
 		local questID = C_QuestLog.GetQuestIDForQuestWatchIndex(index)
-		if type(questID) == "number" and questID > 0 and not MapUtils:IsSecret(questID) and not set[questID] then
+		if not MapUtils:IsSecret(questID) and type(questID) == "number" and questID > 0 and not set[questID] then
 			set[questID] = true
 			tinsert(list, questID)
 		end
@@ -862,7 +934,7 @@ function QuestMenu.CollectZoneQuests(targetMapID, zoneName, isViewed, isPlayerZo
 	if targetMapID ~= nil and C_QuestLog.GetQuestsOnMap ~= nil then
 		for _, poi in ipairs(C_QuestLog.GetQuestsOnMap(targetMapID) or {}) do
 			local questID = poi and poi.questID
-			if type(questID) == "number" and questID > 0 and not MapUtils:IsSecret(questID) then
+			if not MapUtils:IsSecret(questID) and type(questID) == "number" and questID > 0 then
 				mapSet[questID] = true
 			end
 		end

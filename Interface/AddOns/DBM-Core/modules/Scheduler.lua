@@ -4,6 +4,7 @@ local private = select(2, ...)
 local twipe, unpack = table.wipe, unpack
 local floor = math.floor
 local GetTime = GetTime
+local hasanysecretvalues = hasanysecretvalues
 local pairs = pairs
 local LastInstanceMapID = -1
 
@@ -125,14 +126,17 @@ do
 		-- remove all elements that match the signature, this destroys the heap and leaves a compacted array
 		local v, match
 		local foundMatch = false
+		local removedDispatchTasks
 		local writeIndex = 1
 		local argCount = select("#", ...)
 		for i = 1, firstFree - 1 do
 			v = heap[i]
-			match = (not f or v.func == f or v.loopFunc == f) and (not mod or v.mod == mod)
+			match = (not f or v.func == f or v.publicFunc == f) and (not mod or v.mod == mod)
 			if match and argCount > 0 then
 				for j = 1, argCount do
-					if select(j, ...) ~= v[j] then
+					local filter = select(j, ...)
+					-- Opaque arguments can be cancelled by owner or public prefix, never by value.
+					if (hasanysecretvalues and hasanysecretvalues(filter, v[j])) or filter ~= v[j] then
 						match = false
 						break
 					end
@@ -140,6 +144,10 @@ do
 			end
 			if match then
 				foundMatch = true
+				if private.debugReleaseDispatch then
+					removedDispatchTasks = removedDispatchTasks or {}
+					removedDispatchTasks[#removedDispatchTasks + 1] = v
+				end
 			else
 				heap[writeIndex] = v
 				writeIndex = writeIndex + 1
@@ -155,6 +163,12 @@ do
 				siftDown(i)
 			end
 		end
+		if removedDispatchTasks then
+			for i = 1, #removedDispatchTasks do
+				private.debugReleaseDispatch(removedDispatchTasks[i])
+			end
+		end
+		return foundMatch
 	end
 end
 
@@ -184,7 +198,11 @@ local function onUpdate(self, elapsed)
 	local lastFunc, lastMod
 	while nextTask and nextTask.func and nextTask.time <= time and tasksRun < maxTasksPerUpdate do
 		deleteMin()
-		nextTask.func(unpack(nextTask, 1, nextTask.n))
+		if private.debugDispatchTask then
+			private.debugDispatchTask(nextTask)
+		else
+			nextTask.func(unpack(nextTask, 1, nextTask.n))
+		end
 		tasksRun = tasksRun + 1
 		if tasksRun == maxTasksPerUpdate then
 			lastFunc, lastMod = nextTask.func, nextTask.mod
@@ -282,6 +300,7 @@ local function schedule(t, f, mod, ...)
 	else -- create a new table
 		v = {time = now + t, func = f, mod = mod, n = argCount, ...}
 	end
+	if private.debugCaptureDispatch then private.debugCaptureDispatch(v, mod) end
 	insert(v)
 	return v
 end
@@ -289,7 +308,7 @@ end
 local function unschedule(f, mod, ...)
 	if not f and not mod then
 		--Dangerous to use, should only ever happen with a force disable
-		removeAllMatching()
+		return removeAllMatching()
 	end
 	return removeAllMatching(f, mod, ...)
 end
@@ -299,7 +318,7 @@ end
 ---@param numAnnounces number?
 ---@param func any
 ---@param mod DBMMod
----@param prototype Announce|SpecialWarning|Timer|Yell|EnrageTimer
+---@param prototype Announce|SpecialWarning|DBMWarning|Timer|Yell|EnrageTimer
 function module:ScheduleCountdown(time, numAnnounces, func, mod, prototype, ...)
 	time = time or 5
 	numAnnounces = numAnnounces or 3
@@ -313,10 +332,18 @@ function module:ScheduleCountdown(time, numAnnounces, func, mod, prototype, ...)
 end
 
 do
+	-- Keep the original callback and argument filters matchable when dispatch needs a wrapper.
+	---@param func function
+	---@param wrapper function
+	function module:ScheduleWrapped(t, func, wrapper, mod, ...)
+		local task = schedule(t, wrapper, mod, ...)
+		task.publicFunc = func
+	end
+
 	---@param time number|table
 	---@param func any
 	---@param mod DBMMod
-	---@param prototype Announce|SpecialWarning|Timer|Yell|EnrageTimer
+	---@param prototype Announce|SpecialWarning|DBMWarning|Timer|Yell|EnrageTimer
 	---@param count number|string
 	---@param isTimer boolean?
 	---@param voiceString VPSound?
@@ -340,14 +367,11 @@ do
 			end
 			local repeatScheduleLoop
 			local function queueNext(delay, nextCount)
-				local task
 				if isTimer then
-					task = schedule(delay, repeatScheduleLoop, mod, prototype, time, nextCount)
+					module:ScheduleWrapped(delay, func, repeatScheduleLoop, mod, prototype, time, nextCount)
 				else
-					task = schedule(delay, repeatScheduleLoop, mod, prototype, voiceString or nextCount)
+					module:ScheduleWrapped(delay, func, repeatScheduleLoop, mod, prototype, voiceString or nextCount)
 				end
-				--Keep the public callback and arguments matchable by Unschedule.
-				task.loopFunc = func
 			end
 			repeatScheduleLoop = function(...)
 				if count or isTimer then count = (count or 0) + 1 end
@@ -366,6 +390,7 @@ do
 		schedule(t, f, mod, ...)
 	end
 
+	---@return boolean matched
 	function module:Unschedule(f, mod, ...)
 		return unschedule(f, mod, ...)
 	end

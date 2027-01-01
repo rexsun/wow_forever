@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("ArchmageArugal", "DBM-Party-Vanilla", 14)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -22,8 +22,8 @@ else
 		"SPELL_AURA_APPLIED 7621"
 	)
 
-	local warningArugalsCurse			= mod:NewTargetNoFilterAnnounce(7621, 2)
-	local warningShadowPort				= mod:NewSpellAnnounce(7587, 2)
+	local warningArugalsCurse			= mod:Warning({type = "target", spellId = 7621, color = 1, noFilter = true, legacyOption = "announce7621target"})
+	local warningShadowPort				= mod:Warning({type = "spell", spellId = 7587, color = 1, legacyOption = "announce7587spell"})
 
 	local timerArugalsCurseCD			= mod:NewAITimer(180, 7621, nil, nil, nil, 3, nil, DBM_COMMON_L.CURSE_ICON)
 	local timerShadowPortCD				= mod:NewAITimer(180, 7587, nil, nil, nil, 6)

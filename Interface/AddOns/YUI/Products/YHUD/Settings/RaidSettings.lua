@@ -145,6 +145,11 @@ end
 
 -- 只有逐项核过起点和轮次的技能才允许提前说话。分组只用于开关，不从类别推断。
 local prepare = {
+    -- 提前量和开关按分组，预告文案和现场行动分别选择。
+    ["3052.3483.flood"] = { kind = "aoe", lead = 3, who = "H", textKey = "heal" },
+    ["3052.3487.orb"] = { kind = "share", lead = 3.5, who = "ALL" },
+    ["2981.3346.cue1269872"] = { kind = "aoe", lead = 3, who = "ALL" },
+    ["3052.3488.rain"] = { kind = "aoe", lead = 3, who = "ALL" },
     ["3052.3489.pierce"] = { kind = "heavy", lead = 2.5, who = "TH" },
     ["3052.3484.breaker"] = { kind = "heavy", lead = 2.5, who = "TH" },
     ["3052.3484.pulse"] = { kind = "aoe", lead = 3, who = "ALL" },
@@ -165,8 +170,8 @@ function Settings:PrepareLead(item, role)
     local spec = item and prepare[item.uid]
     if not spec or (role ~= "T" and role ~= "H" and role ~= "D")
         or spec.who ~= "ALL" and not spec.who:find(role, 1, true) then return end
-    local options = self:Read().prepare
-    if not options or not options.enabled or options[spec.kind] == false or options[item.uid] == false then return end
+    local options = self:Read().prepare or defaults.prepare
+    if options.enabled == false or options[spec.kind] == false or options[item.uid] == false then return end
     return spec.lead + (options.timing == "early" and .5 or options.timing == "late" and -.5 or 0), spec
 end
 
@@ -180,7 +185,11 @@ function Settings:PatchPrepare(field, value)
         return nil, "invalid-settings"
     end
     local current, options = draft.root.raidMonitor or defaults, {}
-    for k, v in pairs(current.prepare or {}) do options[k] = v end
+    for k, v in pairs(current.prepare or defaults.prepare) do options[k] = v end
+    -- 详情页展示本项的有效状态。打开时一并恢复所需的上级开关，一次写入同一份草稿。
+    if value == true and prepare[field] then
+        options.enabled, options[prepare[field].kind] = true, nil
+    end
     options[field] = value
     return Commit(draft, { layout = current.layout, vis = current.vis, prepare = options })
 end
@@ -217,7 +226,7 @@ function Settings:PatchVisuals(changes)
     if not (catalog and catalog.Get) then return nil, "catalog-unavailable" end
     if catalog.Ensure then catalog:Ensure() end
     local current = draft.root.raidMonitor or defaults
-    local vis = {}
+    local vis, options = {}
     for uid, row in pairs(current.vis) do vis[uid] = row end
     -- 先校验整批，在私有映射中合并。归一化和草稿版本递增各一次。
     for uid, patch in pairs(changes) do
@@ -226,6 +235,14 @@ function Settings:PatchVisuals(changes)
         if not ValidPatch(item, patch) then return nil, "invalid-settings" end
         if patch.reset == true then
             vis[uid] = nil
+            -- 仅恢复当前首领的单项。手动关闭的全局预警、分组和其他首领保持不变。
+            if patch.resetPrepare and prepare[uid] and current.prepare and current.prepare[uid] == false then
+                if not options then
+                    options = {}
+                    for k, v in pairs(current.prepare) do options[k] = v end
+                end
+                options[uid] = nil
+            end
         else
             if (item.tankOnly or item.source == "otherTank") and patch.roles and patch.roles ~= "T" then
                 return nil, "invalid-settings"
@@ -248,7 +265,7 @@ function Settings:PatchVisuals(changes)
             vis[uid] = next(row) and row or nil
         end
     end
-    return Commit(draft, { layout = current.layout, vis = vis })
+    return Commit(draft, { layout = current.layout, vis = vis, prepare = options })
 end
 
 function Settings:PatchVisual(item, patch)

@@ -718,3 +718,10 @@ BiuBiuBiu	pew_pew_pew.ogg
 团本通用（快集合）	raid_gather_now.ogg
 团本通用（准备重击）	raid_prepare_heavy_hit.ogg
 团本通用（准备转火）	raid_prepare_switch.ogg
+团本通用（全团伤害）	raid_damage.ogg
+团本通用（快分摊）	raid_soak_now.ogg
+团本通用（抬团血）	raid_heal_up.ogg
+团本通用（快防恐）	raid_fear_now.ogg
+团本通用（一组分摊）	raid_soak_one.ogg
+团本通用（二组分摊）	raid_soak_two.ogg
+团本通用（全团移动）	raid_move_all.ogg

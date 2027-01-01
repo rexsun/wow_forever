@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("Roogug", "DBM-Party-Vanilla", 11)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -22,7 +22,7 @@ else
 	)
 
 	--Rumbler spawned on engage
-	local warningSummonEarthRumbler		= mod:NewSpellAnnounce(8270, 2)
+	local warningSummonEarthRumbler		= mod:Warning({type = "spell", spellId = 8270, color = 1, legacyOption = "announce8270spell"})
 
 	function mod:SPELL_CAST_SUCCESS(args)
 		if args:IsSpell(8270) then

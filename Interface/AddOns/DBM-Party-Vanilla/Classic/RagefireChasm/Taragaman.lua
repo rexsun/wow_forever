@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("Taragaman", "DBM-Party-Vanilla", 9)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,8 +21,8 @@ else
 		"SPELL_CAST_SUCCESS 18072 11970"
 	)
 
-	local warningUppercut			= mod:NewSpellAnnounce(18072, 3, nil, "Tank", 2)
-	local warningFireNova			= mod:NewSpellAnnounce(11970, 3)
+	local warningUppercut			= mod:Warning({type = "spell", spellId = 18072, color = 2, optionDefault = "Tank", optionVersion = 2, legacyOption = "announce18072spell2"})
+	local warningFireNova			= mod:Warning({type = "spell", spellId = 11970, color = 2, legacyOption = "announce11970spell"})
 
 	local timerUppercutCD			= mod:NewAITimer(180, 18072, nil, "Tank", 2, 5, nil, DBM_COMMON_L.TANK_ICON)
 	local timerFireNovaCD			= mod:NewAITimer(180, 11970, nil, nil, nil, 2, nil, DBM_COMMON_L.HEALER_ICON)

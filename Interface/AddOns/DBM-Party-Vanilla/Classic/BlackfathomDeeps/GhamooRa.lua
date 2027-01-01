@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("GhamooRa", "DBM-Party-Vanilla", 1)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,7 +21,7 @@ else
 		"SPELL_CAST_SUCCESS 5568"
 	)
 
-	local warningTrample			= mod:NewSpellAnnounce(5568, 2)
+	local warningTrample			= mod:Warning({type = "spell", spellId = 5568, color = 1, legacyOption = "announce5568spell"})
 
 	local timerTrampleCD			= mod:NewAITimer(180, 5568, nil, nil, nil, 3)
 

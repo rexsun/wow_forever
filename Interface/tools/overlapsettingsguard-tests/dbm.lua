@@ -182,4 +182,40 @@ return function(test, eq, ok, Stubs, CurrentLoaded, StatusOf, ChatContains)
     local options = ReadFile(core .. "modules/objects/CoreOptions.lua")
     ok(options:find('AutoSetRole = playerClass ~= "DRUID",', 1, true), "on by default except for Druids")
   end)
+
+  -- 12.1.31 can export its debug log as screenshots, which also switches screenshotFormat for the export.
+  test("installed DBM-Core takes debug-log screenshots only with debug mode and its own switch on", function()
+    local core = ADDON_ROOT .. "../DBM-Core/"
+    local options = ReadFile(core .. "modules/objects/CoreOptions.lua")
+    ok(options:find("DebugMode = false,", 1, true), "debug mode off by default")
+    ok(options:find("DebugLogAutoScreenshot = false,", 1, true), "automatic export off by default")
+    local dev = ReadFile(core .. "modules/DevTools.lua")
+    ok(dev:find("if not DBM.Options.DebugMode or not DBM.Options.DebugLogAutoScreenshot then return end", 1, true),
+      "automatic export gate")
+    ok(dev:find("if not DBM.Options or not DBM.Options.DebugMode then return end\n\t\tif not LibExfiltrator then", 1, true)
+      or dev:find("if not DBM.Options or not DBM.Options.DebugMode then return end\r\n\t\tif not LibExfiltrator then", 1, true),
+      "log window gate")
+  end)
+
+  -- The r848 raid and r276 dungeon modules build their alerts with mod:Warning, which older cores lack.
+  test("installed DBM-Core provides the warning API and every warning type the boss modules use", function()
+    local core = ADDON_ROOT .. "../DBM-Core/"
+    ok(ReadFile(core .. "DBM-Core.toc"):find("modules\\objects\\Warning.lua", 1, true), "Warning.lua is loaded")
+    ok(ReadFile(core .. "modules/objects/Warning.lua"):find("function bossModPrototype:Warning(args)", 1, true), "constructor")
+    local locale = ReadFile(core .. "localization.en.lua")
+    local texts = locale:match("L%.AUTO_WARNING_TEXTS%s*=%s*(%b{})")
+    local labels = locale:match("L%.AUTO_WARNING_OPTIONS%s*=%s*(%b{})")
+    ok(texts and labels, "warning texts and option labels")
+    for _, folder in ipairs({ "DBM-Raids-Forever", "DBM-Party-Forever", "DBM-Party-Vanilla" }) do
+      local toc = ReadFile(ADDON_ROOT .. "../" .. folder .. "/" .. folder .. ".toc")
+      for file in toc:gmatch("([^\r\n]-%.lua)") do
+        local source = ReadFile(ADDON_ROOT .. "../" .. folder .. "/" .. file:gsub("\\", "/"))
+        for kind in source:gmatch('mod:Warning%({type = "(%w+)"') do
+          if kind ~= "text" then
+            ok(texts:find("%f[%w]" .. kind .. "%s*=") and labels:find("%f[%w]" .. kind .. "%s*="), file .. ": " .. kind)
+          end
+        end
+      end
+    end
+  end)
 end

@@ -142,7 +142,8 @@ L.Button_ResetWindowSize			= "Reset GUI window size"
 L.Editbox_WindowWidth				= "GUI window width"
 L.Editbox_WindowHeight				= "GUI window height"
 
-L.UIGroupingOptions					= "UI Grouping Options (changing these require UI reload for any mod that's already loaded)"
+L.UIGroupingOptions					= "UI Grouping Options (some changes require a UI reload for loaded mods)"
+L.ShowModOptionsInline				= "Show controls beside each boss mod setting instead of an Options button"
 L.GroupOptionsExcludeIcon			= "Exclude 'Set Icon' options from getting grouped by spell (they will be grouped together in their own 'Icons' category instead)"
 L.GroupOptionsExcludePrivateAura	= "Exclude 'Aura' sound options from getting grouped by spell (they will be grouped together in their own 'Auras' category instead)"
 L.AutoExpandSpellGroups2			= "Auto expand options that are grouped by spell"
@@ -334,7 +335,7 @@ L.AnnouncementMidnightNotice		= "Options on this pannel are for warnings Blizzar
 L.Panel_SpecWarnFrame				= "Special Announcements"
 L.Area_SpecWarn						= "Special Announce Options"
 L.ShowSWarningsInChat 				= "Show special announcements in chat frame"
-L.SWarnNameInNote					= "Use Type 5 options if a special announce note contains your name"
+L.SWarnNameInNote					= "Use Type 5 if a warning note contains your name (sound only for regular warnings)"
 L.SpecialWarningIcon				= "Show icons on special announcements"
 L.ShortTextSpellname				= "Use spell renames on announcement text"
 L.SpecWarn_FlashFrameRepeat			= "Flash repeat count"
@@ -371,6 +372,7 @@ L.SetPAIconSpacing					= "Icon spacing"--Slider, Reused for personal and tank
 L.HidePATooltip						= "Disable on hover spell tooltip"--checkbox
 L.HidePABorder						= "Disable border"--checkbox
 L.OnlyBossOrRoleAuras				= "Show only Boss/Role Auras (Note Blizzard curated and does not show all important auras)"
+L.HideOnPartyFramesFilter			= "Use Blizzard's Hide on Party Frames filter (may hide important auras)"
 L.Area_TankPrivateAuras				= "Co-Tank Debuff Aura Options"
 L.EnableTankPrivateAuraIcons		= "Show aura icons for the first tank-role player that isn't you"--checkbox
 L.CoTankVisibility					= "Show co tank when:"
@@ -754,7 +756,7 @@ L.ConfigAreaFooter2					= "Recommended to consider all roles and do not exclude 
 
 L.Area_receivingOptions				= "Receiving Options (NYI, coming later)"--NYI
 L.NoAnnounceOverride				= "Do not accept announce overrides from raid leaders."--NYI
-L.NoTimerOverridee					= "Do not accept timer overrides from raid leaders."--NYI
+L.NoTimerOverride					= "Do not accept timer overrides from raid leaders."--NYI
 L.ReplaceMyConfigOnOverride			= "WARNING: Perminantly replace my mod configurations with Raid leaders, on override"--NYI
 L.ReceivingFooter					= "Icon and chat bubble option overrides cannot be opted out since these settings affect other players around you"--NYI
 L.ReceivingFooter2					= "If you enable these options, it's between you and RL if your configuration causes conflict with their intent"--NYI
@@ -775,7 +777,7 @@ L.EnableWBSharing 					= "Share when you pull/defeat a world boss with your guil
 
 -- Tab: Frames & Integrations
 L.TabCategory_Frames				= "Frames & Integrations"
-L.Area_NamelateInfo					= "DBM Nameplate Auras Info"
+L.Area_NameplateInfo				= "DBM Nameplate Auras Info"
 -- Panel: InfoFrame
 L.Panel_InfoFrame					= "Infoframe"
 
@@ -855,3 +857,12 @@ L.BossModColor						= "Text Color"
 L.ColorCustom						= "Custom"
 L.BossModCVoice						= "Countdown Voice"
 L.BossModSWSound					= "Announce Sound"
+L.BossModOptions					= "Options"
+L.BossModRegular					= "Regular"
+L.BossModSpecial					= "Special"
+L.BossModAuto						= "Auto - %s (author default)"
+L.BossModAutoShort					= "Auto"
+L.BossModRegularSound				= "Voice Pack / Warning"
+L.BossModNote						= "Note"
+L.ShareNoteOnSave					= "Share Note on Save"
+L.BossModProfileChanged				= "The profile changed. Reopen Options to edit the current profile."

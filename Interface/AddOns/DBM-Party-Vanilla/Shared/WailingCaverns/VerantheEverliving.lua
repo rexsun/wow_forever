@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(480, "DBM-Party-Vanilla", DBM:IsPostCata() and 14 or 19, 240)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,7 +21,7 @@ else
 		"SPELL_CAST_START 8142"
 	)
 
-	local warnVines			= mod:NewSpellSourceAnnounce(8142, 2)
+	local warnVines			= mod:Warning({type = "spellsource", spellId = 8142, color = 1, legacyOption = "announce8142spellsource"})
 
 	local timerVinesCD		= mod:NewAITimer(180, 8142, nil, nil, nil, 4, nil, DBM_COMMON_L.INTERRUPT_ICON)
 

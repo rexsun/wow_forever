@@ -46,7 +46,7 @@ YUI.Locale:Register("YHUD", "enUS", {
     ["raid.view.candidate.veil"] = "Watch for Shadows",
     ["raid.view.veilImpact"] = "Enveloping Shadows — Move!",
     ["raid.view.candidate.slash"] = "Watch for the split",
-    ["raid.view.candidate.rain"] = "Avoid Rain of Chaos",
+    ["raid.view.candidate.rain"] = "Watch for Rain of Chaos",
     ["raid.view.candidate.portal"] = "Watch for a portal",
     ["raid.view.candidate.cave"] = "Watch for Cave In",
     ["raid.view.candidate.barrage"] = "Watch for Barrage",

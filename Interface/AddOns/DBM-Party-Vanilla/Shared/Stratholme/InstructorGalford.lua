@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(448, "DBM-Party-Vanilla", DBM:IsPostCata() and 10 or 16, 236)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -23,8 +23,8 @@ else
 		"SPELL_AURA_APPLIED 17293"
 	)
 
-	local warningBurningWinds			= mod:NewTargetNoFilterAnnounce(17293, 2)
-	local warningFireNova				= mod:NewSpellAnnounce(17366, 2)
+	local warningBurningWinds			= mod:Warning({type = "target", spellId = 17293, color = 1, noFilter = true, legacyOption = "announce17293target"})
+	local warningFireNova				= mod:Warning({type = "spell", spellId = 17366, color = 1, legacyOption = "announce17366spell"})
 
 	local timerBurningWindsCD			= mod:NewAITimer(180, 17293, nil, nil, nil, 3, nil, DBM_COMMON_L.MAGIC_ICON)
 	local timerFireNovaCD				= mod:NewAITimer(180, 17366, nil, nil, nil, 2)

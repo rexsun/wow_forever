@@ -46,7 +46,7 @@ YUI.Locale:Register("YHUD", "zhTW", {
     ["raid.view.candidate.veil"] = "留意籠罩",
     ["raid.view.veilImpact"] = "籠罩之影，快走位！",
     ["raid.view.candidate.slash"] = "留意分攤",
-    ["raid.view.candidate.rain"] = "躲避混亂之雨",
+    ["raid.view.candidate.rain"] = "留意混亂之雨",
     ["raid.view.candidate.portal"] = "留意開門",
     ["raid.view.candidate.cave"] = "留意坍方",
     ["raid.view.candidate.barrage"] = "留意彈幕",

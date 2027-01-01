@@ -146,8 +146,8 @@ function Drivers:RegisterMainPaging(holder, buttons, driver)
         end
         RegisterStateDriver(holder, "page", driver)
         self.mainPagingDrivers[holder] = driver
-        self.mainPagingAuraPages[holder] = YAB.Adapter and YAB.Adapter.GetFormAuraFallbackPage
-            and YAB.Adapter:GetFormAuraFallbackPage() or nil
+        self.mainPagingAuraPages[holder] = YAB.Adapter and YAB.Adapter.GetFormAuraPagingKey
+            and YAB.Adapter:GetFormAuraPagingKey() or nil
         self.mainPagingPolicies = self.mainPagingPolicies or setmetatable({}, { __mode = "k" })
         self.mainPagingPolicies[holder] = YAB.Adapter and YAB.Adapter.IsFormPagingEnabled
             and YAB.Adapter:IsFormPagingEnabled() or false

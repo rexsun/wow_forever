@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("SylvestrisandStormwraith", "DBM-Raids-Forever", 2)
 
-mod:SetRevision("20261217232243")
-mod.logsNeeded = true
+mod:SetRevision("20261223233513")
+--mod.logsNeeded = true
 mod:EnableGenericTrash()--REMOVE when hardcoded disambiguation added
 mod:SetEncounterID(3340)
 --mod:SetCreatureID(0)--Creature ID needed

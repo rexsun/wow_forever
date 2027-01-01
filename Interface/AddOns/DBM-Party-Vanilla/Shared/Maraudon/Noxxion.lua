@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(423, "DBM-Party-Vanilla", DBM:IsPostCata() and 6 or 8, 232)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -22,8 +22,8 @@ else
 	)
 
 	--TODO, spawns affect uppercut timer?
-	local warningSpawns					= mod:NewSpellAnnounce(21707, 2)
-	local warningUppercut				= mod:NewSpellAnnounce(10966, 2)
+	local warningSpawns					= mod:Warning({type = "spell", spellId = 21707, color = 1, legacyOption = "announce21707spell"})
+	local warningUppercut				= mod:Warning({type = "spell", spellId = 10966, color = 1, legacyOption = "announce10966spell"})
 
 	local timerSpawnsCD					= mod:NewAITimer(180, 21707, nil, nil, nil, 1, nil, DBM_COMMON_L.DAMAGE_ICON)
 	local timerUppercutCD				= mod:NewAITimer(180, 10966, nil, nil, nil, 5, nil, DBM_COMMON_L.TANK_ICON)

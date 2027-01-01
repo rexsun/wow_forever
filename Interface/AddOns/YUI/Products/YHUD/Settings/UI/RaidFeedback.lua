@@ -27,6 +27,7 @@ for tag in ("begin dead start channel success stop cancel castRead castName cast
 -- Fixed counters live outside the event sample budget. Preserve the R1 reader's
 -- N record format and never serialize an arbitrary unit token or error text.
 local routes = {
+    "fieldAble", "fieldUnavailable", "fieldAuraRead", "fieldAuraUnknown",
     "inBoss", "inTarget", "inSoft", "inPlate", "inOther", "inSkip", "inHidden",
     "castStart", "castChannel", "castSuccess", "opaqueID", "publicID",
     "targetHidden", "targetMissing", "targetShown",
@@ -77,14 +78,14 @@ local function PlainTable(value)
 end
 local sampleFormat = "I,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d"
 local actorFormat = sampleFormat .. ",%d"
-local function VisibilityLine(row, cells, previous, schemaBoss)
+local function VisibilityLine(row, cells, previous, schemaBoss, field)
     if not PlainTable(row) then return end
     local width = #row
     if width ~= 15 and width ~= 16 then return end
     local ms, edge, unit = Integer(row[1], previous, 7200000), Integer(row[2], 1, 19), Integer(row[3], 1, 90)
     if not (ms and edge and unit) then return end
     if edge == 18 then
-        if schemaBoss ~= 3486 or width ~= 16 or unit ~= 10 then return end
+        if not (schemaBoss == 3486 or field and schemaBoss == 3487) or width ~= 16 or unit ~= 10 then return end
         for i=4,16 do if Integer(row[i],-2,-2) ~= -2 then return end end
     elseif edge == 19 then
         if schemaBoss ~= 3491 or width ~= 16 or unit > 50 or unit == 10 then return end
@@ -99,6 +100,8 @@ local function VisibilityLine(row, cells, previous, schemaBoss)
         -- 光环快照把施法序号改为查询结果，把打断标志改为匿名实例序号。
         local flag = i >= 14 or (edge == 8 and i == 5) or (edge ~= 8 and i == 7)
         local upper = schemaBoss == 3339 and edge == 9 and i == 7 and 5 or flag and 1 or MAX_INT
+        if field and i == 7 and (edge == 1 or edge == 2 or edge == 9 or edge == 10)
+            and Integer(row[i], 8, field) then upper = field end
         local n = Integer(row[i], -3, upper)
         if not n then return end
         cells[i] = n
@@ -110,7 +113,7 @@ local function VisibilityLine(row, cells, previous, schemaBoss)
     -- 同场允许混排。复用缓冲时按原行宽度输出，旧行不继承上一行的个体序号。
     return string.format(width == 16 and actorFormat or sampleFormat, unpack(cells, 1, width))
 end
-local function VisibilityBlock(v, schemaBoss)
+local function VisibilityBlock(v, schemaBoss, field)
     if not PlainTable(v) or Integer(v.version, 1, 1) ~= 1 then return end
     local skipped = Integer(v.skipped, 0, MAX_INT)
     local collapsed = Integer(v.collapsed, 0, MAX_INT)
@@ -126,7 +129,7 @@ local function VisibilityBlock(v, schemaBoss)
             if (issecretvalue and issecretvalue(row)) or row ~= nil then count = i; break end
         end
         for i = 1, math.min(count, MAX_SAMPLES) do
-            local ok, line = pcall(VisibilityLine, rows[i], cells, previous, schemaBoss)
+            local ok, line = pcall(VisibilityLine, rows[i], cells, previous, schemaBoss, field)
             if ok and line then
                 lines[#lines+1], previous = line, cells[1]
             else
@@ -285,7 +288,13 @@ function Feedback:Encode(run)
     local visibility = rawget(run, "visibility")
     local input
     if (issecretvalue and issecretvalue(visibility)) or visibility ~= nil then
-        local ok, block = pcall(VisibilityBlock, visibility, revision and revision >= 8 and run.boss)
+        local limit = revision and revision >= 77 and 34
+        if revision and revision >= 78 then
+            local id = run.boss
+            if id == 3341 then limit = 250
+            elseif id == 3342 or id == 3346 or id == 3347 or id == 3487 or id == 1084 then limit = 88 end
+        end
+        local ok, block = pcall(VisibilityBlock, visibility, revision and revision >= 8 and run.boss, limit)
         input = ok and block or "V,1,0,0,1"
     end
     if HUD.RaidContext.AppendSamples then

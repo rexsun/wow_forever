@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("TheBeast", "DBM-Party-Vanilla", DBM:IsCata() and 18 or 4)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,7 +21,7 @@ else
 		"SPELL_CAST_SUCCESS 14100"
 	)
 
-	local warnRoar		= mod:NewSpellAnnounce(14100, 2)
+	local warnRoar		= mod:Warning({type = "spell", spellId = 14100, color = 1, legacyOption = "announce14100spell"})
 
 	local timerRoarCD		= mod:NewAITimer(180, 14100, nil, nil, nil, 2)
 

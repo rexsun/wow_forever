@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(449, "DBM-Party-Vanilla", DBM:IsPostCata() and 10 or 16, 236)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -35,14 +35,14 @@ else
 		)
 	end
 
-	local warningDomination					= mod:NewTargetNoFilterAnnounce(17405, 4)
-	local warningPsychicScream				= mod:NewSpellAnnounce(13704, 3)
+	local warningDomination					= mod:Warning({type = "target", spellId = 17405, color = 3, noFilter = true, legacyOption = "announce17405target"})
+	local warningPsychicScream				= mod:Warning({type = "spell", spellId = 13704, color = 2, legacyOption = "announce13704spell"})
 
 	local timerDominationCD					= mod:NewAITimer(180, 17405, nil, nil, nil, 3)
 	local timerPsychicScreamCD				= mod:NewAITimer(180, 13704, nil, nil, nil, 2, nil, DBM_COMMON_L.MAGIC_ICON)
 	local warningSleep, timerSleepCD
 	if DBM:IsRetail() then
-		warningSleep						= mod:NewTargetNoFilterAnnounce(66290, 3)
+		warningSleep						= mod:Warning({type = "target", spellId = 66290, color = 2, noFilter = true, legacyOption = "announce66290target"})
 		timerSleepCD						= mod:NewAITimer(180, 66290, nil, nil, nil, 3, nil, DBM_COMMON_L.MAGIC_ICON)
 	end
 

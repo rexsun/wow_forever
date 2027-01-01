@@ -18,6 +18,7 @@ local HISTORY_SCHEMA = 2
 local currentStore
 local currentCharacterKey
 local foreverCharacterKey
+local recordedAtLogin
 local snapshotLines = {}
 local replaySlots = {}
 local replayTexts = {}
@@ -444,7 +445,7 @@ end
 
 function History:ReplayOnLogin(initialLogin, reloadingUI)
     if self.loginReplayDone then return true, false end
-    if initialLogin ~= true and reloadingUI ~= true then
+    if initialLogin ~= true and reloadingUI ~= true and not (YUI.IsForever and self.loginReplayPending) then
         return true, false
     end
     local config = YChat:GetHistory()
@@ -457,6 +458,9 @@ function History:ReplayOnLogin(initialLogin, reloadingUI)
         self.loginReplayPending = false
         self.lastReason = "history-login-replay-disabled"
         return true, false
+    end
+    if YUI.IsForever and not self.loginReplayPending then
+        recordedAtLogin = self.recordedMessages
     end
     if not Adapter or type(Adapter.GetRestrictionState) ~= "function"
         or Adapter:GetRestrictionState() ~= "OPEN"
@@ -478,6 +482,12 @@ function History:ReplayOnLogin(initialLogin, reloadingUI)
     end
 
     local frame = Adapter:FindFrame("ChatFrame1")
+    -- 切区时缓存可能仍为 OPEN。整批延期，恢复或下次进世界时再试，避免只写入分隔线。
+    if YUI.IsForever and (not frame or not Adapter:CanWriteChatHistory(frame)) then
+        self.loginReplayPending = true
+        self.lastReason = "history-login-replay-restriction-pending"
+        return true, false
+    end
     if not frame or type(frame.BackFillMessage) ~= "function" then
         return false, "history-login-replay-frame-unavailable"
     end
@@ -496,7 +506,9 @@ function History:ReplayOnLogin(initialLogin, reloadingUI)
     local bnetLookup
     local bnetLookupRead = false
     local oldest = store.count < store.limit and 1 or store.head
-    for offset = store.count - 1, 0, -1 do
+    -- 延期期间收到的新消息已经显示。按写入数跳过，即使环形记录已回绕也不重复回填。
+    local liveCount = recordedAtLogin and (self.recordedMessages - recordedAtLogin) or 0
+    for offset = store.count - liveCount - 1, 0, -1 do
         local slot = store.slots[RingIndex(oldest, offset, store.limit)]
         if type(slot) == "table"
             and type(slot.text) == "string"

@@ -83,14 +83,14 @@ local function showRealDate(curseDate)
 	end
 end
 
-DBM.Revision = parseCurseDate("20261214212316")
+DBM.Revision = parseCurseDate("20270101012614")
 private.fakeBWVersion, private.fakeBWHash = 427, "fe75de4"--427.7
 
 -- The string that is shown as version
-DBM.DisplayVersion = "12.1.30"--Core version
+DBM.DisplayVersion = "12.1.31"--Core version
 DBM.classicSubVersion = 0
 DBM.dungeonSubVersion = 0
-DBM.ReleaseRevision = releaseDate(2026, 12, 14) -- the date of the latest stable version that is available, optionally pass hours, minutes, and seconds for multiple releases in one day
+DBM.ReleaseRevision = releaseDate(2026, 12, 31) -- the date of the latest stable version that is available, optionally pass hours, minutes, and seconds for multiple releases in one day
 DBM.HighestRelease = DBM.ReleaseRevision --Updated if newer version is detected, used by update nags to reflect critical fixes user is missing on boss pulls
 
 -- support for github downloads, which doesn't support curse keyword expansion
@@ -1128,6 +1128,25 @@ do
 		return DBM:GetCIDFromGUID(self.destGUID)
 	end
 
+	local function dispatchEvent(event, isUnitEvent, ...)
+		for _, v in ipairs(registeredEvents[event]) do
+			local zones = v.zones
+			local handler = v[event]
+			local modEvents = v.registeredUnitEvents
+			if (not isUnitEvent or not modEvents or modEvents[event .. ...]) and (not zones or zones[DBM:GetCurrentArea()]) and not (not v.isTrashModBossFightAllowed and v.isTrashMod and #inCombat > 0) then
+				if private.debugDispatchHandler then
+					private.debugDispatchHandler(v, event, ...)
+				else
+					if handler then
+						handler(v, ...)
+					end
+					if v.OnEvent then
+						v:OnEvent(event, ...)
+					end
+				end
+			end
+		end
+	end
 	local function handleEvent(self, event, ...)
 		local isUnitEvent = event:sub(0, 5) == "UNIT_" and event ~= "UNIT_DIED" and event ~= "UNIT_DESTROYED"
 		if self == mainFrame and isUnitEvent then
@@ -1136,18 +1155,10 @@ do
 			isUnitEvent = false -- not actually a real unit id for this function...
 		end
 		if not registeredEvents[event] or not dbmIsEnabled then return end
-		for _, v in ipairs(registeredEvents[event]) do
-			local zones = v.zones
-			local handler = v[event]
-			local modEvents = v.registeredUnitEvents
-			if (not isUnitEvent or not modEvents or modEvents[event .. ...]) and (not zones or zones[DBM:GetCurrentArea()]) and not (not v.isTrashModBossFightAllowed and v.isTrashMod and #inCombat > 0) then
-				if handler then
-					handler(v, ...)
-				end
-				if v.OnEvent then
-					v:OnEvent(event, ...)
-				end
-			end
+		if private.debugDispatchEvent then
+			private.debugDispatchEvent(event, dispatchEvent, isUnitEvent, ...)
+		else
+			dispatchEvent(event, isUnitEvent, ...)
 		end
 	end
 	local registerUnitEvent, unregisterUnitEvent, registerSpellId, unregisterSpellId, registerCLEUEvent, unregisterCLEUEvent
@@ -2302,9 +2313,16 @@ do
 	local callbacks = {}
 
 	function fireEvent(event, ...)
+		if private.debugDispatchOutput then
+			private.debugDispatchOutput(event, ...)
+		end
 		if not callbacks[event] then return end
 		for _, v in ipairs(callbacks[event]) do
-		    securecall(v, event, ...)
+			if private.debugDispatchCallback then
+				private.debugDispatchCallback(v, event, ...)
+			else
+				securecall(v, event, ...)
+			end
 		end
 	end
 
@@ -4216,6 +4234,9 @@ do
 			--Might need more validation if people figure out they can just whisper people with chatPrefix to trigger it.
 			--However if I have to add more validation it probably won't work in most languages :\ So lets hope antispam and combat check is enough
 			DBM:PlaySoundFile(997890)--"sound\\creature\\aggron1\\VO_60_HIGHMAUL_AGGRON_1_AGGRO_1.ogg"
+		elseif DBM:IsRestricted() then
+			-- Await Blizzard's supported automatic status reply solution.
+			return
 		elseif msg == "status" and #inCombat > 0 and DBM.Options.AutoRespond then--Delves still allow "status" specific whispers to be permissive
 			difficulties:RefreshCache()
 			local mod
@@ -5402,7 +5423,7 @@ function bossModPrototype:ReceiveSync(event, sender, revision, ...)
 	end
 end
 
----@param revision number|string Either a number in the format "202101010000" (year, month, day, hour, minute) or string "20261214212316" to be auto set by packager
+---@param revision number|string Either a number in the format "202101010000" (year, month, day, hour, minute) or string "20270101012614" to be auto set by packager
 function bossModPrototype:SetRevision(revision)
 	revision = parseCurseDate(revision or "")
 	if not revision or type(revision) == "string" then

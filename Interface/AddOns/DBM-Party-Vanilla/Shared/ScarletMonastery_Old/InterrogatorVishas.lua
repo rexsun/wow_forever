@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("InterrogatorVishas", "DBM-Party-Vanilla", DBM:IsPostCata() and 17 or 12)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -22,7 +22,7 @@ else
 		"SPELL_AURA_APPLIED 9034"
 	)
 
-	local warningImmolate				= mod:NewTargetNoFilterAnnounce(9034, 2)
+	local warningImmolate				= mod:Warning({type = "target", spellId = 9034, color = 1, noFilter = true, legacyOption = "announce9034target"})
 
 	local timerImmolateCD				= mod:NewAITimer(180, 9034, nil, nil, nil, 3, nil, DBM_COMMON_L.MAGIC_ICON)
 

@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(489, "DBM-Party-Vanilla", DBM:IsPostCata() and 15 or 20, 241)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -22,7 +22,7 @@ else
 	)
 
 	--TODO, Add cleave timer?
-	local warningEnrage			= mod:NewTargetNoFilterAnnounce(8269, 2)
+	local warningEnrage			= mod:Warning({type = "target", spellId = 8269, color = 1, noFilter = true, legacyOption = "announce8269target"})
 
 	function mod:SPELL_AURA_APPLIED(args)
 		if args:IsSpell(8269) and args:IsDestTypePlayer() then

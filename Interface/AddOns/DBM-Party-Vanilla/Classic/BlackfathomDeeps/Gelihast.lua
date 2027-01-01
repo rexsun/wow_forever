@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("Gelihast", "DBM-Party-Vanilla", 1)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -22,7 +22,7 @@ else
 		"SPELL_AURA_APPLIED 6533"
 	)
 
-	local warningNet			= mod:NewTargetNoFilterAnnounce(6533, 2)
+	local warningNet			= mod:Warning({type = "target", spellId = 6533, color = 1, noFilter = true, legacyOption = "announce6533target"})
 
 	local timerNetCD			= mod:NewAITimer(180, 6533, nil, nil, nil, 5, nil, DBM_COMMON_L.TANK_ICON)
 

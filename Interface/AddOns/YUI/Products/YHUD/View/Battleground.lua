@@ -1273,6 +1273,11 @@ function View:Render(state, layout, design, callbacks)
     return complete
 end
 
+function View:IsInfoShown(state)
+    local f = self.info
+    return not self.design and f and f.infoState == state and f:IsShown()
+end
+
 function View:GetDesignerFrame(key)
     local f = key == "info" and self.info or key == "timers" and self.timers
     if self.movingLayout and f and f:IsShown() then

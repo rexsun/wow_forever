@@ -101,11 +101,11 @@ local raids = {
         } },
         { boss = 3484, items = {
             { key = "wounds", category = "debuff", id = 1303673, icon = 132093, kind = "aura", source = "aura", who = "T",
-              audio = false, visual = true, status = "base", level = "guide", throttle = 0 },
+              audio = true, visual = true, status = "base", level = "guide", throttle = 0 },
             { key = "swap", category = "tankSwap", id = 1303673, icon = 132093, kind = "aura", source = "otherTank", who = "T",
-              audio = false, visual = false, status = "add", level = "guide", throttle = 0 },
+              audio = true, visual = true, status = "add", level = "guide", throttle = 0 },
             { key = "unstable", category = "ground", id = 1306262, icon = 5927652, kind = "aura", source = "aura", who = "ALL",
-              audio = false, visual = true, status = "base", level = "log", throttle = 5 },
+              audio = true, visual = true, status = "base", level = "log", throttle = 5 },
             { key = "expulsion", category = "move", id = 1305127, icon = 134567, kind = "alert", source = "timer", who = "ALL",
               audio = true, visual = true, status = "base", level = "guide", lead = 6, castIDs = { 1305127 } },
             { key = "pulse", category = "aoe", id = 1305867, icon = 132781, kind = "cast", source = "cast", who = "H",
@@ -133,7 +133,7 @@ local raids = {
         { boss = 3487, externalDebuffs = true, items = {
             { key = "storm", category = "target", id = 1295651, icon = 135730, kind = "aura", source = "aura", who = "ALL",
               audio = true, visual = true, status = "add", level = "log", throttle = 2, relatedCastIDs = { 1296873 } },
-            { key = "orb", category = "aoe", id = 1295752, icon = 135728, kind = "cast", source = "cast", who = "ALL", castTarget = true,
+            { key = "orb", category = "share", id = 1295752, icon = 135728, kind = "cast", source = "cast", who = "ALL", castTarget = true,
               audio = true, visual = true, status = "add", level = "log", duration = 3.5 },
             { key = "vulnerability", category = "debuff", id = 1298674, icon = 135736, kind = "aura", source = "aura", who = "ALL",
               audio = false, visual = true, visualOnly = true, status = "add", level = "log", throttle = 0 },
@@ -142,10 +142,10 @@ local raids = {
             { key = "cue1296945", category = "move", id = 1296945, icon = 1387356, kind = "alert", source = "cast", who = "ALL",
               audio = true, visual = false, raidCue = true, status = "add", level = "log" },
         }, timers = {
-            -- 仅预估开场两次宝珠与第一轮推进，镜像的多次冲击不能重排整轮。
+            -- 开场两颗和首次推进。实际放球按组续排，受限配对只接一格，镜像冲击不重排。
             { key = "orb", id = 1295752, icon = 135728, itemKey = "orb",
               first = 22.25, times = { 22.25, 43.6 }, window = 1.2, duration = 3.5, offset = 3.5, observeEdge = "start" },
-            { key = "advance", id = 1296945, icon = 1387356, category = "avoid",
+            { key = "advance", id = 1296945, icon = 1387356, category = "move",
               first = 47, firstWindow = 4, duration = 0, observeEdge = "success" },
         } },
         { boss = 3485, items = {
@@ -171,8 +171,8 @@ local raids = {
               audio = true, visual = true, status = "add", level = "log", throttle = 2 },
             { key = "strike", category = "debuff", id = 1292387, icon = 136168, kind = "aura", source = "aura", who = "ALL", castTarget = true, targetIcon = true,
               audio = false, visual = true, visualOnly = true, status = "add", level = "log", throttle = 0 },
-            { key = "raven", category = "debuff", id = 1310753, icon = 136203, kind = "aura", source = "aura", who = "ALL",
-              audio = true, visual = true, status = "add", level = "log", throttle = 2 },
+            { key = "raven", category = "debuff", id = 1310753, ids = {1310753, 1308908}, icon = 136203, kind = "aura", source = "aura", who = "ALL",
+              audio = true, visual = true, status = "add", level = "log", throttle = 3, lockThrottle = 5 },
             { key = "veil", category = "aoe", id = 1292989, icon = 136163, kind = "cast", source = "cast", who = "ALL",
               audio = true, visual = true, status = "add", level = "log", duration = 3, dedupe = 5 },
             { key = "barrage", category = "avoid", id = 1305053, icon = 136197, kind = "cast", source = "cast", who = "ALL",
@@ -196,6 +196,10 @@ local raids = {
               first = 56, firstWindow = 9, duration = 3, offset = 3, observeEdge = "start", confirmedOpener = true, phaseOnly = true },
             { key = "barrage", id = 1305053, icon = 136197, itemKey = "barrage",
               first = 63.3, times = { 63.3, 69.4, 75.5 }, firstWindow = 9, window = 9, calibratedWindow = 1.5, duration = 3, offset = 3, observeEdge = "start" },
+            { key = "raven", id = 1308908, icon = 136203, category = "avoid", resolveIcon = true,
+              first = 33.7, times = {33.7, 59}, finalTimes = {34.4, 60.4, 87.2}, duration = 0, observeEdge = "success", onEvidence = true },
+            { key = "weakness", id = 1292832, icon = 136116, category = "debuff", resolveIcon = true,
+              first = 10, duration = 0, observeEdge = "success", onEvidence = true },
         } },
         { boss = 3488, items = {
             -- 两个印记可能同时落在一个人身上。1295809 是残火，不能作为本人点名。
@@ -205,7 +209,7 @@ local raids = {
               audio = true, visual = true, status = "add", level = "log", throttle = 2 },
             { key = "slash", category = "aoe", id = 1295903, icon = 132338, kind = "cast", source = "cast", who = "ALL",
               audio = true, visual = true, status = "add", level = "log", duration = 1.5, dedupe = 3 },
-            { key = "rain", category = "avoid", id = 1295719, icon = 136186, kind = "cast", source = "cast", who = "ALL",
+            { key = "rain", category = "aoe", id = 1295719, icon = 136186, kind = "cast", source = "cast", who = "ALL",
               audio = true, visual = true, status = "add", level = "log", duration = 6, dedupe = 8 },
             { key = "portal", category = "summon", id = 1295984, icon = 136192, kind = "cast", source = "cast", who = "ALL",
               castIDs = { 1295984, 1296468, 1296469, 1301741, 1304890, 1304892 },
@@ -668,6 +672,7 @@ function catalog:Ensure()
             boss.map = raid.map
             boss.npc = encounterNPCs[boss.boss]
             boss.name = YHUD:T("raid.catalog.boss." .. boss.boss)
+            if boss.boss == 3490 then boss.avatarYell = YHUD:T("raid.catalog.3052.3490.avatarYell") end
             if boss.isFinal then boss.finalLabel = YHUD:T("raid.catalog.finalBoss") end
             local bossPrefix = raid.map .. "." .. boss.boss .. "."
             local spell = YUI.API and YUI.API.Spell

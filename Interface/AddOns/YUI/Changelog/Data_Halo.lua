@@ -1,6 +1,40 @@
 -- Generated from Docs/Products/YUI_YHUD/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yhud", {
+-- YUI-Notes-Record: halo-132|forever|dfff697b1c8a5f611111aef87e6e19d69638c9ddec80fb66af12f2334712cf6a
+    {
+        version = "halo-132",
+        date = "2027-01-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：语音选择器 「副本应对」新增 7 句可选口令，包括「全团移动」「抬团血」和「快防恐」。",
+                "优化：副本监控 调整部分首领技能的倒计时和语音提醒。",
+                "修改：副本设置 默认开启提前语音，可在副本设置底部关闭。",
+                "修复：战场监控 开门后原生和 Halo 计分栏可能同时消失。",
+            },
+            enUS = {
+                "Added: Voice Picker offers 7 new Encounter calls, including “Everyone, move”, “Heal the raid” and “Use fear protection now”.",
+                "Improved: Raid Monitor adjusts countdowns and voice alerts for several boss abilities.",
+                "Changed: Raid settings enable advance calls by default. You can turn them off at the bottom of Raid settings.",
+                "Fixed: Battleground Monitor could hide both the default and Halo score bars after the gates opened.",
+            },
+        },
+    },
+-- YUI-Notes-Record: halo-132|mainline|6dec798ca1ad801ee4d1965048b7836276e54b92d74f025dd94d7b489e57b0cd
+    {
+        version = "halo-132",
+        date = "2027-01-01",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：语音选择器 「副本应对」新增 7 句可选口令，包括「全团移动」「抬团血」和「快防恐」。",
+            },
+            enUS = {
+                "Added: Voice Picker offers 7 new Encounter calls, including “Everyone, move”, “Heal the raid” and “Use fear protection now”.",
+            },
+        },
+    },
 -- YUI-Notes-Record: halo-131|forever|a1588b72b401da9d3b52271b110bf90371b3f191fed82bb36149bbf33a1a522f
     {
         version = "halo-131",
@@ -322,40 +356,6 @@ CL:Register("yhud", {
             enUS = {
                 "Added food and drink timers and a setting for when countdowns show decimals.",
                 "Added Theme & Appearance and improved the monitor picker.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-122|forever|dc3c4bb3998b1c482b9aed9554e7d9c466cd0d7d7306d9e19f3e08e16a635d58
-    {
-        version = "halo-122",
-        date = "2026-11-24",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增技能可施放发光和排队攻击高亮。",
-                "新增猎人双鹰、漩涡武器和五秒回蓝监控。",
-                "恢复圣印预设，优化吃喝、图腾和增益混排与计时。",
-                "新增「主题外观」，可设置倒计时何时显示小数。",
-            },
-            enUS = {
-                "Added Spell Usable glow and queued attack highlights.",
-                "Added tracking for Hunter hawks, Maelstrom Weapon, and the five-second mana rule.",
-                "Restored Seal presets and improved mixed layouts and timers for food, drink, totems, and buffs.",
-                "Added Theme & Appearance and a setting for when countdowns show decimals.",
-            },
-        },
-    },
--- YUI-Notes-Record: halo-121|mainline|28f4dacfd4e05342432dbd7cccbdf99f0edade4d69ad7aa0e8a9083ab3b381d5
-    {
-        version = "halo-121",
-        date = "2026-11-14",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "适配新版 YUI 系列插件。",
-            },
-            enUS = {
-                "Updated compatibility with newer YUI addons.",
             },
         },
     },

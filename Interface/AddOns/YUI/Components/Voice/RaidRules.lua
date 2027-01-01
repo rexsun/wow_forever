@@ -31,6 +31,7 @@ end
 
 -- 梦境只在确认有法力且本人新获得增益时由机制模块提交，不能预注册第二个声音。
 local dream, raven, pool = '2981.3348.dream', '3052.3490.raven', '3052.3490.pool'
+local ravenSpells = { lock = 1308908, hit = 1310753 }
 local function Native(item)
     return item.source == 'aura' and item.uid ~= dream or item.source == 'otherTank'
 end
@@ -95,6 +96,7 @@ function R:ReadEffective(uid)
     local overrides, version = store:ReadRaid(uid)
     if not overrides then return nil, version end
     local result = Effective(item, overrides)
+    if uid == raven then result.lockThrottle = item.lockThrottle end
     if result.trigger then result.canIncrease = CanIncrease() end
     local state = self.status[uid]
     result.revision = version
@@ -245,6 +247,13 @@ function R:StopPreview()
     if runtime and runtime.playback then runtime.playback:CancelOwner(self.previewOwner) end
 end
 
+-- 两组轮换只改变推荐口令，保留同一个技能开关、队列和限频。试听轮次独立。
+local orbSounds = {}
+for group, name in ipairs(S.RaidOrbClips or {}) do
+    local key = '3052.3487.orb:group' .. group
+    commonFiles[key], orbSounds[group] = name, {kind='raidClip', value=key}
+end
+
 function R:Preview(uid)
     if not self:IsEnabled() then return nil, 'sound-disabled' end
     local item = Item(uid)
@@ -254,6 +263,13 @@ function R:Preview(uid)
     local selection = Selection(item, row.clip)
     if not selection then return nil, 'aura-sound-file-required' end
     self:StopPreview()
+    -- 试听轮换与实战计数隔离，只有成功提交的推荐试听才推进。
+    if uid == '3052.3487.orb' and row.clip == 'native' and orbSounds[2] then
+        local group = self.previewOrb == 1 and 2 or 1
+        local ok, reason, ticket = S:Submit(self.previewOwner, uid, orbSounds[group], true)
+        if ok then self.previewOrb = group end
+        return ok, reason, ticket
+    end
     return S:Submit(self.previewOwner, uid, selection, true)
 end
 
@@ -275,24 +291,31 @@ local function Accepts(item, row, ctx, caller)
 end
 
 -- 原生句柄自行播放，没有命中回执。仅明确没有接管时才允许公开事件兜底。
-local function NativeOwns(item)
-    if not item.testTargetAura and item.uid ~= raven and item.uid ~= pool then return false end
-    local state = R.status[item.uid]
+local function NativeOwns(state)
     return state and (state.registered > 0 or state.issue == 'aura-sound-removal-failed'
         or state.issue == 'aura-sound-conflict')
 end
 
-local function EventOwner(item)
+local function EventOwner(item, edge)
     local owner = item and R.active[item.uid]
     if not owner or owner.item ~= item or item.visualOnly or item.prepareOnly then return end
     if owner.prepareOnly and (item.uid ~= pulse or not owner.prepared) then return end
-    -- 渡鸦锁定与原生光束是不同事件。原生接管时仍需放行锁定的短警音。
-    if item.uid ~= raven and NativeOwns(item) then return end
+    if item.uid == raven then
+        -- 无参数查询表示至少一路需要 Lua。通用 aura 没有分路依据，不能代替本人确认。
+        local state = R.status[raven]
+        local spells = state and state.spells
+        if edge then
+            local id = ravenSpells[edge]
+            if not id or NativeOwns(spells and spells[id]) then return end
+        elseif spells and NativeOwns(spells[ravenSpells.lock]) and NativeOwns(spells[ravenSpells.hit]) then
+            return
+        end
+    elseif (item.testTargetAura or item.uid == pool) and NativeOwns(R.status[item.uid]) then return end
     return owner
 end
 
-function R:WantsEvent(item)
-    return EventOwner(item) ~= nil
+function R:WantsEvent(item, edge)
+    return EventOwner(item, edge) ~= nil
 end
 
 local function AddNative(requests, members, item, row, unit, event, file, channel, overridden)
@@ -300,15 +323,17 @@ local function AddNative(requests, members, item, row, unit, event, file, channe
     for _, id in ipairs(ids) do
         if type(id) == 'number' and id > 0 and id % 1 == 0 then
             local slot = event .. ':' .. unit .. ':' .. id
+            -- 旧配置的间隔属于主 ID 扫中，锁定和机制模块共用目录的独立间隔。
+            local throttle = id == ravenSpells.lock and item.lockThrottle or row.throttle
             local wanted = { raid=true, native=false, uid=item.uid, event=event, unit=unit,
-                spellID=id, file=file, channel=channel, throttle=row.throttle, overridden=overridden,
-                options={throttleSeconds=row.throttle, confirmedOtherTank=item.source=='otherTank'} }
+                spellID=id, file=file, channel=channel, throttle=throttle, overridden=overridden,
+                options={throttleSeconds=throttle, confirmedOtherTank=item.source=='otherTank'} }
             if event == 'auraApplicationsIncreased' and not CanIncrease() then
                 -- An older embedded Core may only recognize Added and Removed.
                 wanted.file, wanted.resourceIssue = nil, 'aura-sound-unavailable'
             elseif not file then wanted.resourceIssue = 'aura-sound-file-required' end
             local member = {slot=slot, wanted=wanted}
-            -- 全副本预注册仍按原规则工作，逐槽状态仅分配给当前首领的两位副坦。
+            -- 逐单位状态仅分配给当前首领的两位副坦。
             local ctx = R.context
             if item.source == 'otherTank' and ctx and ctx.boss == item.boss and ctx.otherTanks
                 and (unit == ctx.otherTanks[1] or unit == ctx.otherTanks[2]) then member.trackUnit = true end
@@ -357,15 +382,34 @@ local function AddResult(state, registered, issue)
     elseif issue == 'aura-sound-conflict' or not state.issue then state.issue = issue end
 end
 
+-- 渡鸦的两条本人获得音共用一个配置和反馈序号。逐法术状态只在原生注册刷新时创建。
+local function RavenBinding(state, id)
+    state.spells = state.spells or {}
+    local branch = state.spells[id] or {requested=0, registered=0}
+    state.spells[id] = branch
+    return branch
+end
+
 local function Changed(a,b)
     if not a or not b then return a ~= b end
-    return a.issue ~= b.issue or a.registered ~= b.registered or a.requested ~= b.requested
+    if a.issue ~= b.issue or a.registered ~= b.registered or a.requested ~= b.requested then return true end
+    -- 汇总都可能是 1/2，但失败的法术已经换了。
+    if a.spells or b.spells then
+        if not a.spells or not b.spells then return true end
+        for _, id in pairs(ravenSpells) do
+            if Changed(a.spells[id], b.spells[id]) then return true end
+        end
+    end
+    return false
 end
 
 -- 仅提供已编译的注册结果，不重读配置，也不把句柄、音频路径传给反馈。
-function R:BindingStatus(uid, unit)
+-- BindingStatus(uid) 查汇总，BindingStatus(uid, 'player', spellID) 查渡鸦单路。
+function R:BindingStatus(uid, unit, spellID)
     local state = self.status[uid]
-    if unit then state = state and state.units and state.units[unit] end
+    if spellID then
+        state = unit == 'player' and state and state.spells and state.spells[spellID]
+    elseif unit then state = state and state.units and state.units[unit] end
     return state and state.requested or 0, state and state.registered or 0, state and state.issue or self.issue
 end
 
@@ -380,9 +424,18 @@ function R:PublishAuras(_, desired, registrations, same)
         if not same(winner, wanted) then issue = 'aura-sound-conflict'
         elseif not same(actual, wanted) then
             issue = winner.resourceIssue or winner.issue or 'aura-sound-registration-pending'
+            -- 职业规则已让出优先权，但延后同步前旧句柄仍会播放。
+            if wanted.uid == raven and actual and issue == 'aura-sound-registration-pending' then
+                issue = 'aura-sound-conflict'
+            end
         end
         AddResult(state, not issue, issue)
-        if member.trackUnit then
+        if wanted.uid == raven then
+            -- 同 UID 的旧槽注销失败也会阻止另一槽安装。空槽仍能补喊，只有残留句柄会自行播放。
+            local branch = RavenBinding(state, wanted.spellID)
+            if not actual and issue == 'aura-sound-removal-failed' then issue = 'aura-sound-registration-pending' end
+            AddResult(branch, not issue, issue)
+        elseif member.trackUnit then
             state.units = state.units or {}
             local peer = state.units[wanted.unit] or {requested=0, registered=0}
             state.units[wanted.unit] = peer
@@ -393,11 +446,19 @@ function R:PublishAuras(_, desired, registrations, same)
         if actual.uid and not same(desired[slot], actual) then
             local state = states[actual.uid] or {requested=0, registered=0}
             state.issue = 'aura-sound-removal-failed'
+            if actual.uid == raven then RavenBinding(state, actual.spellID).issue = state.issue end
             states[actual.uid] = state
         end
     end
     local old, changed = self.status, false
     self.status = states
+    -- 重试成功或被其他规则接管后，只撤回对应分路尚未起播的补喊。
+    local owner = self.active[raven]
+    local spells = states[raven] and states[raven].spells
+    if owner and spells then
+        if owner.lockTicket and NativeOwns(spells[ravenSpells.lock]) then self:CancelPending(owner.lockTicket) end
+        if owner.hitTicket and NativeOwns(spells[ravenSpells.hit]) then self:CancelPending(owner.hitTicket) end
+    end
     for uid, state in pairs(states) do
         local prior = old[uid]
         if Changed(prior, state) then changed = true; break end
@@ -602,8 +663,9 @@ local function SubmitCue(owner, slot, key, sound, lock, advance)
     if not ok then return ok, why end
     if ticket.failure then return false, ticket.failure end
     R.lastRaidCue = ticket
-    if owner.throttle > 0 and owner[slot] == last then
-        ticket.nextAt = now + owner.throttle
+    local throttle = lock and item.lockThrottle or owner.throttle
+    if (throttle > 0 or item.uid == raven) and owner[slot] == last then
+        ticket.nextAt = now + throttle
         owner[slot] = ticket
     end
     return true, why, ticket
@@ -630,31 +692,24 @@ end
 -- A nearby unconfirmed long cast may request only this shared warning sound.
 -- Keep it on the normal owner, channel and throttle, never the spoken order.
 local warningTone = { kind = 'system', value = effects.alarm }
-local hitTone = { kind = 'system', value = effects.tone }
--- 只借用同一句“快躲开”的现有录音，队列归属、音量和开关仍由本次施法决定。
-local avoidPair = { kind = 'raidClip', value = '3052.3488.rain' }
+-- 击退和拉人无法区分时共用「快躲开」。内部录音键不进入选音列表，开关和队列仍归原施法。
+local avoidPair = { kind = 'raidClip', value = '2981.3341:avoidPair' }
+commonFiles[avoidPair.value] = 'raid_dodge_now.ogg'
 
--- 两次公开确认必须带同一个追击标识。排队、失败或退回音效均不认作已播整句。
+-- 锁定按追击轮次防重。一次追击可能反复扫中，光束只按独立间隔限频，误入也能提醒。
 local function RavenCue(owner, edge, round)
-    local native = NativeOwns(owner.item)
+    local prior = owner.lockTicket
     if edge == 'lock' then
         if not round then return false end
-        local prior = owner.lockTicket
         if prior and prior.lock == round and not prior.failure then return false, 'throttled' end
-        if prior then R:CancelPending(prior) end
-        local sound = native and (effects[owner.clip] and owner.sound or warningTone) or owner.sound
-        local ok, why, ticket = SubmitCue(owner, 'lockTicket', raven .. ':lock', sound, round)
-        if ticket then ticket.warning = native end
-        if ok then owner.lockTicket = ticket end
-        return ok, why, ticket
+        return SubmitCue(owner, 'lockTicket', raven .. ':lock', owner.sound, round)
     end
-    if edge ~= 'hit' and edge ~= 'aura' then return false end
-    local lock = owner.lockTicket
-    local same = lock and round and lock.lock == round
-    if same and not lock.started then R:CancelPending(lock) end
-    if native then return false end
-    local short = same and lock.fileStarted and not lock.warning and not lock.failure and not effects[owner.clip]
-    return SubmitCue(owner, 'cueTicket', raven, short and hitTone or owner.sound)
+    if edge ~= 'hit' then return false end
+    if round and prior and prior.lock == round then
+        -- 已扫中时撤回还在排队的旧锁定，现场仍用玩家选择的完整声音。
+        R:CancelPending(prior)
+    end
+    return SubmitCue(owner, 'hitTicket', raven, owner.sound)
 end
 
 -- 通用预警与现场语音独立，避免把治疗自选的现场口令提前播给全团。
@@ -715,8 +770,11 @@ local function CloseToPreparation(owner)
     if not ticket then return false end
     owner.prepared = nil
     local now = GetTime()
-    if ticket.failure or ticket.fileStarted == false or now < ticket.at or now - ticket.at > 6 then return false end
-    if ticket.finishedAt then return now - ticket.finishedAt < 2, true end
+    if ticket.failure or ticket.fileStarted == false or now < ticket.at then return false end
+    if now - ticket.at > 6 then return false end
+    if ticket.finishedAt then
+        return now - ticket.finishedAt < 2, true
+    end
     -- 朗读请求成功不代表实际出声。只在收到本句开头的书签后视为正在播。
     local busy = S.Runtime.playback.busy
     local speech = S.Runtime.tts and S.Runtime.tts.receipt
@@ -724,8 +782,8 @@ local function CloseToPreparation(owner)
         or speech and speech.token == busy.token and speech.id ~= nil)
     return playing, playing
 end
-function R:Notify(item, edge, round, mode)
-    local owner = EventOwner(item)
+function R:Notify(item, edge, round, mode, groupText)
+    local owner = EventOwner(item, edge)
     if not (owner and owner.sound and S.Runtime and S.Runtime.active and S.Submit) then return false end
     if item.uid == raven then return RavenCue(owner, edge, round) end
     if edge == 'avoidPair' and (item.uid == '2981.3341.cue1288388' or item.uid == '2981.3341.cue1293989') then
@@ -744,6 +802,14 @@ function R:Notify(item, edge, round, mode)
     if advance and (nova and mode == 'novaQuiet' or self:PreparationDelay(GetTime())) then return false, 'throttled' end
     local close, heard
     if edge == 'cast' then close, heard = CloseToPreparation(owner) end
+    if item.uid == '3052.3487.orb' and (round == 1 or round == 2) then
+        -- 通用「准备分摊」没有报组号，现场轮次不能被合并为短音。
+        if owner.clip == 'native' and orbSounds[round] then
+            return SubmitCue(owner, 'cueTicket', item.uid, orbSounds[round])
+        elseif owner.clip == 'tts' and type(groupText) == 'string' and groupText ~= '' then
+            return SubmitCue(owner, 'cueTicket', item.uid, {kind='tts', value=groupText})
+        end
+    end
     if owner.prepareOnly then
         -- 非治疗只接通用团伤的确认音，绝不播放治疗专属口令。
         if not heard then return false end

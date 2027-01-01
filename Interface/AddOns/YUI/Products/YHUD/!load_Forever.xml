@@ -32,6 +32,12 @@
     <Script file="Runtime\RaidTimeline_Forever.lua"/>
     <Script file="Runtime\RaidContext_Forever.lua"/>
     <Script file="Runtime\RaidMechanics_Forever.lua"/>
+    <Script file="Runtime\RaidField_Forever.lua"/>
+    <Script file="Runtime\RaidFieldDeeps_Forever.lua"/>
+    <Script file="Runtime\RaidFieldGates_Forever.lua"/>
+    <Script file="Runtime\RaidFieldSummit_Forever.lua"/>
+    <Script file="Runtime\RaidFieldPhases_Forever.lua"/>
+    <Script file="Runtime\RaidFieldDragon_Forever.lua"/>
     <Script file="View\RaidView.lua"/>
     <Script file="Settings\UI\RaidPortrait.lua"/>
     <Script file="Settings\UI\RaidDesigner.lua"/>

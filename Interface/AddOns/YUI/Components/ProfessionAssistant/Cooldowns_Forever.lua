@@ -12,6 +12,7 @@ YUI.ProfessionAssistantCooldowns = Cooldowns
 
 local CHANGE_EVENT = "YUI_PROFESSION_COOLDOWNS_CHANGED"
 local REST_INTERVAL = 3600
+local MAX_WAKE_DELAY = 24 * 3600
 local ALCHEMY, TAILORING, LEATHERWORKING = 171, 197, 165
 local SALT_ITEM, SALT_SPELL, TRANSMUTE_CATEGORY = 15846, 19566, 310
 -- These recipes had positive margins after the faction auction cut in the
@@ -20,12 +21,14 @@ local DEFAULT_TRANSMUTES = {
     [17187] = true, [1317279] = true, [17561] = true, [17563] = true,
     [17566] = true, [11479] = true, [11480] = true,
 }
+-- Forever 1.60.1.71619: allow the full reset window for each group.
+-- All category 310 recipes can report the longest shared cooldown.
 local GROUPS = {
-    {id = 18560, skillLine = TAILORING, entries = {
+    {id = 18560, limit = 96 * 3600, skillLine = TAILORING, entries = {
         {id = 18560, nameKey = "cooldowns.mooncloth", reagents = {{14256, 2}}, requirement = "cooldowns.moonwell"},
     }},
     -- Keep the original Arcanite journal key for the shared category.
-    {id = 17187, skillLine = ALCHEMY, nameKey = "cooldowns.alchemyGroup", entries = {
+    {id = 17187, limit = 48 * 3600, skillLine = ALCHEMY, nameKey = "cooldowns.alchemyGroup", entries = {
         {id = 17187, nameKey = "cooldowns.arcanite", reagents = {{12359}, {12363}}},
         {id = 1317279, nameKey = "cooldowns.legionStone", reagents = {{251291}, {248819}}},
         {id = 17559, nameKey = "cooldowns.airToFire", reagents = {{7082}}},
@@ -38,16 +41,16 @@ local GROUPS = {
         {id = 17566, nameKey = "cooldowns.earthToLife", reagents = {{7076}}},
         {id = 22430, nameKey = "cooldowns.onyxiaScale", reagents = {{15410}}},
     }},
-    {id = 11479, skillLine = ALCHEMY, entries = {
+    {id = 11479, limit = 3600 + 2, skillLine = ALCHEMY, entries = {
         {id = 11479, nameKey = "cooldowns.ironToGold", reagents = {{3575}}},
     }},
-    {id = 11480, skillLine = ALCHEMY, entries = {
+    {id = 11480, limit = 3600 + 2, skillLine = ALCHEMY, entries = {
         {id = 11480, nameKey = "cooldowns.mithrilToTruesilver", reagents = {{3860}}},
     }},
-    {id = SALT_SPELL, skillLine = LEATHERWORKING, itemID = SALT_ITEM, entries = {
+    {id = SALT_SPELL, limit = 72 * 3600, skillLine = LEATHERWORKING, itemID = SALT_ITEM, entries = {
         {id = SALT_SPELL, nameKey = "cooldowns.saltShaker", reagents = {{8150}}},
     }},
-    {id = 1225469, entries = {{id = 1225469, nameKey = "cooldowns.research"}}},
+    {id = 1225469, limit = 24 * 3600, entries = {{id = 1225469, nameKey = "cooldowns.research"}}},
 }
 local owner, tracked, preferenceEntries = {}, {}, {}
 local preferences
@@ -168,7 +171,8 @@ local function SetWakeTime(nextAt)
     Cancel(wakeTimer)
     wakeTimer, wakeAt = nil, nextAt
     if nextAt then
-        wakeTimer = C_Timer.NewTimer(math.max(.25, nextAt - GetTime() + .15), function()
+        local delay = math.min(MAX_WAKE_DELAY, math.max(.25, nextAt - GetTime() + .15))
+        wakeTimer = C_Timer.NewTimer(delay, function()
             wakeTimer, wakeAt = nil, nil
             Cancel(refreshTimer)
             refreshTimer = nil
@@ -222,12 +226,12 @@ local function UpdateEnabledEntries(group, ranks, ownRecipe, knownRecipes)
 end
 
 local function ReadGroupCooldown(group, ownRecipe, now)
-    if group.itemID then return API.ReadSaltShakerCooldown(group.itemID, now) end
+    if group.itemID then return API.ReadSaltShakerCooldown(group.itemID, now, group.limit) end
     local longest, recipeOnly, recipeRead
     for _, entry in ipairs(group.entries) do
         if entry.learned then
             -- Muted recipes can still put their shared category on cooldown.
-            local remaining, fromRecipeOnly, confirmedRecipe = API.ReadProfessionCooldown(entry.id, ownRecipe, now)
+            local remaining, fromRecipeOnly, confirmedRecipe = API.ReadProfessionCooldown(entry.id, ownRecipe, now, group.limit)
             recipeRead = recipeRead or confirmedRecipe
             if remaining ~= nil then
                 if longest == nil or remaining > longest then
@@ -249,6 +253,13 @@ local function RefreshGroup(group, saved, ownRecipe, now, serverNow)
 
     local remaining, recipeOnly, recipeRead = ReadGroupCooldown(group, ownRecipe, now)
     local oldEnd = Security.SafeNumber(saved.ends)
+    -- Repair legacy journal entries before either fallback can reuse them.
+    if oldEnd and not (oldEnd > 0 and oldEnd <= serverNow + group.limit) then
+        local corrected = API.RecoverWrappedRemaining(oldEnd - serverNow, group.limit)
+        oldEnd = corrected and serverNow + corrected
+        saved.ends = oldEnd
+        if not oldEnd then saved.recipeOnly = nil end
+    end
     if remaining == 0 and not recipeRead and saved.recipeOnly and oldEnd and oldEnd > serverNow then
         -- A context-only recipe reading previously confirmed this cooldown.
         remaining = oldEnd - serverNow

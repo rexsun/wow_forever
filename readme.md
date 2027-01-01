@@ -14,7 +14,7 @@ Every add-on here must declare Interface 16001 in its TOC and work on this clien
 ## Contents
 
 - [Interface/AddOns/readme.md](Interface/AddOns/readme.md): YUI v338, modular EllesmereUI 9.4 frames/nameplates, RXPGuides and four specialist addons, with OverlapSettingsGuard. The frame and arrow setup has been reported working in-game; see the inventory for remaining caveats.
-- [Interface/AddOns/updates-2026-Q4.md](Interface/AddOns/updates-2026-Q4.md): change log, one file per calendar quarter (`updates-YYYY-QN.md`), newest first. It covers installs, removals, setting changes and local patches, which upstream updates can overwrite. [Interface/CHANGELOG.md](Interface/CHANGELOG.md) links every quarter.
+- [Interface/AddOns/updates-2027-Q1.md](Interface/AddOns/updates-2027-Q1.md): change log, one file per calendar quarter (`updates-YYYY-QN.md`), newest first. It covers installs, removals, setting changes and local patches, which upstream updates can overwrite. [Interface/CHANGELOG.md](Interface/CHANGELOG.md) links every quarter.
 - [Interface/AGENTS.md](Interface/AGENTS.md): rules for maintaining the add-ons.
 - [Interface/Settings/readme.md](Interface/Settings/readme.md): anonymous settings snapshots after game exit, with readable local review and manual Git staging/commits.
 - [auto-update.md](auto-update.md): manual sync setup for the owner's machines, with the SSH fetch of the private `.env` and maintenance commands; players use the wizard below.

@@ -1,6 +1,24 @@
 -- Generated from Docs/Products/YUI_NovaToolbox/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("toolbox", {
+-- YUI-Notes-Record: nova-153|forever|7280de473454516734d17436598a8c9c55ec4a20c141fe74c41044c4967983d9
+    {
+        version = "nova-153",
+        date = "2027-01-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "优化：团队增益助手 红底角标显示缺少该增益的人数，自己缺少时优先显示红框。",
+                "修复：姓名板 离开主城时，友方姓名板可能未恢复或未保留手动设置。",
+                "修复：专业助手 月布、炼金转化等冷却可能显示异常时长或引发报错。",
+            },
+            enUS = {
+                "Improved: Raid Buff Assistant shows how many players lack each buff on a red badge, with a red border if you lack it.",
+                "Fixed: Nameplates could stay hidden after leaving a city or override manual changes to friendly nameplates.",
+                "Fixed: Profession Assistant could show incorrect cooldowns or errors for Mooncloth, transmutations and other crafts.",
+            },
+        },
+    },
 -- YUI-Notes-Record: nova-152|forever|9291d9d16cee62df9504aae1032bd470020072b9f653609132201196dcef8fdc
     {
         version = "nova-152",
@@ -401,28 +419,6 @@ CL:Register("toolbox", {
                 "经验条可标出交任务升级后的预计进度。",
             },
             enUS = {
-                "You can favorite contacts and copy character names from mail history.",
-                "Addon Assistant has more detailed feature tags.",
-                "The XP bar now marks projected progress past the level-up point.",
-            },
-        },
-    },
--- YUI-Notes-Record: nova-143|forever|fbf95a19fd72e0b25be22f23b48db0fe013a526dc2a6ae510c8f8eeaec2f3c80
-    {
-        version = "nova-143",
-        date = "2026-11-29",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增商人自动补货。",
-                "大地图新增 Questie 任务目标样式切换。",
-                "邮箱收发记录可收藏联系人、复制角色名。",
-                "插件助手补充了更细的功能标签。",
-                "经验条可标出交任务升级后的预计进度。",
-            },
-            enUS = {
-                "Added automatic restocking at merchants.",
-                "Added a world map control for switching Questie objective styles.",
                 "You can favorite contacts and copy character names from mail history.",
                 "Addon Assistant has more detailed feature tags.",
                 "The XP bar now marks projected progress past the level-up point.",

@@ -12,6 +12,7 @@ local CreateFrame = _G.CreateFrame
 local CreateFontFamily = _G.CreateFontFamily
 local hooksecurefunc = _G.hooksecurefunc
 local issecretvalue = _G.issecretvalue
+local CanAccessTable = YUI.IsForever and YUI.API and YUI.API.Security and YUI.API.Security.CanAccessTable
 local EventRegistry = _G.EventRegistry
 local GameTooltip = _G.GameTooltip
 local floor = math.floor
@@ -248,6 +249,8 @@ local function DeferredDriverOnUpdate()
             local ok = pcall(callback)
             if not ok then
                 Adapter:SetChannelDeferredDriverEnabled(false)
+                -- 与超帧熔断共用中止入口，释放本批尚未处理的窗口。
+                pcall(callback, "channel-deferred-failed")
                 ReportCallbackFailure(callbacks, "onChannelDeferred")
             end
         end
@@ -852,11 +855,12 @@ local function AddMessageHook(frame)
     end
     local state = frameStates[frame]
     if not state or not state.ready or state.supported ~= true then return end
+    if state.awaitingChannelAppend then state.awaitingChannelAppend = nil end
     DispatchAdd(state.addCallback, frame)
 end
 
 local function BackfillMessageHook(frame)
-    if not Adapter.enabled then return end
+    if not Adapter.enabled or (Adapter.clientFlavor == "forever" and Adapter.restrictionState ~= "OPEN") then return end
     local state = frameStates[frame]
     if not state or not state.ready or state.supported ~= true then return end
     local callbacks = Adapter.callbacks
@@ -978,14 +982,14 @@ local function FindTemporaryTypographyFrame(chatType, chatTarget)
     then
         return nil
     end
-    if chatTarget ~= nil and Adapter:IsExplicitlySafeValue(chatTarget) ~= true then
+    if Adapter:IsExplicitlySafeValue(chatTarget) ~= true then
         return nil
     end
 
     local names = _G.CHAT_FRAMES
-    if type(names) ~= "table" then return nil end
+    if type(names) ~= "table" or (CanAccessTable and CanAccessTable(names) ~= true) then return nil end
     for _, name in pairs(names) do
-        local frame = type(name) == "string" and _G[name]
+        local frame = type(name) == "string" and Adapter:IsExplicitlySafeValue(name) and _G[name]
         if frame
             and Adapter:IsExplicitlySafeValue(frame) == true
             and Adapter:IsExplicitlySafeValue(frame.isTemporary) == true
@@ -1190,6 +1194,7 @@ function Adapter:ValidateFrame(frame)
     if not scrolling then return false, "not-scrolling-message-frame" end
     if type(frame.visibleLines) ~= "table" then return false, "missing-visible-lines" end
     if type(frame.historyBuffer) ~= "table" then return false, "missing-history-buffer" end
+    if CanAccessTable and CanAccessTable(frame.historyBuffer) ~= true then return false, "restricted-history-buffer" end
     if type(frame.historyBuffer.GetEntryAtIndex) ~= "function" then return false, "missing-history-entry-api" end
     if type(frame.AddOnDisplayRefreshedCallback) ~= "function" then return false, "missing-display-callback" end
     if type(frame.RefreshLayout) ~= "function" then return false, "missing-layout-refresh" end
@@ -5229,7 +5234,7 @@ function Adapter:SetChannelDeferredCallback(callback)
     return true
 end
 
-function Adapter:SetChannelDeferredDriverEnabled(enabled)
+function Adapter:SetChannelDeferredDriverEnabled(enabled, frame)
     enabled = enabled == true
     if enabled and not self.enabled then return false, "adapter-disabled" end
     if enabled and type(self.channelDeferredCallback) ~= "function" then
@@ -5239,6 +5244,11 @@ function Adapter:SetChannelDeferredDriverEnabled(enabled)
     self.channelDeferredDriverEnabled = enabled
     local reconciled, reason = ReconcileDeferredDriver(self)
     if not reconciled and enabled then self.channelDeferredDriverEnabled = previous end
+    -- 过滤器先于分窗路由。同一批只在首次排队时标记，等本窗口的 AddMessage 确认。
+    if reconciled and enabled and frame and self.clientFlavor == "forever" then
+        local state = frameStates[frame]
+        if state then state.awaitingChannelAppend = true end
+    end
     return reconciled, reason
 end
 
@@ -5250,7 +5260,7 @@ function Adapter:SetChannelTransformCallback(callback)
     return true
 end
 
-function Adapter:TransformChannelMessages(frame, predicate, transformer)
+function Adapter:TransformChannelMessages(frame, predicate, transformer, reconcile)
     if (self.clientFlavor ~= "mainline" and self.clientFlavor ~= "forever") then
         return false, "channel-transform-mainline-only"
     end
@@ -5262,6 +5272,15 @@ function Adapter:TransformChannelMessages(frame, predicate, transformer)
     end
     if type(predicate) ~= "function" or type(transformer) ~= "function" then
         return false, "channel-transform-callback-invalid"
+    end
+    if self.clientFlavor == "forever" then
+        local state = frameStates[frame]
+        if state.awaitingChannelAppend then
+            state.awaitingChannelAppend = nil
+            -- 原生重排可能只改旧行，不依赖新消息。
+            if not reconcile then return true end
+        end
+        if not self:CanWriteChatHistory(frame) then return false, "channel-transform-restricted" end
     end
     local transform = frame and frame.TransformMessages
     if type(transform) ~= "function" then

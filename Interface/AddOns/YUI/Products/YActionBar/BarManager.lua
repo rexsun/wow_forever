@@ -5116,6 +5116,10 @@ end
 function BarManager:DeactivateBar(barId, options)
     local record = self.bars and self.bars[barId]
     if not record then return false end
+    if barId == "main" and self.prowlTracking then
+        self:SyncProwlEvents(false)
+        self:SyncClassBarEvents()
+    end
     if barId == "vehicleExit" then
         record.vehicleExitHolderVisible = nil
         self.vehicleExitGroupRefreshPending = nil
@@ -7715,6 +7719,7 @@ function BarManager:ShutdownRuntime()
             pcall(devPreview.hide, devPreview)
         end
     end
+    if self.prowlTracking then self:SyncProwlEvents(false) end
     if YUI.Event and YUI.Event.OffOwner then
         self.eventCount = YUI.Event:OffOwner(self) or 0
     end
@@ -7830,6 +7835,42 @@ function BarManager:ShutdownRuntime()
     return true
 end
 
+-- Only opted-in Forever Druids in a battleground need the extra events.
+-- Reuse the hot frame and keep the shared cast event in SyncClassBarEvents.
+function BarManager:SyncProwlEvents(active)
+    local frame = self.hotEventFrame
+    if not frame then return end
+    local adapter = YAB.Adapter
+    local enabled = active and adapter ~= nil and adapter.prowlPagingEnabled == true and adapter:InProwlBattleground()
+    if (self.prowlTracking == true) == enabled then return end
+    if enabled then
+        frame:RegisterEvent("UPDATE_STEALTH")
+        frame:RegisterEvent("PLAYER_DEAD")
+        self.prowlTracking = true
+        self.eventCount = self.eventCount + 2
+    else
+        self.prowlTracking = nil
+        YAB.Adapter:ClearProwlCast()
+        frame:UnregisterEvent("UPDATE_STEALTH")
+        frame:UnregisterEvent("PLAYER_DEAD")
+        self.eventCount = math.max(self.eventCount - 2, 0)
+    end
+    return true
+end
+
+function BarManager:OnProwlEvent(event, unit, _, spellID)
+    if not self.prowlTracking or not self.runtimeActive then return end
+    local adapter = YAB.Adapter
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if not adapter:ObserveProwlCast(unit, spellID) then return end
+    elseif not adapter.prowlCastID then
+        return
+    elseif event == "PLAYER_DEAD" then
+        adapter:ClearProwlCast()
+    end
+    self:RefreshMainPagingAura(event == "UPDATE_STEALTH")
+end
+
 function BarManager:RefreshMainPaging()
     if self.runtimeActive ~= true then self.mainPagingPending = nil; return false end
     if InCombat() then
@@ -7841,6 +7882,7 @@ function BarManager:RefreshMainPaging()
     local drivers, adapter = YAB.Drivers, YAB.Adapter
     if not (record and record.holder and drivers and adapter and adapter.IsFormPagingEnabled) then return false end
     local driver = adapter:BuildMainPageDriver()
+    if self:SyncProwlEvents(true) then self:SyncClassBarEvents() end
     if drivers.mainPagingDrivers and drivers.mainPagingDrivers[record.holder] == driver then return true end
     if not drivers:RegisterMainPaging(record.holder, record.buttons, driver) then return false end
     if YAB.Keybinds then YAB.Keybinds:ApplyRuntimeBindings() end
@@ -7848,14 +7890,14 @@ function BarManager:RefreshMainPaging()
     return true
 end
 
-function BarManager:RefreshMainPagingAura()
+function BarManager:RefreshMainPagingAura(stealthChanged)
     if self.runtimeActive ~= true or InCombat() then return false end
     local adapter, drivers = YAB.Adapter, YAB.Drivers
     local record = self.bars and self.bars.main
-    if not (adapter and adapter.GetFormAuraFallbackPage and drivers and drivers.mainPagingAuraPages
+    if not (adapter and adapter.GetFormAuraPagingKey and drivers and drivers.mainPagingAuraPages
         and record and record.holder) then return false end
-    local page = adapter:GetFormAuraFallbackPage()
-    if page == drivers.mainPagingAuraPages[record.holder] then return false end
+    local key = adapter:GetFormAuraPagingKey(stealthChanged)
+    if key == drivers.mainPagingAuraPages[record.holder] then return false end
     return self:RefreshMainPaging()
 end
 
@@ -7866,6 +7908,7 @@ function BarManager:RegisterEvents()
     local hasExtraAction = self.bars and self.bars.extraAction ~= nil
     if self.hotEventFrame then
         self.hotEventFrame:UnregisterAllEvents()
+        self.prowlTracking = nil
     else
         self.hotEventFrame = CreateFrame("Frame", "YUI_YActionBar_HotEventFrame")
     end
@@ -7879,6 +7922,7 @@ function BarManager:RegisterEvents()
             self.eventCount = self.eventCount + 1
         end
     end
+    self:SyncProwlEvents(self.bars.main ~= nil)
     self:SyncClassBarEvents()
     self:SyncItemBarEvents()
     self:RefreshActionBroadcasterMode("register")
@@ -7890,7 +7934,8 @@ function BarManager:SyncClassBarEvents()
     local ordinary, extra = self:HasOrdinaryActionButtons(), self.bars and self.bars.extraAction ~= nil
     local auraEnabled = AuraTimersEnabled(GetDB())
     for _, event in ipairs(bars.events) do
-        local wanted = bars:ConsumesEvent(event) or (YAB.ItemBars and YAB.ItemBars.contextEvents and YAB.ItemBars:WantsEvent(event)) or (BASE_HOT_EVENTS[event]
+        local wanted = (event == "UNIT_SPELLCAST_SUCCEEDED" and self.prowlTracking)
+            or bars:ConsumesEvent(event) or (YAB.ItemBars and YAB.ItemBars.contextEvents and YAB.ItemBars:WantsEvent(event)) or (BASE_HOT_EVENTS[event]
             and ShouldRegisterHotEvent(event, auraEnabled, ordinary, extra))
         local registered = frame:IsEventRegistered(event)
         local groupAura=event=="UNIT_AURA" and ((bars.active.paladinBlessings and YAB.PaladinBlessings and YAB.PaladinBlessings.groupAuraActive)
@@ -7941,6 +7986,9 @@ function BarManager:SyncItemBarEvents()
 end
 
 function BarManager:OnEvent(event, ...)
+    local prowlEvent = self.prowlTracking and (event == "UNIT_SPELLCAST_SUCCEEDED"
+        or event == "UPDATE_STEALTH" or event == "PLAYER_DEAD")
+    if prowlEvent then self:OnProwlEvent(event, ...) end
     if event == "PLAYER_TARGET_CHANGED" or event == "WEAPON_ENCHANT_CHANGED"
         or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ENCOUNTER_END" then
         local items = YAB.ItemBars
@@ -7972,6 +8020,7 @@ function BarManager:OnEvent(event, ...)
             or event == "UPDATE_MULTI_CAST_ACTIONBAR" or event == "UNIT_HAPPINESS"
             or event == "UNIT_NAME_UPDATE" or YAB.ClassBars.mageCastEvents and YAB.ClassBars.mageCastEvents[event] then return end
     end
+    if prowlEvent then return end
     if event == "PLAYER_SPECIALIZATION_CHANGED" then
         local unit = ...
         if unit and unit ~= "player" then return end
@@ -7983,6 +8032,7 @@ function BarManager:OnEvent(event, ...)
         self:RefreshMainPaging()
         return
     elseif event == "PLAYER_ENTERING_WORLD" then
+        if self.prowlTracking then YAB.Adapter:ClearProwlCast() end
         if self.sequences then self.sequences:ScheduleSync() end
         self:RefreshMainPaging()
     end
@@ -8118,6 +8168,7 @@ function BarManager:OnEvent(event, ...)
         end
         return
     elseif event == "PLAYER_REGEN_DISABLED" then
+        if self.prowlTracking then YAB.Adapter:ClearProwlCast() end
         if HotDiagnostics and HotDiagnostics.NoteProcCaptureCombatStarted then
             HotDiagnostics:NoteProcCaptureCombatStarted()
         end

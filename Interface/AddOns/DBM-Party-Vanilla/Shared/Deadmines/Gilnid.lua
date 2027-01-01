@@ -7,7 +7,7 @@ else
 	mod.statTypes = "normal"
 end
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -28,7 +28,7 @@ else
 		"SPELL_AURA_APPLIED 5213"
 	)
 
-	local warningMoltenMetal	= mod:NewTargetNoFilterAnnounce(5213, 2)
+	local warningMoltenMetal	= mod:Warning({type = "target", spellId = 5213, color = 1, noFilter = true, legacyOption = "announce5213target"})
 
 	local timerMoltenMetalCD	= mod:NewAITimer(180, 5213, nil, nil, nil, 3)
 

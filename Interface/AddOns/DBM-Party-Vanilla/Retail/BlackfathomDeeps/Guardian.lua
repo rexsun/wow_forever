@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(447, "DBM-Party-Vanilla", 1, 227)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20260315034941")
+mod:SetRevision("20270101050158")
 mod:DisableHardcodedOptions()
 mod:SetCreatureID(75410)
 mod:SetEncounterID(1676)
@@ -15,8 +15,8 @@ mod:RegisterEventsInCombat(
 	"SPELL_AURA_APPLIED"
 )
 
-local warningSoul	= mod:NewTargetAnnounce(32346, 2)
-local warningAvatar	= mod:NewSpellAnnounce(32424, 3)
+local warningSoul	= mod:Warning({type = "target", spellId = 32346, color = 1, legacyOption = "announce32346target"})
+local warningAvatar	= mod:Warning({type = "spell", spellId = 32424, color = 2, legacyOption = "announce32424spell"})
 
 function mod:SPELL_CAST_START(args)
 	if args.spellId == 32424 then

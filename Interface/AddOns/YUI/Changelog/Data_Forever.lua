@@ -1,6 +1,32 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v385|forever|4a8e61f70226b3df40679f82330f80db69b24f4a1a5c92e963227098f7339942
+    {
+        version = "v385",
+        date = "2027-01-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "优化：副本监控 调整部分首领技能的倒计时和语音提醒。",
+                "修改：副本设置 默认开启提前语音，可在副本设置底部关闭。",
+                "新增：爆本统计 仅一张挑战券冷却时，信息条也会显示恢复倒计时。",
+                "修复：战场监控 开门后原生和 Halo 计分栏可能同时消失。",
+                "修复：动作条 德鲁伊在战场以猎豹形态潜行时主动作条可能不翻页，影遁可能误触发翻页。",
+                "修复：聊天增强 进入战场后，恢复聊天记录时可能报错或重复显示新消息。",
+                "修复：专业助手 月布、炼金转化等冷却可能显示异常时长或引发报错。",
+            },
+            enUS = {
+                "Improved: Raid Monitor adjusts countdowns and voice alerts for several boss abilities.",
+                "Changed: Raid settings enable advance calls by default. You can turn them off at the bottom of Raid settings.",
+                "Added: Dungeon Lockout shows a countdown on the info bar when just one ticket is on cooldown.",
+                "Fixed: Battleground Monitor could hide both the default and Halo score bars after the gates opened.",
+                "Fixed: Action Bars could fail to switch pages for Prowl or switch by mistake for Shadowmeld in battlegrounds.",
+                "Fixed: Chat could show errors or repeat new messages when restoring history in battlegrounds.",
+                "Fixed: Profession Assistant could show incorrect cooldowns or errors for Mooncloth, transmutations and other crafts.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v384|forever|515952d379241c3625ec197a4d91c4012454996f652e2ae8e556a0d145f4f7d4
     {
         version = "v384",
@@ -248,28 +274,6 @@ CL:Register("suite", {
             enUS = {
                 "Improved: Added filters for raid groups in Group Finder+.",
                 "Fixed: Switching talents no longer automatically upgrades lower-rank spells.",
-            },
-        },
-    },
--- YUI-Notes-Record: v375|forever|24d851cc71335d58d19815b5e3e7e637e6a361a8c8f2b9371f219131fe60d35e
-    {
-        version = "v375",
-        date = "2026-12-10",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "新增：交易记录，可以从聊天条信封右键、小地图按钮、背包内按钮打开",
-                "新增：交互光效，测试版，默认关闭。在工具箱中打开",
-                "增强：任务与营火更多的设施按钮",
-                "优化：寻求组队+支持隐藏多项活动队伍，过滤规则修复",
-                "修复：物品条有时不折叠的问题",
-            },
-            enUS = {
-                "New: Open Trade History by right-clicking the envelope on the chat bar, clicking the minimap button, or using the button in your bags.",
-                "New: Interaction Glow (beta) is off by default. Enable it in the Toolbox.",
-                "Enhanced: Added more facility buttons to Quests & Campfire.",
-                "Improved: Group Finder+ can hide groups listed for multiple activities, and its filtering rules have been fixed.",
-                "Fixed: The item bar flyout sometimes stayed open.",
             },
         },
     },

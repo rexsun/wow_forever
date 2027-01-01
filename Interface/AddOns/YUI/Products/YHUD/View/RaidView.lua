@@ -1319,7 +1319,7 @@ local function PaintTime(slot, kind, row, clock)
         end
         slot.warningOn = warning
         slot.value, slot.decimal, slot.ready = value, decimal, ready
-        local text = ready and slot.waitText
+        local text = row.currentOnly and "!" or ready and slot.waitText
             or value and NumberText(decimal and value / 10 or value, decimal) or ""
         if row.opensAt and slot.band and slot.bandReady ~= inWindow then
             slot.bandReady = inWindow
@@ -3475,7 +3475,7 @@ local function SameForecast(row, candidate, now)
     return candidate and candidate.uid == row.key and candidate.at == row.at and candidate.holdUntil == row.holdUntil
         and (candidate.holdUntil or candidate.closesAt or candidate.at) > now
         and candidate.opensAt == row.opensAt and candidate.closesAt == row.closesAt
-        and candidate.countdownAt == row.countdownAt
+        and candidate.countdownAt == row.countdownAt and candidate.currentOnly == row.currentOnly
         and candidate.startedAt == row.startedAt and candidate.cueLead == row.cueLead
         and candidate.name == row.name and candidate.occurrence == row.occurrence
         and TimelineWindow(candidate.window) == row.window and candidate.icon == row.icon
@@ -3541,7 +3541,7 @@ function View:SetTimeline(input, planned)
                     categoryName = r.categoryName, category = r.category, dispel = r.dispel,
                     at = r.at, startedAt = r.startedAt, span = finish - min(now, r.startedAt or now),
                     opensAt = r.opensAt, closesAt = r.closesAt, cueLead = r.cueLead, holdUntil = r.holdUntil,
-                    countdownAt = r.countdownAt,
+                    countdownAt = r.countdownAt, currentOnly = r.currentOnly,
                     timeline = true, estimated = r.estimated == true, priority = 0 }
             end
         end

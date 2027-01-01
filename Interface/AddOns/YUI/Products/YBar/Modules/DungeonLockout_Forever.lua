@@ -21,9 +21,13 @@ local function Now()
     return System.GetServerTime() or time()
 end
 
-function Module.FormatCountdown(seconds)
+local function CountdownParts(seconds)
     seconds = math.max(0, math.ceil(seconds))
-    return ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60)
+    return math.floor(seconds / 60), seconds % 60
+end
+
+function Module.FormatCountdown(seconds)
+    return ("%02d:%02d"):format(CountdownParts(seconds))
 end
 
 local function IsPublicString(value)
@@ -90,6 +94,9 @@ function Module:GetStatusText(now)
     if self.state == "unknown" then
         return L["lockout.bar.full"], L["lockout.bar.unknown"]
     end
+    if self.singleExpiry then
+        return L["lockout.bar.normal"], ("%d/%d (%02d:%02d)"):format(self.used, Model.Limit, CountdownParts(self.singleExpiry - now))
+    end
     return L["lockout.bar.normal"], ("%d/%d"):format(math.min(self.used or 0, Model.Limit), Model.Limit)
 end
 
@@ -111,8 +118,8 @@ function Module:GetSummary(now, recovered)
 end
 
 function Module:GetReservedTextWidth(font, size, flags)
-    if not self.deadline then return 0 end
-    local label = L["lockout.bar.full"]
+    if not self.deadline and not self.singleExpiry then return 0 end
+    local label = self.singleExpiry and L["lockout.bar.normal"] or L["lockout.bar.full"]
     local cache = self.countdownWidth
     if cache and cache.font == font and cache.size == size and cache.flags == flags and cache.label == label then
         return cache.width
@@ -123,7 +130,7 @@ function Module:GetReservedTextWidth(font, size, flags)
     end
     local measure = self.measurement
     if measure:SetFont(font, size, flags) == false then return 0 end
-    measure:SetText(label .. ":")
+    measure:SetText(self.singleExpiry and ("%s%d/%d (:)"):format(label, self.used, Model.Limit) or label .. ":")
     local width = measure:GetStringWidth()
     if width <= 0 then return 0 end
     local digitWidth = 0
@@ -175,8 +182,9 @@ end
 function Module:Schedule(now, showing)
     local visible = self.frame and self.frame:IsVisible() and (showing or self.frame:GetAlpha() > 0)
     local wake = self.nextChange
-    if visible and ((self.deadline and self.display ~= "icon") or (self.hovered and next(self.tooltipDeadlines))) then
-        wake = math.min(self.deadline or math.huge, wake or math.huge, now + 1)
+    local countdown = self.deadline or self.singleExpiry
+    if visible and ((countdown and self.display ~= "icon") or (self.hovered and next(self.tooltipDeadlines))) then
+        wake = math.min(countdown or math.huge, wake or math.huge, now + 1)
     end
     if not wake or not self.active then
         self:CancelTimer("timer")
@@ -219,7 +227,7 @@ function Module:CreateTick()
 end
 
 function Module:Draw(now, changed)
-    local barCountdown = self.deadline and self.display ~= "icon"
+    local barCountdown = (self.deadline or self.singleExpiry) and self.display ~= "icon"
     if self.frame and self.frame:IsVisible() and (changed or (barCountdown and self.frame:GetAlpha() > 0)) then
         if not changed and (self.measuredReservedWidth or 0) > 0
             and self.measuredReservedWidth + 1 <= self.maxWidth and not self.reservedWidthPending then
@@ -240,7 +248,8 @@ end
 function Module:Refresh(now, cause)
     local previous = self.state
     local confirmed = cause == "confirmed_entry"
-    self.state, self.used, self.deadline, self.nextChange = Model.Snapshot(self.store, now, confirmed or cause == "correction")
+    self.state, self.used, self.deadline, self.nextChange, self.singleExpiry =
+        Model.Snapshot(self.store, now, confirmed or cause == "correction")
     local recountUntil = Model.GetRecountDeadline(self.store, now)
     self.recounting = recountUntil ~= nil
     if self.recounting then
@@ -487,7 +496,7 @@ function Module:DetachRuntime()
     self.visitParties, self.party, self.outside = nil, nil, nil
     self.partyFilled, self.announcedParties = nil, nil
     self.zoneBaseline = nil
-    self.state, self.used, self.deadline, self.nextChange = nil, nil, nil, nil
+    self.state, self.used, self.deadline, self.nextChange, self.singleExpiry = nil, nil, nil, nil, nil
     self.recounting = nil
     self:CancelTimer("timer")
     self:ClearNotices()

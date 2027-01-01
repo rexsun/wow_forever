@@ -18,6 +18,19 @@ local camp = {
     [182] = 279962, [186] = 279960, [393] = 279979, [185] = 279981, [129] = 279968, [356] = 279967,
 }
 
+-- 由 Core 校验当前职业和已应用的三系分组。零点或并列时没有唯一主系。
+local function ReadTree(class)
+    local talent = ns.API.Talent
+    local info = talent and talent.GetCurrentConfigurationSpecializationInfo
+        and talent.GetCurrentConfigurationSpecializationInfo()
+    if not info or info.classFile ~= class then return end
+    local a, b, c = info.points1, info.points2, info.points3
+    if not (a and b and c) then return end
+    if (a > b and a > c) or (b > a and b > c) or (c > a and c > b) then
+        return info.treeIndex, info.name
+    end
+end
+
 function Picks:ReadContext(faction, newLevel)
     local api = ns.API
     local unit, prof, security = api.Unit, api.Profession, api.Security
@@ -47,14 +60,17 @@ function Picks:ReadContext(faction, newLevel)
             if rank and rank > 0 then ranks[skill] = rank end
         end
     end
+    local class = unit and unit.GetClassToken and unit.GetClassToken("player")
+    local tree, treeName = ReadTree(class)
     return {
         level = level, faction = faction, ranks = ranks,
-        class = unit and unit.GetClassToken and unit.GetClassToken("player"),
+        class = class, tree = tree, treeName = treeName,
     }
 end
 
 function Picks:SameContext(a, b)
-    if not a or not b or a.level ~= b.level or a.class ~= b.class or a.faction ~= b.faction then return false end
+    if not a or not b or a.level ~= b.level or a.class ~= b.class or a.faction ~= b.faction
+        or a.tree ~= b.tree then return false end
     for _, id in ipairs(skills) do
         if a.ranks[id] ~= b.ranks[id] then return false end
     end
@@ -70,11 +86,14 @@ local tiers = {
     rage = { 4,5631, 25,5633, 46,13442 },
     aid = { 1,1251, 20,2581, 50,3530, 75,3531, 100,6450, 125,6451, 150,8544, 175,8545, 200,14529, 225,14530 },
     drink = { 1,249871, 5,249872, 15,249873, 25,249874, 35,249875, 45,249876 },
-    staminaFood = { 1,6888, 5,250080, 15,3665, 45,250068 },
-    agilityFood = { 1,2680, 5,3662, 15,12209, 45,250069 },
-    strengthFood = { 5,3220, 25,250074, 45,20452 },
-    intellectFood = { 5,250077, 25,250073, 35,250076, 45,250075 },
-    spellFood = { 30,21217, 35,13931 },
+    staminaFood = { 1,6888, 5,250080, 15,3665, 25,250078, 35,17222, 45,250068 },
+    agilityFood = { 1,2680, 5,3662, 15,12209, 25,3728, 35,18045, 45,250069 },
+    strengthFood = { 1,2681, 5,3220, 15,2685, 25,250074, 35,250065, 45,20452 },
+    intellectFood = { 1,250079, 5,250077, 15,12210, 25,250073, 35,250076, 45,250075 },
+    healingFood = { 1,249865, 5,249866, 15,249867, 25,249868, 35,249869, 45,249870 },
+    attackFood = { 1,787, 5,4592, 25,8364, 35,13932, 45,13934 },
+    -- 25 级咸水海鲜炖肉 +14 法伤，30 级美味鼠尾鱼只有 +7，后者仅在展开时补充。
+    spellFood = { 5,5095, 10,21072, 25,274971, 35,13931, 45,13935 },
     spell = { 5,250932, 15,250933, 25,250934, 35,250935, 45,250936, 55,250937 },
     attack = { 5,250938, 15,250939, 25,250940, 35,250941, 45,250942, 55,250943 },
     healing = { 5,250944, 15,250945, 25,250946, 35,250947, 45,250948, 55,250949 },
@@ -105,7 +124,7 @@ local function Best(key, value)
     return nil
 end
 
--- 不从当前姿态推断专精，混合职业保留多种打法。
+-- 未确定主系时保留职业通用选择，萨满的近战补给走力量。
 local roles = {
     WARRIOR = { melee = true, strength = true, tank = true, rage = true },
     ROGUE = { melee = true, agility = true },
@@ -114,9 +133,42 @@ local roles = {
     WARLOCK = { caster = true, mana = true },
     PRIEST = { caster = true, healer = true, mana = true },
     PALADIN = { melee = true, strength = true, tank = true, healer = true, mana = true },
-    SHAMAN = { melee = true, agility = true, caster = true, healer = true, mana = true },
+    SHAMAN = { melee = true, strength = true, caster = true, healer = true, mana = true },
     DRUID = { melee = true, agility = true, tank = true, rage = true, caster = true, healer = true, mana = true },
 }
+
+-- wowf 1.60.1.71619 TraitNodeGroupDisplayInfo.OrderIndex，与 Core 的三系顺序一致。
+-- 共用消耗品的天赋复用同一项。野性兼顾猫熊，团本可手选坦克。
+local healer = { role = "heal", healer = true, mana = true }
+local warrior = { role = "arms", melee = true, strength = true, rage = true }
+local trees = {
+    WARRIOR = { warrior, warrior,
+        { role = "tank", melee = true, strength = true, tank = true, rage = true } },
+    PALADIN = { healer,
+        { role = "tank", melee = true, strength = true, tank = true, mana = true, school = 21546 },
+        { role = "ret", melee = true, strength = true, mana = true, school = 21546 } },
+    HUNTER = { roles.HUNTER, roles.HUNTER, { melee = true, agility = true, mana = true, survival = true } },
+    ROGUE = { roles.ROGUE, roles.ROGUE, roles.ROGUE },
+    PRIEST = { healer, healer, { role = "shadow", caster = true, mana = true, school = 9264 } },
+    SHAMAN = {
+        { role = "elemental", caster = true, mana = true, school = 250343 },
+        { role = "enhance", melee = true, strength = true, mana = true, school = 250343 },
+        healer },
+    MAGE = { roles.MAGE, { caster = true, mana = true, school = 6373 },
+        { caster = true, mana = true, school = 17708 } },
+    WARLOCK = { { caster = true, mana = true, school = 9264 },
+        { caster = true, mana = true, school = 9264 }, { caster = true, mana = true, school = 6373 } },
+    DRUID = { { role = "balance", caster = true, mana = true, school = 250343 },
+        { role = "cat", melee = true, agility = true, mana = true, rage = true, tank = true },
+        healer },
+}
+local schoolLevels = { [6373] = 18, [17708] = 28, [9264] = 40, [21546] = 40, [250343] = 55 }
+
+local function Job(ctx)
+    local classTrees = trees[ctx.class]
+    return classTrees and classTrees[ctx.tree] or roles[ctx.class] or {}
+end
+
 -- 11 类是通用材料包。草药、附魔为专用容器；初级采矿包和剥皮包拾取绑定。
 local function ReagentBags(ctx, group, add)
     for _, skill in ipairs(skills) do
@@ -131,9 +183,10 @@ local function ReagentBags(ctx, group, add)
 end
 local function Supplies(ctx, raid, group, add)
     local level = ctx.level or 1
-    local job = roles[ctx.class] or {}
+    local job = Job(ctx)
     local physical = job.melee or job.ranged
     local magic = job.caster or job.healer
+    local tank = job.role == "tank"
     local function best(key) return Best(key, level) end
 
     if raid and level >= 50 then
@@ -144,9 +197,11 @@ local function Supplies(ctx, raid, group, add)
         add(job.tank and 13510, job.caster and 13512, job.mana and 13511, 13513)
     end
     group(raid and "raidFood" or "xpFood")
-    add(job.strength and best("strengthFood"), job.agility and best("agilityFood"),
-        physical and level >= 45 and 13934, job.caster and best("spellFood"),
-        magic and best("intellectFood"), level >= 35 and 13928, best("staminaFood"),
+    add(tank and best("staminaFood"), tank and level >= 35 and 286152,
+        job.strength and best("strengthFood"), job.agility and best("agilityFood"),
+        physical and best("attackFood"), job.caster and best("spellFood"),
+        job.healer and best("healingFood"), magic and best("intellectFood"),
+        level >= 35 and 13928, not tank and best("staminaFood"),
         job.mana and best("drink"), level >= 55 and 267341)
 
     group("recovery")
@@ -156,11 +211,13 @@ local function Supplies(ctx, raid, group, add)
     add(physical and best("attack"), job.caster and best("spell"), job.healer and best("healing"))
 
     group("elixirs")
-    add(job.strength and best("strength"), job.agility and best("agility"),
+    add(tank and best("armor"), tank and best("fortitude"),
+        job.healer and best("restoration"), job.strength and best("strength"), job.agility and best("agility"),
         physical and level < 18 and 247755, job.melee and level >= 55 and 250350,
-        job.ranged and level >= 55 and 250328, job.caster and best("arcane"),
-        magic and best("intellect"), magic and best("spirit"), job.healer and best("restoration"), magic and best("regen"),
-        job.tank and best("armor"), best("fortitude"))
+        job.ranged and level >= 55 and 250328, job.school and level >= schoolLevels[job.school] and job.school,
+        job.caster and best("arcane"), magic and best("intellect"), magic and best("spirit"),
+        job.mana and best("regen"),
+        not tank and job.tank and best("armor"), not tank and best("fortitude"))
     if raid then
         group("protection")
         add(job.tank and best("shield"), level >= 45 and 3387, level >= 32 and level < 48 and 9036)
@@ -168,9 +225,9 @@ local function Supplies(ctx, raid, group, add)
     end
     group("enhance")
     local weapon = job.melee and ctx.class ~= "DRUID"
-    add(job.ranged and best("scope"), weapon and best("sharp"), weapon and best("blunt"),
-        job.caster and best("wizardOil"), job.healer and best("manaOil"), magic and best("magicKit"),
-        physical and best("attackKit"), job.tank and level >= 60 and 279258,
+    add(tank and level >= 60 and 279258, job.ranged and best("scope"), weapon and best("sharp"), weapon and best("blunt"),
+        job.healer and best("manaOil"), magic and best("wizardOil"), magic and best("magicKit"),
+        physical and best("attackKit"), not tank and job.tank and level >= 60 and 279258,
         (not job.tank or level < 60) and best("kit"))
     group("utility")
     add(not raid and level >= 5 and 2459, level >= 20 and 5634, level >= 32 and 9030, level >= 47 and 13462)
@@ -222,6 +279,12 @@ local effectTags = {
     [250077] = "int", [250073] = "int", [250076] = "int",
     [274273] = "hit", [274274] = "crit", [274275] = "expertise", [274276] = "haste",
 }
+-- 补齐升级档位，不扩充可复制目录或占用 DIY 容量。
+local foodTags = {
+    strengthFood = "forever.effect.str", agilityFood = "forever.effect.agi",
+    intellectFood = "forever.effect.int", staminaFood = "forever.effect.sta",
+    attackFood = "forever.tag.i13934", spellFood = "forever.effect.spell", healingFood = "tag.healing",
+}
 local colorSource = {
     xpFood = "food-level", raidFood = "food-level", elixirs = "caster",
     enhance = "armor-kits", materials = "ore-bars",
@@ -235,13 +298,14 @@ end
 -- 展开时给同名的低档药剂和食物加上等级，保留原始短签供右键加入清单。
 local rankTags = {
     staminaFood = "sta", agilityFood = "agi", strengthFood = "str", intellectFood = "int", spellFood = "spell",
+    attackFood = "ap", healingFood = "heal",
     strength = "str", agility = "agi", intellect = "int", spirit = "spi", arcane = "spell",
     restoration = "heal", regen = "regen", armor = "armor", fortitude = "fort",
 }
 local function IndexRanks(items, locale)
     local ranked, lower = {}, {
         [279258] = 18251, [250338] = 250347,
-        [13935] = 13931, [13933] = 13931,
+        [13933] = 13931,
         [14155] = 4500, [4500] = 14046, [14046] = 10050, [10050] = 4245, [4245] = 4240, [4240] = 4238,
         [254079] = 254035, [254035] = 253973, [253973] = 253667, [253667] = 253664, [253664] = 277715,
         [22251] = 22250, [22248] = 22246,
@@ -256,6 +320,8 @@ local function IndexRanks(items, locale)
             end
         end
     end
+    lower[13931], lower[21217] = 21217, 274971
+    ranked[21217] = { id = 21217, tagKey = items[21217].tagKey, tag = locale["forever.tier.spell"]:format(30) }
     -- 15 级两种耐力食物同档，推荐页仍只显示原来的代表项。
     lower[3665], lower[5527] = 5527, 250080
     if ranked[3665] and items[5527] then
@@ -322,7 +388,11 @@ local function Expand(tab, picks, ctx, seen)
             end
             -- 神圣防护和海加尔山移速属于特定场景，展开团本清单时才补进原组。
             if category.key == "defense" then Append(13460) end
-            if category.key == "food" then Append(267341) end
+            if category.key == "food" then
+                if tab.role == "tank" then Append(286152) end
+                if tab.role == "ret" then AppendSeries(13934) end
+                Append(267341)
+            end
             -- 团本推荐只收录符文布绷带，急救不足 200 时仍可展开当前能用的低档。
             if category.key == "mana" or category.key == "recovery" then
                 local aid = ctx.ranks and ctx.ranks[129] or 0
@@ -331,6 +401,7 @@ local function Expand(tab, picks, ctx, seen)
             for i = 1, originalCount do
                 for _, item in ipairs(rows[i]) do
                     local id = item.id
+                    if id == 274971 and ctx.level >= 30 then Append(21217) end
                     -- 法系团本只取猫鼬、灰熊的爆击收益，不扩展成纯力量、敏捷药剂。
                     if not (category.key == "crit" and (id == 13452 or id == 250351)) then
                         AppendSeries(picks.lower[id])
@@ -344,11 +415,15 @@ end
 
 function Picks:Build(view, ctx, locale, role, all)
     local options = RaidOptions(view, ctx)
-    local raid = options and ns.AuctionHelperRaidPicks:Build(ctx, role or options[1], locale)
+    local job = options and Job(ctx)
+    local raid = options and ns.AuctionHelperRaidPicks:Build(ctx, role or job.role or options[1], locale, job)
     if raid and not all then return raid end
     if not self.items then
         -- 燧石和火绒仅用于动态营地清单，不占用可复制的内置清单容量。
-        self.items, self.colors = { [4471] = { id = 4471, tagKey = "forever.tag.i4471" } }, {}
+        self.items, self.colors = {
+            [4471] = { id = 4471, tagKey = "forever.tag.i4471" },
+            [286152] = { id = 286152, tagKey = "forever.tag.i3389" },
+        }, {}
         for _, category in ipairs(catalog.data) do
             self.colors[category.key] = category.bgColor
             for _, row in ipairs(category.rows) do
@@ -356,6 +431,13 @@ function Picks:Build(view, ctx, locale, role, all)
                     local effect = effectTags[item.id]
                     self.items[item.id] = effect and { id = item.id, tagKey = "forever.effect." .. effect } or item
                 end
+            end
+        end
+        for key, tagKey in pairs(foodTags) do
+            local series = tiers[key]
+            for i = 2, #series, 2 do
+                local id = series[i]
+                if not self.items[id] then self.items[id] = { id = id, tagKey = tagKey } end
             end
         end
     end
@@ -415,6 +497,17 @@ function Header:ReadPlayer(faction, newLevel)
     self.context = nextContext
     if self.db and not self.db.foreverView and self.view ~= "custom" then self.view = self:DefaultView() end
     return true
+end
+
+function Header:RefreshTalent(event, configID)
+    local ctx, talent = self.context, ns.API.Talent
+    if not ctx or not talent then return false end
+    if event == "TRAIT_CONFIG_UPDATED" and talent.IsAppliedTraitConfigUpdate
+        and not talent.IsAppliedTraitConfigUpdate(configID) then return false end
+    local tree, name = ReadTree(ctx.class)
+    if ctx.tree == tree then return false end
+    ctx.tree, ctx.treeName = tree, name
+    return not self.trading and (self.view == "level" or self.view == "raid")
 end
 
 function Header:DefaultView()
@@ -491,16 +584,17 @@ function Header:Resolve(profile, lists, changed)
     local role
     if chooseRole then
         local saved = type(db.foreverRaidRoles) == "table" and db.foreverRaidRoles[ctx.class]
-        role = options[1]
-        if self.roleClass ~= ctx.class then
-            self.roleClass, self.roleItems = ctx.class, {}
+        local auto = Job(ctx).role or options[1]
+        if self.roleClass ~= ctx.class or self.autoRole ~= auto then
+            self.roleClass, self.autoRole, self.roleItems = ctx.class, auto, {}
             for i, key in ipairs(options) do
                 self.roleItems[i] = { text = L["forever.role." .. key], value = key }
             end
+            self.roleItems[#options + 1] = { text = L["forever.role.auto"]:format(L["forever.role." .. auto]), value = "auto" }
             self.role:RefreshOptions()
         end
         for _, key in ipairs(options) do if key == saved then role = saved end end
-        self.role:SetValue(role, true)
+        self.role:SetValue(role or "auto", true)
     end
     local tab = Picks:Build(self.view, ctx, L, role, self.all)
     if self.view == "materials" then
@@ -515,7 +609,10 @@ function Header:Resolve(profile, lists, changed)
         self.hint:SetText(L["forever.view.unknown"])
     else
         local class = ctx.class and roles[ctx.class] and L["forever.class." .. ctx.class] or ""
-        local player = L[(chooseRole or self.all) and "forever.view.shortPlayer" or "forever.view.player"]:format(ctx.level, class)
+        local tree = not chooseRole and ctx.treeName
+        local player = L[(chooseRole or self.all or tree) and "forever.view.shortPlayer" or "forever.view.player"]
+            :format(ctx.level, tree and self.all and tree or class)
+        if tree and not self.all then player = player .. " · " .. tree end
         if self.all and not chooseRole then player = player .. " · " .. L["forever.view.catalog"] end
         self.hint:SetText(player)
     end
@@ -582,8 +679,12 @@ function Picks:CreateHeader(frame, config, rebuild, text, locale, width, inset, 
         onChange = function(_, value)
             local class, db = self.roleClass, self.db
             if not class or not db or self.trading or self.view ~= "raid" then return end
-            if type(db.foreverRaidRoles) ~= "table" then db.foreverRaidRoles = {} end
-            db.foreverRaidRoles[class] = value
+            if value == "auto" then
+                if type(db.foreverRaidRoles) == "table" then db.foreverRaidRoles[class] = nil end
+            else
+                if type(db.foreverRaidRoles) ~= "table" then db.foreverRaidRoles = {} end
+                db.foreverRaidRoles[class] = value
+            end
             self.rebuild(1)
         end,
     }))

@@ -866,11 +866,14 @@ local function BuildProperties(panel)
         if not page then
             page = GUI:CreateFrame(props, { allPoints = true })
             self.preparePage = page
+            self.prepareEntry = Label(page, "", 14, 152, "color.text.secondary", "font.size.sm")
+            self.prepareEntry:SetWidth(282)
+            self.prepareEntry:SetWordWrap(true)
             self.prepareChecks = {}
-            for i, field in ipairs({"enabled", "heavy", "aoe", "share", "move", "adds"}) do
+            for i, field in ipairs({"heavy", "aoe", "share", "move", "adds"}) do
                 local key = field
-                self.prepareChecks[key] = Check(page, "prepareLabel." .. key, 14,
-                    i == 1 and 148 or 160 + (i - 1) * 31, 282, function(on) SetPrepare(key, on) end)
+                self.prepareChecks[key] = Check(page, "prepareLabel." .. key, 14, 191 + (i - 1) * 31, 282,
+                    function(on) SetPrepare(key, on) end)
             end
             self.prepareTiming = Place(GUI.Form:CreateDropdown(page, { width = 282, height = 28,
                 options = { { text = T("prepareNormal"), value = "normal" },
@@ -878,12 +881,15 @@ local function BuildProperties(panel)
                 set = function(value) SetPrepare("timing", value) end }), page, 14, 350)
         end
         local options = settings:Read(true).prepare or {}
+        local disabled = options.enabled == false
+        self.prepareEntry:SetText(T(disabled and "prepareEntryOff" or "prepareEntry"))
+        GUI:SetTextColorKey(self.prepareEntry, disabled and "color.state.warning" or "color.text.secondary")
         for key, check in pairs(self.prepareChecks) do
-            check:SetValue(key == "enabled" and options.enabled == true or key ~= "enabled" and options[key] ~= false, true)
-            check:SetDisabled(key ~= "enabled" and not options.enabled)
+            check:SetValue(options[key] ~= false, true)
+            check:SetDisabled(disabled)
         end
         self.prepareTiming:SetValue(options.timing or "normal", true)
-        self.prepareTiming:SetDisabled(not options.enabled)
+        self.prepareTiming:SetDisabled(disabled)
     end
     local function ShowPage(page)
         CloseEditorPopups(panel)

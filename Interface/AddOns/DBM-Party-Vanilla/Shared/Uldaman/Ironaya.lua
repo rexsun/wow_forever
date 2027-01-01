@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(469, "DBM-Party-Vanilla", DBM:IsPostCata() and 13 or 18, 239)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -29,10 +29,10 @@ else
 
 	local knockAway = DBM:GetSpellName(110762)
 	local warnKnockAway, timerKnockAwayCD
-	local warningArcingSmash			= mod:NewSpellAnnounce(8374, 2)
-	local warningWarStomp				= mod:NewSpellAnnounce(11876, 2)
+	local warningArcingSmash			= mod:Warning({type = "spell", spellId = 8374, color = 1, legacyOption = "announce8374spell"})
+	local warningWarStomp				= mod:Warning({type = "spell", spellId = 11876, color = 1, legacyOption = "announce11876spell"})
 	if knockAway then--Not classic, only initialize these warnings/timers on retail
-		warnKnockAway					= mod:NewSpellAnnounce(110762, 2)
+		warnKnockAway					= mod:Warning({type = "spell", spellId = 110762, color = 1, legacyOption = "announce110762spell"})
 	end
 
 	local timerArcingSmashCD			= mod:NewAITimer(180, 8374, nil, "Tank", nil, 5, nil, DBM_COMMON_L.TANK_ICON)

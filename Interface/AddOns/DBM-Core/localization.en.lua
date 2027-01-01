@@ -1,10 +1,16 @@
 ---@class DBMLocale
 local L = {}
-L.DEBUG_LOG_BINARY = "Binary capture font"
-L.DEBUG_LOG_TEXT = "Human-readable font"
-L.DEBUG_LOG_FONT_ERROR = "The binary debug font could not be loaded. Restored the human-readable font."
 L.DEBUG_LOG_AUTO_CAPTURE = "Automatic screenshots"
-L.DEBUG_LOG_CAPTURE = "Capture"
+L.DEBUG_LOG_HC_YES = "HC Yes"
+L.DEBUG_LOG_HC_NO = "HC No"
+L.DEBUG_LOG_FALLBACK = "Fallback"
+L.DEBUG_LOG_NO_OUTPUT = "no output"
+L.DEBUG_LOG_PENDING = "pending"
+L.DEBUG_LOG_NO_LIBRARY = "The debug log window needs LibExfiltrator, which is not installed."
+L.DEBUG_LOG_EXPORTED = "Debug log saved as %d screenshot(s)."
+L.DEBUG_LOG_EXPORT_FAILED = "Debug log screenshots failed: %s"
+L.DEBUG_LOG_LINE_CUT = " [cut off: too long to export]"
+L.DEBUG_LOG_HEADER = "DBM debug log: %s, %s (DBM %s, WoW %s)"
 L.DEBUG_LOG_CLEAR_ALL = "Clear All"
 L.DEBUG_LOG_CLEAR_PULL = "Clear Pull"
 L.DEBUG_LOG_CLEAR_SEGMENT = "Clear Segment"
@@ -17,13 +23,6 @@ L.DEBUG_LOG_LEVEL = "Log filter: Level %d"
 L.DEBUG_LOG_OPEN_AUTO = "On Open: Auto"
 L.DEBUG_LOG_OPEN_PULL = "On Open: Most recent pull"
 L.DEBUG_LOG_OPEN_ANY = "On Open: Most recent segment"
-L.DEBUG_LOG_CAPTURE_INTERRUPTED = "Automatic debug screenshots interrupted. Check the screenshots and debug log."
-L.DEBUG_LOG_CAPTURE_FAILED = "Automatic debug screenshots failed or timed out. The captured log remains open for manual review."
-L.DEBUG_LOG_CAPTURE_FORMAT_ERROR = "Automatic debug screenshots stopped: PNG screenshot format is unavailable or changed. The captured log remains open."
-L.DEBUG_LOG_CAPTURE_RESTORE_ERROR = "Could not restore the previous screenshot format. Check your screenshotFormat setting."
-L.DEBUG_LOG_CAPTURE_QUALITY_ERROR = "Could not set screenshot quality to 10. PNG capture will continue."
-L.DEBUG_LOG_CAPTURE_QUALITY_RESTORE_ERROR = "Could not restore the previous screenshot quality. Check your screenshotQuality setting."
-L.DEBUG_LOG_CAPTURE_MOVE_CURSOR = "Automatic screenshots start in 4 seconds. Move your cursor away from the debug log."
 L.AURA_FONT_RESET = "Invalid aura text font settings were detected and reset to defaults."
 
 DBM_CORE_L = L
@@ -43,7 +42,7 @@ end
 
 L.HOW_TO_USE_MOD						= "Welcome to " .. L.DBM .. ". Type /dbm help for a list of supported commands. To access options type /dbm in your chat to begin configuration. Load specific zones manually to configure any boss specific settings to your liking as well. " .. L.DBM .. " will setup defaults for your spec, but you may want to fine tune these."
 L.SILENT_REMINDER						= "Reminder: " .. L.DBM .. " is still in silent mode."
-L.LOGS_NEEDED							= "Logs captured with DBM's built-in log capture tool are needed for this boss. |Haddon:DBM:logsneeded|h|cff3588ff[Learn how to help]|r|h"
+L.LOGS_NEEDED							= "This module is still a work in progress. Logs from this fight would help us improve it. You can optionally contribute logs by following these instructions: |Haddon:DBM:logsneeded|h|cff3588ff[Learn how to help]|r|h"
 L.NEWS_UPDATE							= "|h|c11ff1111News|r|h: DBM has been updated with ability rename feature. Just do /dbm and go to mods category (raids, dungeons, etc) and navigate to the mod you want to rename abilities for."
 L.NEWS_UPDATE_REPEAT					= "|h|c11ff1111News|r|h: DBM has been updated with changes to mod structure so classic and mainline can now use unified (same) modules. This means that Vanilla (including SoD), TBC, Wrath, and Cata raid modules now need to be downloaded separately using same packages as retail. You are currently in a raid that has a missing module. This message will keep showing (and you'll have no functional alerts for this zone) until you've installed missing raid module."
 
@@ -364,7 +363,7 @@ L.SLASHCMD_HELP2						= {
 	"Available slash commands:",
 	"-----------------",
 	"/dbm version: Performs a boss mod version check (alias: ver).",
-	"/dbm version2: Performs a boss mod version check that also whispers out of date users (alias: ver2).",
+	version2 = "/dbm version2: Performs a boss mod version check that also whispers out of date users (alias: ver2).",
 	"/range <number> or /distance <number>: Shows range frame. /rrange or /rdistance to reverse colors.",
 	"/dbm arrow: Shows the " .. L.DBM .. " arrow, see '/dbm arrow help' for details.",
 	"/dbm hud: Shows the " .. L.DBM .. " hud, see '/dbm hud' for details.",
@@ -576,6 +575,145 @@ L.AUTO_SPEC_WARN_OPTIONS = {
 	addscount							= "Show special announce (with count) to switch targets for incoming adds",
 	addscustom							= "Show special announce for incoming adds",
 	targetchange						= "Show special announce for priority target changes"
+}
+
+L.AUTO_WARNING_TEXTS = {
+	spell								= "%s",
+	spellsource							= ">%%s< cast %s",
+	begin								= "%s begins",
+	begincount							= "%s begins (%%s)",
+	count								= "%s (%%s)",
+	cast								= "Casting %s: %.1f sec",
+	stopcast							= "%s - stop casting",
+	ends								= "%s ended",
+	endtarget							= "%s ended: >%%s<",
+	fades								= "%s faded",
+	fadesoon							= "%s fading soon",
+	soon								= "%s soon",
+	sooncount							= "%s (%%s) soon",
+	prewarn								= "%s in %s",
+	countdown							= "%s in %%ds",
+	incoming							= "%s incoming debuff",
+	incomingcount						= "%s incoming debuff (%%s)",
+	bait								= "%s soon - bait now",
+	target								= "%s on >%%s<",
+	targetsource						= ">%%s< cast %s on >%%s<",
+	targetcount							= "%s (%%s) on >%%s<",
+	blizztarget							= "%s (%%s) on %%s",
+	blizzyou							= "%s (%%s) on you",
+	you									= "%s on YOU",
+	youcount							= "%s (%%s) on you",
+	youpos								= "%s (Position: %%s) on you",
+	youposcount							= "%s (%%s) (Position: %%s) on you",
+	link								= "%s linked with >%%s<",
+	stack								= "%s on >%%s< (%%d)",
+	stackyou							= "%%d stacks of %s on you",
+	dispel								= "%s on >%%s< - dispel now",
+	interrupt							= "%s - interrupt >%%s<!",
+	interruptcount						= "%s - interrupt >%%s<! (%%s)",
+	defensive							= "%s - defensive",
+	taunt								= "%s on >%%s< - taunt now",
+	close								= "%s on >%%s< near you",
+	move								= "%s - move away",
+	keepmove							= "%s - keep moving",
+	stopmove							= "%s - stop moving",
+	dodge								= "%s - dodge attack",
+	dodgecount							= "%s (%%s) - dodge attack",
+	dodgeloc							= "%s - dodge from %%s",
+	moveaway							= "%s - move away from others",
+	moveawaycount						= "%s (%%s) - move away from others",
+	moveawaytarget						= "%s - move away from %%s",
+	moveto								= "%s - move to >%%s<",
+	soak								= "%s - soak it",
+	soakcount							= "%s - soak (%%s)",
+	soakpos								= "%s (Soak Position: %%s)",
+	jump								= "%s - jump",
+	run									= "%s - run away",
+	runcount							= "%s - run away (%%s)",
+	lookaway							= "%s on %%s - look away",
+	reflect								= "%s on >%%s< - stop attacking",
+	switch								= "%s - switch targets",
+	switchcount							= "%s - switch targets (%%s)",
+	switchcustom						= "%s - switch targets (%%s)",
+	gtfo								= "%%s damage - move away",
+	adds								= "Incoming Adds - switch targets",
+	addsleft							= "%s remaining: %%d",
+	addscount							= "Incoming Adds - switch targets (%%s)",
+	addscustom							= "Incoming Adds - %%s",
+	targetchange						= "Target Change - switch to %%s",
+	stage								= "Stage %s",
+	prestage							= "Stage %s soon",
+	stagechange							= "%s"
+}
+
+L.AUTO_WARNING_OPTIONS = {
+	spell								= "Show warning for $spell:%s",
+	spellsource							= "Show warning when $spell:%s is cast (with source)",
+	begin								= "Show warning when $spell:%s begins",
+	begincount							= "Show warning when $spell:%s begins (with count)",
+	count								= "Show warning (with count) for $spell:%s",
+	cast								= "Show warning when $spell:%s begins casting",
+	stopcast							= "Show warning to stop casting for $spell:%s",
+	ends								= "Show warning when $spell:%s has ended",
+	endtarget							= "Show warning when $spell:%s has ended (with target)",
+	fades								= "Show warning when $spell:%s has faded",
+	fadesoon							= "Show warning when $spell:%s is fading soon",
+	soon								= "Show pre-warning for $spell:%s",
+	sooncount							= "Show pre-warning (with count) for $spell:%s",
+	prewarn								= "Show pre-warning %s seconds before $spell:%s",
+	countdown							= "Show a countdown warning for $spell:%s",
+	incoming							= "Show warning for incoming $spell:%s debuffs",
+	incomingcount						= "Show warning for incoming $spell:%s debuffs (with count)",
+	bait								= "Show pre-warning (to bait) for $spell:%s",
+	target								= "Show warning when someone is affected by $spell:%s",
+	targetNF							= "Show warning for $spell:%s targets (ignores global target filter)",
+	targetsource						= "Show warning for $spell:%s targets (with source)",
+	targetcount							= "Show warning (with count) when someone is affected by $spell:%s",
+	blizztarget							= "Show warning (with count) when someone is affected by $spell:%s",
+	blizzyou							= "Show warning (with count) when you are affected by $spell:%s",
+	you									= "Show warning when you are affected by $spell:%s",
+	youcount							= "Show warning (with count) when you are affected by $spell:%s",
+	youpos								= "Show warning (with position) when you are affected by $spell:%s",
+	youposcount							= "Show warning (with position and count) when you are affected by $spell:%s",
+	link								= "Show warning when you are linked to another player by $spell:%s",
+	stack								= "Show warning for $spell:%s stacks",
+	stackyou							= "Show warning when you are affected by >=%d stacks of $spell:%s",
+	dispel								= "Show warning to dispel $spell:%s",
+	interrupt							= "Show warning to interrupt $spell:%s",
+	interruptcount						= "Show warning (with count) to interrupt $spell:%s",
+	defensive							= "Show warning to use defensive abilities for $spell:%s",
+	taunt								= "Show warning (when in tank spec) to taunt when other tank affected by $spell:%s",
+	close								= "Show warning when someone close to you is affected by $spell:%s",
+	move								= "Show warning to move out from $spell:%s",
+	keepmove							= "Show warning to keep moving for $spell:%s",
+	stopmove							= "Show warning to stop moving for $spell:%s",
+	dodge								= "Show warning to dodge $spell:%s",
+	dodgecount							= "Show warning (with count) to dodge $spell:%s",
+	dodgeloc							= "Show warning (with location) to dodge $spell:%s",
+	moveaway							= "Show warning to move away from others for $spell:%s",
+	moveawaycount						= "Show warning (with count) to move away from others for $spell:%s",
+	moveawaytarget						= "Show warning (with target) to move away from others for $spell:%s",
+	moveto								= "Show warning to move to someone or some place for $spell:%s",
+	soak								= "Show warning to soak for $spell:%s",
+	soakcount							= "Show warning (with count) to soak for $spell:%s",
+	soakpos								= "Show warning (with position) to help soak others affected by $spell:%s",
+	jump								= "Show warning to jump for $spell:%s",
+	run									= "Show warning to run away from $spell:%s",
+	runcount							= "Show warning (with count) to run away from $spell:%s",
+	lookaway							= "Show warning to look away for $spell:%s",
+	reflect								= "Show warning to stop attacking $spell:%s",
+	switch								= "Show warning to switch targets for $spell:%s",
+	switchcount							= "Show warning (with count) to switch targets for $spell:%s",
+	switchcustom						= "Show warning (with info) to switch targets for $spell:%s",
+	gtfo								= "Show warning to move out of bad stuff on ground",
+	adds								= "Show warning to switch targets for incoming adds",
+	addsleft							= "Show warning for the number of $spell:%s remaining",
+	addscount							= "Show warning (with count) to switch targets for incoming adds",
+	addscustom							= "Show warning for incoming adds",
+	targetchange						= "Show warning for priority target changes",
+	stage								= "Show warning for Stage %s",
+	prestage							= "Show a pre-warning for Stage %s",
+	stagechange							= "Show warning for stage changes"
 }
 
 -- Auto-generated Timer Localizations
@@ -907,7 +1045,7 @@ L.KEYSTONE_NAMES = {
 L.MN_TIMELINE_HEADER	= "Do you want to use the Blizzard Timeline or DBM Bars?"
 L.MN_BLIZZARD_TIMELINE	= "Blizzard Timeline"
 L.MN_DBM_TIMELINE		= "DBM Bars"
-L.MN_WARNIGS_HEADER		= "Do you want to use Blizzard Encounter Warnings, or DBM Encounter Warnings?"
+L.MN_WARNINGS_HEADER	= "Do you want to use Blizzard Encounter Warnings, or DBM Encounter Warnings?"
 L.MN_BLIZZARD_WARNINGS	= "Blizzard Warnings"
 L.MN_DBM_WARNINGS		= "DBM Warnings"
 L.MN_TEXT_TIMERS_HEADER	= "Do you want to use timer text?\n(Uses DBM bar data, even if not shown)"

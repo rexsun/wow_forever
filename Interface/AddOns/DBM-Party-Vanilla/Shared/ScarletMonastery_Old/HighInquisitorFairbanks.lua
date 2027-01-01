@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("Fairbanks", "DBM-Party-Vanilla", DBM:IsPostCata() and 17 or 12)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,7 +21,7 @@ else
 		"SPELL_AURA_APPLIED 8282"
 	)
 
-	local warningCurseofBlood			= mod:NewTargetNoFilterAnnounce(8282, 2, nil, "RemoveCurse")
+	local warningCurseofBlood			= mod:Warning({type = "target", spellId = 8282, color = 1, optionDefault = "RemoveCurse", noFilter = true, legacyOption = "announce8282target"})
 
 	function mod:SPELL_AURA_APPLIED(args)
 		if args:IsSpell(8282) then

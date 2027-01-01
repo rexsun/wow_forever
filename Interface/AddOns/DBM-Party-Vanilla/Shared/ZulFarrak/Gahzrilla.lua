@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(483, "DBM-Party-Vanilla", DBM:IsPostCata() and 15 or 20, 241)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -24,8 +24,8 @@ else
 	)
 
 	--TODO, no indication she actually has a heal, only lightning bolt and throns
-	local warningFreezeSolid			= mod:NewTargetNoFilterAnnounce(11836, 2)
-	local warningSlam					= mod:NewSpellAnnounce(11902, 2)
+	local warningFreezeSolid			= mod:Warning({type = "target", spellId = 11836, color = 1, noFilter = true, legacyOption = "announce11836target"})
+	local warningSlam					= mod:Warning({type = "spell", spellId = 11902, color = 1, legacyOption = "announce11902spell"})
 
 	local timerFreezeSolidCD			= mod:NewAITimer(180, 11836, nil, nil, nil, 3, nil, DBM_COMMON_L.MAGIC_ICON)
 	local timerSlamCD					= mod:NewAITimer(180, 11902, nil, nil, nil, 2)

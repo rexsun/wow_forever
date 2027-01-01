@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(455, "DBM-Party-Vanilla", DBM:IsPostCata() and 10 or 16, 236)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,8 +21,8 @@ else
 		"SPELL_CAST_SUCCESS 17307 5568"
 	)
 
-	local warningKnockout			= mod:NewSpellAnnounce(17307, 2)
-	local warningTrample			= mod:NewSpellAnnounce(5568, 2)
+	local warningKnockout			= mod:Warning({type = "spell", spellId = 17307, color = 1, legacyOption = "announce17307spell"})
+	local warningTrample			= mod:Warning({type = "spell", spellId = 5568, color = 1, legacyOption = "announce5568spell"})
 
 	local timerKnockoutCD			= mod:NewAITimer(180, 17307, nil, nil, nil, 5, nil, DBM_COMMON_L.TANK_ICON)
 	local timerTrampleCD			= mod:NewAITimer(180, 5568, nil, nil, nil, 2)

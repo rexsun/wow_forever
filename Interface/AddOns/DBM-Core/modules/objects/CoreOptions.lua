@@ -298,6 +298,7 @@ DBM.DefaultOptions = {
 	GUIWidth = 1000,
 	GUIHeight = 700,
 	GUIResizeMigrated_1000x700 = false,
+	ShowModOptionsInline = false,
 	GroupOptionsExcludeIcon = false,
 --	GroupOptionsExcludePA = false,
 	AutoExpandSpellGroups2 = true,
@@ -458,13 +459,13 @@ DBM.DefaultOptions = {
 	HideMovieOnlyAfterSeen = true,
 	LastRevision = 0,
 	DebugMode = false,
-	DebugLogBinaryFont = false,
 	DebugLogAutoScreenshot = false,
 	DebugLogMaxSegments = 10,
 	DebugLogOpenMode = "auto",
 	DebugLevel = 1,
 	LogFilterLevel2 = private.isForever and 3 or 1,
 	DebugSound = true,
+	DebugKeepVarianceTimers = true,
 	AutoSetRole = playerClass ~= "DRUID",
 	RoleSpecAlert = true,
 	CheckGear = true,
@@ -516,6 +517,7 @@ DBM.DefaultOptions = {
 	PrivateAurasPlayerShowAuraGlow = false,
 	PrivateAurasShowCooldownSwipe = true,
 	PrivateAurasBossOrRoleAurasOnly = false,
+	PrivateAurasHideOnPartyFrames = false,
 	PrivateAurasPlayerAnchor = "CENTER",--NYI
 	PrivateAurasPlayerRelativeTo = "CENTER",--NYI
 	PrivateAurasPlayerXOffset = 185,--Partial (drag and drop only, no UI slider/editbox)
@@ -815,6 +817,7 @@ function DBM:LoadModOptions(modId, inCombat, first)
 			savedOptions[id][profileNum] = defaultOptions
 		else
 			savedOptions[id][profileNum] = savedOptions[id][profileNum] or mod.Options
+			if mod.warnings then mod:MigrateWarningOptions(savedOptions[id][profileNum]) end
 			--check new option
 			for option, optionValue in pairs(mod.DefaultOptions) do
 				if savedOptions[id][profileNum][option] == nil then
@@ -1042,6 +1045,7 @@ function DBM:CopyAllModOption(modId, sourceName, sourceProfile)
 		_G[savedVarsName][targetName][id][targetProfile] = CopyTable(_G[savedVarsName][sourceName][id][sourceProfile])
 		--check new option
 		local mod = self:GetModByName(id)
+		if mod.warnings then mod:MigrateWarningOptions(_G[savedVarsName][targetName][id][targetProfile], true) end
 		for option, optionValue in pairs(mod.Options) do
 			if _G[savedVarsName][targetName][id][targetProfile][option] == nil then
 				_G[savedVarsName][targetName][id][targetProfile][option] = optionValue
@@ -1097,13 +1101,18 @@ function DBM:CopyAllModTypeOption(modId, sourceName, sourceProfile, Type)
 		if not _G[savedVarsName][targetName][id] then _G[savedVarsName][targetName][id] = {} end
 		if not _G[savedVarsName][targetName][id][targetProfile] then _G[savedVarsName][targetName][id][targetProfile] = {} end
 		-- copy table
-		for option, optionValue in pairs(_G[savedVarsName][sourceName][id][sourceProfile]) do
+		local mod = self:GetModByName(id)
+		local source = _G[savedVarsName][sourceName][id][sourceProfile]
+		if mod.warnings then
+			source = CopyTable(source)
+			mod:MigrateWarningOptions(source)
+		end
+		for option, optionValue in pairs(source) do
 			if option:find(Type) then
 				_G[savedVarsName][targetName][id][targetProfile][option] = optionValue
 			end
 		end
 		-- apply to options table
-		local mod = self:GetModByName(id)
 		mod["Options"] = {}
 		mod["Options"] = _G[savedVarsName][targetName][id][targetProfile]
 	end

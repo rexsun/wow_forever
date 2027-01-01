@@ -116,6 +116,26 @@ function API.HasSpellTarget(unit)
     return Read(_G.UnitShouldDisplaySpellTargetName, unit) == true
 end
 
+-- 现场复核需要区分明确不显示、不可读取和接口缺失。
+function API.CastTargetFlag(unit)
+    local value = Read(_G.UnitShouldDisplaySpellTargetName, unit)
+    if type(value) == "boolean" then return value end
+end
+
+-- 仅取公开返回的有无。受限、接口缺失和调用失败都不能当成无目标。
+function API.CastTargetPresent(unit)
+    if type(_G.UnitSpellTargetName) ~= "function" then return end
+    local ok, value = pcall(_G.UnitSpellTargetName, unit)
+    if not ok or secret and secret(value) then return end
+    if value == nil then return false end
+    if type(value) == "string" then return value ~= "" end
+end
+
+function API.CastPower(unit)
+    local api = YUI.API and YUI.API.Unit
+    return Number(Read(api and api.GetPowerType, unit))
+end
+
 -- 名字可能只允许显示。只交给本次调用的原生文字控件，不缓存、拼接或写入反馈。
 function API.SpellTargetName(unit)
     if _G.UnitShouldDisplaySpellTargetName and not API.HasSpellTarget(unit) then return end
@@ -187,6 +207,12 @@ end
 
 function API.HostileBoss(unit)
     return API.Level(unit) == -1 and API.Hostile(unit)
+end
+
+-- 新增姓名板可能尚未就绪，只有明确存活的敌方精英才能充当匿名化身。
+function API.LiveSkullElite(unit)
+    return API.HostileBoss(unit) and Read(_G.UnitClassification, unit) == "elite"
+        and Read(_G.UnitIsDead, unit) == false
 end
 
 -- 只在新敌对姓名板上调用。受限、不可用和明确脱战必须区分。
@@ -364,7 +390,8 @@ function API.Cast(unit, channel, observe, row)
         type(name) == "string" and name or nil,
         starts and ends and ends > starts and (ends - starts) / 1000 or nil,
         true, info.nameRaw, -- 原始名称仅供本次原生绘制，不参与身份匹配。
-        Public(info.notInterruptibleKnown) == true and Public(info.notInterruptible) == false
+        Public(info.notInterruptibleKnown) == true and Public(info.notInterruptible) == false,
+        Public(info.notInterruptibleKnown) == true and type(Public(info.notInterruptible)) == "boolean"
 end
 
 -- 原生按钮在自身安全上下文中按驱散类型着色，插件不查询纹理或光环身份。

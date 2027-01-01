@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("DarkmasterGandling", "DBM-Party-Vanilla", DBM:IsPostCata() and 16 or 13)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,7 +21,7 @@ else
 		"SPELL_CAST_SUCCESS 17950"
 	)
 
-	local warningShadowPortal		= mod:NewSpellAnnounce(17950, 2) -- Target seems unreliable
+	local warningShadowPortal		= mod:Warning({type = "spell", spellId = 17950, color = 1, legacyOption = "announce17950spell"}) -- Target seems unreliable
 
 	function mod:SPELL_CAST_SUCCESS(args)
 		if args:IsSpell(17950) then

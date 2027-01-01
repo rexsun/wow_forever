@@ -320,7 +320,10 @@ local function Draw(s, changed, verify)
     -- 先备好替代内容，接管状态切换后再同步实际可见性。
     if before ~= native:IsReplaced() then
         BG.complete = Paint(s)
-        if not BG.complete then Release() end
+    end
+    -- 内容就绪不代表框体已经显示。仅开门倒计时内允许临时同时收起两栏。
+    if native:IsReplaced() and (not BG.complete or (s.phase ~= "ready" and not HUD.BattlegroundView:IsInfoShown(s))) then
+        Release()
     end
 end
 
@@ -432,20 +435,16 @@ local function Flush(s, score, points)
     s.scoreAt, s.pointsAt = nil, nil
 end
 
-local function ClearGate(s)
-    s.startAt, s.gateCheck, s.gateTotal, s.gatePending = nil, nil, nil, nil
+local function ClearGate(s, pending)
+    s.startAt, s.gateCheck, s.gateTotal, s.gatePending = nil, nil, nil, pending
+    Set(s, "preparing", false)
     M:Timer(s, "start")
-end
-
-local function SetPreparing(s, preparing)
-    Set(s, "preparing", preparing == true)
 end
 
 local function ConfirmGate(s)
     ClearGate(s)
     if s.phase == "battle" then return end
-    local phase, _, preparing = API:Phase()
-    SetPreparing(s, preparing)
+    local phase = API:Phase()
     if phase == nil and s.activeEvent then return end
     if phase ~= "battle" then s.activeEvent, s.gatePending = nil, true end
     Set(s, "phase", phase == "battle" and "battle" or "ready")
@@ -474,11 +473,14 @@ local function Advance(s, now)
     return true
 end
 
--- 开门通知可能先于阶段切换。准备时已隐藏零比分，也要等开战阶段真正就绪。
+-- 开门通知可能先于阶段切换。等待确认期间保留原生栏，补查耗尽后只等事件。
 local function PendingCheck(s, native)
     if s.phase == "ready" then
         if s.gatePending then return "gate" end
-        if not s.preparing then return "entry" end
+        if not s.preparing then
+            if not s.waitingForStart then return "entry" end
+            return
+        end
     elseif s.phase ~= "battle" then
         return
     end
@@ -543,7 +545,6 @@ end
 
 local function Battle(s)
     ClearGate(s)
-    SetPreparing(s, false)
     Set(s, "phase", "battle")
 end
 
@@ -579,7 +580,9 @@ local function Finish(map, force)
 end
 
 -- 入场信息可能分帧就绪，复用现有任务，失败三次后仅等正常事件。
-local function RetryEntry()
+local function RetryEntry(conflictingWinner)
+    -- 胜方仍可能属于上一场，但已读到开战阶段，不能在补查后沿用旧倒计时。
+    if conflictingWinner and BG.state and BG.state.phase == "ready" then ClearGate(BG.state, true) end
     if not BG.entryAttempt then
         -- 场内短暂丢失地图时先让位，保留本场的绝对截止时间。重新确认身份前不接收局内快照。
         Disarm()
@@ -610,7 +613,7 @@ local function Context(force)
     local phase, conflictingWinner, preparing
     if map and map ~= BG.ended then
         phase, conflictingWinner, preparing = API:Phase()
-        if conflictingWinner then return RetryEntry() end
+        if conflictingWinner then return RetryEntry(conflictingWinner) end
     end
     if BG.entryAttempt then
         Disarm()
@@ -632,7 +635,9 @@ local function Context(force)
             Battle(s)
         elseif phase or not s.activeEvent then
             s.activeEvent = nil
-            SetPreparing(s, preparing or s.startAt ~= nil)
+            -- 阶段本身没有截止时间。只有 Gate 收到有效倒计时才允许临时隐藏零比分。
+            s.waitingForStart = preparing
+            if s.phase == "battle" then s.gatePending = true end
             Set(s, "phase", "ready")
         end
         -- 地图恢复时可能已经错过原定的控件补查。本次完整读取可抵一次，不能再提交过期任务。
@@ -664,11 +669,11 @@ local function Context(force)
 end
 
 local function Gate(s, remaining, total)
-    if not remaining or s.phase == "battle" then return end
+    if not remaining or s.phase == "battle" or s.gatePending then return end
     if remaining == 0 then return ConfirmGate(s) end
-    s.activeEvent, s.gatePending = nil, nil
+    s.activeEvent = nil
     Set(s, "phase", "ready")
-    SetPreparing(s, true)
+    Set(s, "preparing", true)
     local ends = s.now + remaining
     if not s.startAt or abs(s.startAt - ends) > 1 then s.startAt = ends end
     -- 同一事件的原生监听可能后执行。合并短时间内的通知，不按读秒频率查询原生栏。
@@ -724,7 +729,15 @@ function Handle(event, a, b, c)
         end
         return Finish(s.map)
     end
-    if BG.entryAttempt then return end
+    if BG.entryAttempt then
+        -- 身份待核实时不接管新数据，但必须让已到达的开门信号终止旧的隐藏。
+        if s.phase == "ready" and (event == "PVP_MATCH_ACTIVE"
+            or (event == "STOP_TIMER_OF_TYPE" and API:Gate(a, 0) == 0)
+            or (event == "START_TIMER" and API:Gate(a, b, c) == 0)) then
+            ClearGate(s, true)
+        end
+        return
+    end
     if event == "UPDATE_UI_WIDGET" or event == "UPDATE_ALL_UI_WIDGETS" or event == "AREA_POIS_UPDATED" then
         local change
         if event == "UPDATE_UI_WIDGET" then
@@ -750,6 +763,15 @@ function Handle(event, a, b, c)
     if not now then return Leave() end
     local wasReady = s.phase == "ready"
     if not Advance(s, now) then return end
+    -- 进度控件和地图标记按已有窗口合并。只在等待开战时借用局内事件重新确认阶段，
+    -- 不从倒计时的绘制唤醒查询。转入实战后在下方统一补齐双方比分和目标。
+    if s.phase == "ready" and event ~= "PVP_MATCH_ACTIVE" and event ~= "STOP_TIMER_OF_TYPE"
+        and (event ~= "wake" or s.pending and s.pending <= now) then
+        local phase, conflictingWinner = API:Phase()
+        if conflictingWinner then return RetryEntry(conflictingWinner) end
+        if phase == "end" then return Finish(s.map) end
+        if phase == "battle" then Battle(s) end
+    end
     local verify
     if event == "wake" then
         if s.pending and s.pending <= now and not (wasReady and s.phase == "battle") then
@@ -758,10 +780,10 @@ function Handle(event, a, b, c)
         end
     elseif event == "PVP_MATCH_ACTIVE" then
         local phase, conflictingWinner = API:Phase()
-        if conflictingWinner then return RetryEntry() end
+        if conflictingWinner then return RetryEntry(conflictingWinner) end
         if phase == "end" then return Finish(s.map) end
         if phase == "ready" then
-            s.gatePending = true
+            ClearGate(s, true)
             return Context(false)
         end
         s.activeEvent = true

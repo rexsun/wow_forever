@@ -1,6 +1,20 @@
 -- Generated from Docs/Products/YUI_YActionBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("yactionbar", {
+-- YUI-Notes-Record: yactionbar-129|forever|3634db17eaf05f48ae97126efb5add3763f7632f4eff68fac621a9a3cdad1df6
+    {
+        version = "yactionbar-129",
+        date = "2027-01-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "修复：动作条 德鲁伊在战场以猎豹形态潜行时主动作条可能不翻页，影遁可能误触发翻页。",
+            },
+            enUS = {
+                "Fixed: Action Bars could fail to switch pages for Prowl or switch by mistake for Shadowmeld in battlegrounds.",
+            },
+        },
+    },
 -- YUI-Notes-Record: yactionbar-128|forever|3c65332a7380ab7b7d985b377c3aba4e38cb979da5247b6c5afd0582b45f404c
     {
         version = "yactionbar-128",
@@ -328,22 +342,6 @@ CL:Register("yactionbar", {
             },
             enUS = {
                 "Updated compatibility with newer YUI addons.",
-            },
-        },
-    },
--- YUI-Notes-Record: yactionbar-119|forever|fdf0b12771bedb03b6d2a771db2105ef8288b0b469a02d2b68659843e53831cf
-    {
-        version = "yactionbar-119",
-        date = "2026-11-14",
-        clients = { "Forever" },
-        content = {
-            zhCN = {
-                "修复法师智力与护甲增益图标在战斗中的彩色与灰色显示。",
-                "修复营火限制图标在战斗中消失或移除后残留的问题。",
-            },
-            enUS = {
-                "Fixed colored and grayscale displays of Mage Intellect and armor buff icons in combat.",
-                "Fixed campfire-restriction icons disappearing in combat or lingering after removal.",
             },
         },
     },

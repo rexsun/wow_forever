@@ -8,6 +8,9 @@ local Backend = {
 
 local restrictedActions = _G.C_RestrictedActions
 local CheckAllowProtectedFunctions = restrictedActions and restrictedActions.CheckAllowProtectedFunctions
+local GetAddOnRestrictionState = restrictedActions and restrictedActions.GetAddOnRestrictionState
+local Security = YUI.API and YUI.API.Security
+local CanAccessTable = YUI.IsForever and Security and Security.CanAccessTable
 local chatAPI = _G.C_ChatInfo
 local InChatMessagingLockdown = chatAPI and chatAPI.InChatMessagingLockdown
 local enum = _G.Enum
@@ -110,6 +113,7 @@ function Adapter:ReceivesCityChannel(frame, source)
     local channels
     if type(source) == "number" then channels = frame.zoneChannelList else channels = frame.channelList end
     if not self:IsExplicitlySafeValue(channels) or type(channels) ~= "table" then return false end
+    if CanAccessTable and CanAccessTable(channels) ~= true then return false end
     for _, channel in pairs(channels) do
         if self:IsExplicitlySafeValue(channel) and channel == source then return true end
     end
@@ -653,6 +657,7 @@ function Backend:ReconcileAppearanceDockTabWidths(
         or type(overflowButton.Show) ~= "function"
         or type(overflowButton.Hide) ~= "function"
         or Adapter:IsExplicitlySafeValue(frames) ~= true
+        or (CanAccessTable and CanAccessTable(frames) ~= true)
         or Adapter:IsExplicitlySafeValue(scrollFrame) ~= true
         or Adapter:IsExplicitlySafeValue(overflowButton) ~= true
         or Adapter:CanCallProtected(scrollFrame) ~= true
@@ -874,9 +879,30 @@ function Backend:ReadRestrictionState()
     if type(InChatMessagingLockdown) ~= "function" then return "UNKNOWN" end
     local ok, locked = pcall(InChatMessagingLockdown)
     if not ok or type(locked) ~= "boolean" then return "UNKNOWN" end
+    if YUI.IsForever and Security and Security.IsSecretValue and Security.IsSecretValue(locked) then
+        return "UNKNOWN"
+    end
     if locked == true then return "PAUSED" end
-    if locked == false then return "OPEN" end
-    return "UNKNOWN"
+    -- 无限服切区刷新可能落在 Activating 通知内，此时聊天限制尚未正式生效。
+    if YUI.IsForever and CHAT_RESTRICTION ~= nil and type(GetAddOnRestrictionState) == "function" then
+        local queried, state = pcall(GetAddOnRestrictionState, CHAT_RESTRICTION)
+        if not queried or type(state) ~= "number" or not Adapter:IsExplicitlySafeValue(state) then
+            return "UNKNOWN"
+        end
+        if state == RESTRICTION_ACTIVATING or state == RESTRICTION_ACTIVE then return "PAUSED" end
+        if state ~= RESTRICTION_INACTIVE then return "UNKNOWN" end
+    end
+    return "OPEN"
+end
+
+-- 只在实际写入前按窗口复核，不从 AddMessage 轮询，也不在写入栈内派发状态变化。
+function Adapter:CanWriteChatHistory(frame)
+    if self:GetRestrictionState() ~= "OPEN" or Backend:ReadRestrictionState() ~= "OPEN" then return false end
+    local buffer = frame.historyBuffer
+    if type(buffer) ~= "table" or not CanAccessTable or CanAccessTable(buffer) ~= true then return false end
+    -- 1.60.1.71619 的 TransformIf 遍历 elements，PushBack 向同一张表插入。
+    local entries = buffer.elements
+    return type(entries) == "table" and CanAccessTable(entries) == true
 end
 
 function Backend:RegisterEvents(frame)

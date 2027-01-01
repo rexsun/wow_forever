@@ -12,6 +12,7 @@ local WIDTH, HEAD, HEIGHT = 376, 82, 383
 local LEFT, RIGHT, FOOT, ROW = 12, WIDTH - 12, HEIGHT - 54, 338
 local PRIMARY, MUTED, ACCENT = "color.text.primary", "color.text.secondary", "color.text.accent"
 local RED, GOLD, MINT, URGENT = "ff9985", "ffd178", "64e0ca", "ffab5a"
+local MISSING_EDGE, AMBER = "color.state.danger", { 1, 0.76, 0.32, 1 }
 local strip, header, body, list, tip
 local page, hovering, tipOwner, menuOwner, menuItems, clockWanted
 local onStripEnter, clearTip
@@ -222,6 +223,10 @@ local function buffSlot(parent, texture, size, edge, pool, index)
     pool, index = pool or parent, index or "rbSlot"
     local slot, skin = pool[index], A.stripSkin
     local border = edge and "medium" or skin.border
+    -- 形状描边会随图标一起缩放，直角边框则按屏幕像素绘制。
+    if (edge == MISSING_EDGE or edge == AMBER) and G:GetIconAppearancePreset(skin.shape).mask then
+        border = "thick"
+    end
     local color = edge or skin.borderColor or "color.border.default"
     if slot and slot.rbTexture == texture and slot.rbSkin == skin and slot.rbSize == size
         and slot.rbEdge == color and slot.rbBorder == border and slot:IsShown() then return slot end
@@ -601,7 +606,16 @@ local function tipLines(key, ids, y, soon, columns)
     if #ids > 0 or (not soon and #A.state[key].unknown == 0) then
         local title = soon and format(L["view.expires"], #ids, A.cfg.threshold)
             or (#ids > 0 and format(L["view.missing"], #ids) or L["view.clear"])
-        tip:Text("heading", 12, y, tip.w - 24, 22, title, soon and GOLD or (#ids > 0 and RED or MINT), 12)
+        local left = 12
+        if not soon and #ids > 0 then
+            local warning = tip:Icon("missingWarning", left, y + 4, 14, G:GetSettingsIcon("alert-triangle"), true)
+            if not warning.rbWarning then
+                warning:SetVertexColor(1, 0.60, 0.52)
+                warning.rbWarning = true
+            end
+            left = left + 19
+        end
+        tip:Text("heading", left, y, tip.w - left - 12, 22, title, soon and GOLD or (#ids > 0 and RED or MINT), 12)
         y = y + 22
     end
     local width = floor((tip.w - 16) / columns)
@@ -616,8 +630,6 @@ local function tipLines(key, ids, y, soon, columns)
     end
     return y + ceil(#ids / columns) * 18
 end
-
-local AMBER = { 1, 0.76, 0.32, 1 }
 
 local function drawTip()
     local b = tipOwner
@@ -679,16 +691,54 @@ local function openTeam()
     navigate({ view = "team", tab = "team" })
 end
 
+-- 常驻条的前景层不接收鼠标。每个角标复用两张圆角纹理，和白字一起由画布回收。
+local function countLayer(key, x, y, w, h, rim)
+    strip.nf = strip.nf + 1
+    local layer = acquire(strip.fill, strip.nf, key, strip.front, rim and makeFill or makeIcon)
+    if not layer.rbCountLayer then
+        layer:SetTexture(G:GetIconAppearanceMask("roundedSquare", "none"))
+        if rim then layer:SetVertexColor(0.13, 0.02, 0.02)
+        else layer:SetVertexColor(0.61, 0.025, 0.035) end
+        layer.rbCountLayer = true
+    end
+    place(layer, strip.front, x, y, w, h)
+end
+
+local function drawMissingCount(key, x, w, h, count, size)
+    local pixel = G.mult or 1
+    local width = min(w - 2, count >= 10 and ceil(size * 1.2) + 2 or size + 3)
+    local height = min(h - 2, size + 2)
+    local left, top = x + w - width - 1, h - height - 1
+    countLayer(key, left, top, width, height, true)
+    countLayer(key, left + pixel, top + pixel, width - 2 * pixel, height - 2 * pixel, false)
+    -- 正文字体的数字偏上，留出顶部空间，使数字在红底上居中。
+    strip:Text(key, left, top + 1, width, height - 1, tostring(count), "ffffff", size, "CENTER")
+end
+
+-- GUI2 切换主题时会更新槽位形状，但不会重算业务指定的描边档位。
+local function refreshStripTheme(ui)
+    if not ui.frame:IsShown() or A.stripSkin.shape ~= "theme" then return end
+    for i = 1, ui.button.shown or 0 do
+        local b = ui.button[i]
+        local slot = b.rbSlot
+        if b.rbStyle == "buff" and slot and (slot.rbEdge == MISSING_EDGE or slot.rbEdge == AMBER) then
+            buffSlot(b, slot.rbTexture, slot.rbSize, slot.rbEdge)
+        end
+    end
+end
+
 local layoutKeys = {}
 local function drawStrip(refreshLayout)
     if not strip then
         strip = canvas(G:CreateFrame(A.anchor, { allPoints = true }), 0, 0)
+        strip.RefreshTheme = refreshStripTheme
+        G:RegisterThemeObject(strip)
     end
     strip:Begin()
     local cfg, x, bless = A.cfg, 0, false
     local w, h = G:GetIconAppearanceSize(cfg.iconSize, A.stripSkin.shape)
-    local countSize = max(10, min(cfg.countSize, h - 3, floor(w * 0.72)))
-    local twoDigits = min(countSize, floor(w * 0.60))
+    -- 小图标按比例缩小角标，保留数字大小设置的调节空间。扁平皮肤另按实际高度限制。
+    local countSize = max(9, min(cfg.countSize, floor(cfg.countSize * w / 40 + 0.5), floor(h / 2)))
     local me = A.byId[A.me]
     local mine = 0
     local keys = A.visibleKeys
@@ -712,12 +762,20 @@ local function drawStrip(refreshLayout)
             if missing then mine = mine + 1 end
             local b = strip:Button(key, x, 0, w, h, "", stripClick, "buff", nil, onStripEnter, clearTip)
             b.arg = key
-            local edge = #s.soon > 0 and AMBER or isDetail(key) and "color.accent.primary" or nil
-            buffSlot(b, buff.icon, cfg.iconSize, edge)
-            if #s.missing > 0 then
-                local size = #s.missing >= 10 and twoDigits or countSize
-                strip:Text(key, x, h - size - 3, w - 1, size + 4, tostring(#s.missing),
-                    missing and "ff7369" or "ffffff", size, "RIGHT", false, "OUTLINE")
+            -- 自己缺少时红边优先，其他成员的临期倒计时仍保留在提示中。
+            local edge = missing and MISSING_EDGE or #s.soon > 0 and AMBER
+                or isDetail(key) and "color.accent.primary" or nil
+            local slot = buffSlot(b, buff.icon, cfg.iconSize, edge)
+            local count = #s.missing
+            local dim = count > 0
+            if slot.rbDimmed ~= dim then
+                local light = dim and 0.62 or 1
+                slot.icon:SetDesaturation(dim and 0.32 or 0)
+                slot.icon:SetVertexColor(light, light, light)
+                slot.rbDimmed = dim
+            end
+            if dim then
+                drawMissingCount(key, x, w, h, count, countSize)
             end
         end
         x = x + w

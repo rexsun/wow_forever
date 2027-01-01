@@ -949,7 +949,7 @@ local function CreateUI()
     local shoppingFaction
     local picks = FOREVER_CATALOG and ns.AuctionHelperPicks
     local header, editorConfig
-    local countUpdateHandle, skillHandle, levelHandle
+    local countUpdateHandle, skillHandle, levelHandle, talentHandle, groupHandle
     local pool = picks and { items = {}, titles = {}, frames = {}, tabs = {}, counts = {}, requested = {} }
     
     local db = DB:Get()
@@ -2102,6 +2102,11 @@ local function CreateUI()
             RebuildTabs(1)
         end
     end
+    local function RefreshTalent(event, configID)
+        if countUpdateHandle and f:IsVisible() and header:RefreshTalent(event, configID) then
+            RebuildTabs(1)
+        end
+    end
     function f:StartCountUpdates()
         if countUpdateHandle or not auctionHelperFeatureActive or not DB:IsEnabled() or not self:IsVisible() then return end
         -- 聚合背包变化；关闭拍卖行或收起助手后不再统计。
@@ -2109,6 +2114,8 @@ local function CreateUI()
         if header then
             skillHandle = YUI.Event:On("SKILL_LINES_CHANGED", RefreshPlayer, self)
             levelHandle = YUI.Event:On("PLAYER_LEVEL_UP", RefreshPlayer, self)
+            talentHandle = YUI.Event:On("TRAIT_CONFIG_UPDATED", RefreshTalent, self)
+            groupHandle = YUI.Event:On("ACTIVE_TALENT_GROUP_CHANGED", RefreshTalent, self)
         end
         if header and header.trading then search.trade:Show() else UpdateCounts() end
     end
@@ -2117,6 +2124,8 @@ local function CreateUI()
         if header and editor and editor.CancelQuickAdd then editor:CancelQuickAdd() end
         if skillHandle then YUI.Event:Off(skillHandle); skillHandle = nil end
         if levelHandle then YUI.Event:Off(levelHandle); levelHandle = nil end
+        if talentHandle then YUI.Event:Off(talentHandle); talentHandle = nil end
+        if groupHandle then YUI.Event:Off(groupHandle); groupHandle = nil end
         if pool then wipe(pool.counts); wipe(pool.requested) end
         if countUpdateHandle then
             YUI.Event:Off(countUpdateHandle)

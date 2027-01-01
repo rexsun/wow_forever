@@ -450,7 +450,61 @@ function Adapter:UsesFormAuraPaging()
     return SafeString(class) == fallback.class
 end
 
-function Adapter:GetFormAuraFallbackPage(refreshSettings)
+function Adapter:ClearProwlCast()
+    self.prowlCastID, self.prowlWaitUntil = nil, nil
+end
+
+function Adapter:InProwlBattleground()
+    local inside, kind = SafeCall(_G.IsInInstance)
+    return not IsSecretValue(inside) and inside == true and not IsSecretValue(kind) and kind == "pvp"
+end
+
+-- Only a successful player cast can identify a hidden Prowl. Stealth by
+-- itself also matches Shadowmeld. Never carry the identification to a new episode.
+function Adapter:ObserveProwlCast(unit, spellID)
+    if not self.prowlPagingEnabled or IsSecretValue(unit) or unit ~= "player" then return false end
+    if IsSecretValue(spellID) or type(spellID) ~= "number" then return false end
+    if spellID == 20580 or spellID == 768 then
+        if not self.prowlCastID then return false end
+        self:ClearProwlCast()
+        return true
+    end
+    for _, rank in ipairs(Client.formPagingFallbacks.prowlRanks) do
+        if spellID == rank then
+            if self:InCombat() or not self:InProwlBattleground() then return false end
+            -- UPDATE_STEALTH and spell success can arrive in either order.
+            -- Bound only the initial wait, never the duration of a confirmed Prowl.
+            self.prowlCastID, self.prowlWaitUntil = rank, GetTime() + 1
+            return true
+        end
+    end
+    return false
+end
+
+function Adapter:HasActiveProwlCast(stealthChanged)
+    -- As soon as restrictions lift, go back to the exact aura, even if
+    -- the player is still stealthed and hasn't left the battleground yet.
+    local hidden = SafeCall(_G.C_Secrets and _G.C_Secrets.ShouldSpellAuraBeSecret, self.prowlCastID)
+    if IsSecretValue(hidden) or hidden ~= true then
+        self:ClearProwlCast()
+        return false
+    end
+    local untilTime = self.prowlWaitUntil
+    local stealth = SafeCall(_G.IsStealthed)
+    if IsSecretValue(stealth) or (untilTime and GetTime() > untilTime) then
+        self:ClearProwlCast()
+    elseif stealth == true then
+        self.prowlWaitUntil = nil
+        return true
+    elseif stealthChanged or not untilTime or stealth ~= false then
+        -- A stealth-off edge ends even a pending cast. A later Shadowmeld
+        -- must not consume the remainder of the initial wait.
+        self:ClearProwlCast()
+    end
+    return false
+end
+
+function Adapter:GetFormAuraFallbackPage(refreshSettings, stealthChanged)
     if not self:UsesFormAuraPaging() or self:InCombat() then return nil end
     local api = _G.C_UnitAuras
     if not (api and type(api.GetPlayerAuraBySpellID) == "function") then return nil end
@@ -458,8 +512,12 @@ function Adapter:GetFormAuraFallbackPage(refreshSettings)
     -- Setting changes rebuild the driver. Ordinary aura events reuse its account policy.
     if fallback.prowlRanks and (refreshSettings or self.prowlPagingEnabled == nil) then
         self.prowlPagingEnabled = YAB:IsProwlPagingEnabled()
+        if not self.prowlPagingEnabled then self:ClearProwlCast() end
     end
     if self.prowlPagingEnabled then
+        if self.prowlCastID and self:HasActiveProwlCast(stealthChanged) then
+            return fallback.prowlPage, nil, true
+        end
         -- Prowl is cat-only. Shadowmeld can satisfy [stealth] as well.
         for _, spellID in ipairs(fallback.prowlRanks) do
             local ok, aura = pcall(api.GetPlayerAuraBySpellID, spellID)
@@ -485,6 +543,12 @@ function Adapter:GetFormAuraFallbackPage(refreshSettings)
     return page, noStealth
 end
 
+function Adapter:GetFormAuraPagingKey(stealthChanged)
+    local page, _, castProwl = self:GetFormAuraFallbackPage(false, stealthChanged)
+    -- Both sources select page 8, but only a cast needs an additional cat condition.
+    return castProwl and "prowlCast" or page
+end
+
 function Adapter:BuildMainPageDriver()
     local overridePage = SafeNumber(self:GetOverrideBarIndex()) or 14
     local vehiclePage = SafeNumber(self:GetVehicleBarIndex()) or 16
@@ -502,11 +566,12 @@ function Adapter:BuildMainPageDriver()
     parts[#parts + 1] = "[bar:2] 2"
     local formPaging = self:IsFormPagingEnabled()
     local fallback = Client.formPagingFallbacks
-    local auraPage, noStealth = self:GetFormAuraFallbackPage(true)
+    local auraPage, noStealth, castProwl = self:GetFormAuraFallbackPage(true)
     for index = 10, 1, -1 do
         -- The independent cat page beats ordinary stances, never special or manual pages.
         if index == 4 and auraPage and fallback and auraPage == fallback.prowlPage then
-            parts[#parts + 1] = "[nocombat,stealth] aura" .. auraPage
+            local condition = castProwl and "[nocombat,bonusbar:1,stealth]" or "[nocombat,stealth]"
+            parts[#parts + 1] = condition .. " aura" .. auraPage
             auraPage = nil
         end
         -- Only the four class state pages are optional; retain special gameplay pages.
@@ -516,7 +581,7 @@ function Adapter:BuildMainPageDriver()
             parts[#parts + 1] = "[bonusbar:" .. index .. "] " .. page
         end
     end
-    if formPaging and fallback then
+    if (formPaging or castProwl) and fallback then
         local _, class = SafeCall(_G.UnitClass, "player")
         if class == fallback.class then
             -- Form indexes depend on the learned list; only spell identities are stable.
@@ -524,7 +589,11 @@ function Adapter:BuildMainPageDriver()
             for index = 1, count do
                 local _, _, _, spellID = self:GetShapeshiftFormInfo(index)
                 local rule = spellID and fallback.spells[spellID]
-                if rule then
+                if castProwl and spellID == 768 then
+                    -- A same-form recast can temporarily lose the bonus bar.
+                    parts[#parts + 1] = "[nocombat,form:" .. index .. ",stealth] aura" .. fallback.prowlPage
+                end
+                if formPaging and rule then
                     parts[#parts + 1] = "[form:" .. index .. (rule.noStealth and ",nostealth" or "")
                         .. "] form" .. rule.page
                 end

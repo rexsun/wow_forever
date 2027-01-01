@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("BazilThredd", "DBM-Party-Vanilla", 15)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,7 +21,7 @@ else
 		"SPELL_CAST_SUCCESS 7964"
 	)
 
-	local warningSmokeBomb			= mod:NewSpellAnnounce(7964, 2)
+	local warningSmokeBomb			= mod:Warning({type = "spell", spellId = 7964, color = 1, legacyOption = "announce7964spell"})
 
 	local timerSmokeBombCD			= mod:NewCDTimer(15.8, 7964, nil, nil, nil, 3)
 

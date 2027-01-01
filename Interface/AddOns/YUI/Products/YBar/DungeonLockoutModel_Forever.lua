@@ -373,11 +373,13 @@ local function Occupancy(store, now)
         end
     end
     if second == math.huge then second = nil end
-    return used, first, second
+    -- first 还可能是待确认记录的期限，单券倒计时只取实际冷却。
+    local singleExpiry = used == 1 and latest ~= math.huge and latest or nil
+    return used, first, second, singleExpiry
 end
 
 function Model.Snapshot(store, now, corrected)
-    local used, nextChange, retryAt = Occupancy(store, now)
+    local used, nextChange, retryAt, singleExpiry = Occupancy(store, now)
     local denial = store.denial
     if denial then
         if not denial.untilAt or (corrected and denial.untilAt > now) then
@@ -387,10 +389,10 @@ function Model.Snapshot(store, now, corrected)
         if denial.untilAt > now then
             return "denied", used, denial.untilAt, nextChange and math.min(nextChange, denial.untilAt) or denial.untilAt
         end
-        if used < Model.Limit then return "retry", used, nil, nextChange end
+        if used < Model.Limit then return "retry", used, nil, nextChange, singleExpiry end
     end
     if used >= Model.Limit then return "full", used, retryAt, nextChange end
-    return "normal", used, nil, nextChange
+    return "normal", used, nil, nextChange, singleExpiry
 end
 
 function Model.Deny(store, character, now)

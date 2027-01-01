@@ -712,8 +712,12 @@ local function GetStyle(mapID)
 	if MapUtils.IsModuleEnabled ~= nil and not MapUtils:IsModuleEnabled("MAPWINDOW") then return "MAP" end
 	if type(MAUTTAB) ~= "table" then return "MIXED" end
 	local zoneStyle = MAUTTAB["MAPSTYLE"] or "MIXED"
+	if MapUtils.IsMap3DStyle ~= nil and MapUtils:IsMap3DStyle(zoneStyle) and (MapUtils.HasMap3DData == nil or not MapUtils:HasMap3DData()) then zoneStyle = "MIXED" end
 	local cityStyle = MAUTTAB["CITYMAPSTYLE"] or zoneStyle
+	if MapUtils.IsMap3DStyle ~= nil and MapUtils:IsMap3DStyle(cityStyle) and (MapUtils.HasMap3DData == nil or not MapUtils:HasMap3DData()) then cityStyle = "MIXED" end
 	if mapID == nil or cityStyle == zoneStyle then return zoneStyle end
+	if CITY_MAPS[mapID] and cityStyle == "MIXED" and MapUtils.IsMap3DStyle ~= nil and MapUtils:IsMap3DStyle(zoneStyle) then return zoneStyle end
+
 	return CITY_MAPS[mapID] and cityStyle or zoneStyle
 end
 
@@ -762,6 +766,7 @@ local function GetEmbeddedCityStyle(mapID)
 	if MapUtils.IsModuleEnabled ~= nil and not MapUtils:IsModuleEnabled("MAPWINDOW") then return nil end
 	local zoneStyle = GetStyle()
 	local style = type(MAUTTAB) == "table" and MAUTTAB["CITYMAPSTYLE"] or zoneStyle
+	if style == "MIXED" and MapUtils.IsMap3DStyle ~= nil and MapUtils:IsMap3DStyle(zoneStyle) then return nil end
 	if style == zoneStyle then
 		if style ~= "MIXED" then return nil end
 		local zoneStart, zoneEnd = MapUtils:GetTerrainFadeThresholds(false)
@@ -1796,8 +1801,10 @@ local function SyncBlizzardArt()
 			level = math.max(level, pin:GetFrameLevel() + 1)
 		end
 
-		if MinimapLayer.frame:GetFrameLevel() ~= level then MinimapLayer.frame:SetFrameLevel(level) end
-		terrainLevel = level
+		if MapUtils.SyncMap3DLevels ~= nil then MapUtils:SyncMap3DLevels(container, level) end
+		local terrainTarget = level + 1
+		if MinimapLayer.frame:GetFrameLevel() ~= terrainTarget then MinimapLayer.frame:SetFrameLevel(terrainTarget) end
+		terrainLevel = terrainTarget
 	end
 
 	local interiorBase = terrainLevel
@@ -1887,12 +1894,13 @@ function base.ApplyLevels(level, embedded)
 		zone.frame:SetFrameLevel(level + 2)
 	end
 
-	MinimapLayer.frame:SetFrameLevel(level + 4)
+	if MapUtils.SyncMap3DLevels ~= nil then MapUtils:SyncMap3DLevels(container, level + 4) end
+	MinimapLayer.frame:SetFrameLevel(level + 5)
 	for _, city in pairs(cities) do
 		city.frame:SetFrameLevel(level + 3)
 	end
 
-	local interiorBase = embedded and level + 6 or level + 4
+	local interiorBase = embedded and level + 7 or level + 5
 	MinimapLayer.caveFrame:SetFrameLevel(interiorBase + 1)
 	MinimapLayer.buildingFrame:SetFrameLevel(interiorBase + 2)
 end
@@ -2086,7 +2094,7 @@ MinimapLayer = {
 	parsed = {},
 	sources = {},
 	debugInfo = {},
-	scratch = {wanted = {}, caves = {}, buildings = {}, overlayIDs = {}, empty = {}},
+	scratch = {wanted = {}, caves = {}, buildings = {}, overlayIDs = {}, map3d = {}, empty = {}},
 	corners = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}},
 	tintState = {},
 	transforms = {},
@@ -2765,6 +2773,7 @@ function MinimapLayer.HideAll()
 	wipe(MinimapLayer.placeCache)
 	MinimapLayer.HideCaves()
 	MinimapLayer.HideBuildings()
+	if MapUtils.HideMap3D ~= nil then MapUtils:HideMap3D() end
 	MinimapLayer.alpha, MinimapLayer.cityAlpha = 0, 0
 	if MinimapLayer.frame ~= nil then MinimapLayer.frame:SetAlpha(0) end
 	for _, city in pairs(cities) do
@@ -3272,6 +3281,8 @@ function MinimapLayer.Update()
 	end
 
 	local terrain = style == "TERRAIN"
+	local is3DStyle = MapUtils.IsMap3DStyle ~= nil and MapUtils:IsMap3DStyle(style)
+	local map3dKey = MapUtils.GetMap3DStateKey ~= nil and MapUtils:GetMap3DStateKey() or ""
 	local zoneStart, zoneEnd = MapUtils:GetTerrainFadeThresholds(not embeddedStyle and CITY_MAPS[host])
 	local cityStart, cityEnd = MapUtils:GetTerrainFadeThresholds(true)
 	local fogTint = MapUtils:GetSelectedRevealTint()
@@ -3285,7 +3296,7 @@ function MinimapLayer.Update()
 	local viewNorm = MinimapLayer.GetViewNorm(scrollContainer)
 	local mixedMaxTiles = MinimapLayer.GetMaxTiles(scrollContainer)
 	MinimapLayer.UpdateExploration(host)
-	local changed = base.Changed(MinimapLayer.viewState, host, style, embeddedStyle or false, zoneStart, zoneEnd, cityStart, cityEnd, scale, x, y, scrollContainer:GetWidth() or 0, scrollContainer:GetHeight() or 0, viewNorm, mixedMaxTiles, cavesOn, buildingsOn, showUnexplored, fogTint[1], fogTint[2], fogTint[3], fogTint[4], fogTint[5] == true)
+	local changed = base.Changed(MinimapLayer.viewState, host, style, embeddedStyle or false, zoneStart, zoneEnd, cityStart, cityEnd, scale, x, y, scrollContainer:GetWidth() or 0, scrollContainer:GetHeight() or 0, viewNorm, mixedMaxTiles, cavesOn, buildingsOn, showUnexplored, fogTint[1], fogTint[2], fogTint[3], fogTint[4], fogTint[5] == true, map3dKey)
 	if not changed and MinimapLayer.signature ~= nil then return end
 	MinimapLayer.signature = true
 	local spaceWidth, spaceHeight = hostRight - hostLeft, hostBottom - hostTop
@@ -3293,7 +3304,7 @@ function MinimapLayer.Update()
 	local halfU = scrollContainer:GetWidth() / (2 * scale * width) / spaceWidth
 	local halfV = scrollContainer:GetHeight() / (2 * scale * height) / spaceHeight
 	local scratch = MinimapLayer.scratch
-	local wanted, wantedCaves, wantedBuildings = wipe(scratch.wanted), wipe(scratch.caves), wipe(scratch.buildings)
+	local wanted, wantedCaves, wantedBuildings, map3dEntries = wipe(scratch.wanted), wipe(scratch.caves), wipe(scratch.buildings), wipe(scratch.map3d)
 	local alpha = 0
 	local cityAlpha = 0
 	local caveAlpha = 0
@@ -3338,7 +3349,24 @@ function MinimapLayer.Update()
 				local tileU = math.abs(transform[4]) * MinimapLayer.tile
 				local rawTilePixels = tileU * spaceWidth * width * scale
 				local tilePixels = rawTilePixels * viewNorm
-				local share = terrain and 1 or style ~= "MAP" and MinimapLayer.GetTerrainShare(tilePixels, zoneStart, zoneEnd) or 0
+				local share, w3D = 0, 0
+				if is3DStyle and MapUtils.GetMap3DWeights ~= nil then
+					local _, d3, wT = MapUtils:GetMap3DWeights(style, tilePixels, zoneStart, zoneEnd)
+					w3D = d3
+					share = wT
+				else
+					share = terrain and 1 or style ~= "MAP" and MinimapLayer.GetTerrainShare(tilePixels, zoneStart, zoneEnd) or 0
+				end
+				if w3D > 0.001 then
+					local eff3D = math.min(1, w3D / math.max(0.001, 1 - share))
+					tinsert(map3dEntries, {
+						["instance"] = source.instance,
+						["sourceID"] = source.id,
+						["transform"] = transform,
+						["tilePixels"] = tilePixels,
+						["w3D"] = eff3D,
+					})
+				end
 				local cityShare = embeddedStyle == "TERRAIN" and 1 or cityTerrain and MinimapLayer.GetTerrainShare(tilePixels, cityStart, cityEnd) or 0
 				local caveShare = cavesOn and MinimapLayer.GetInteriorShare(MinimapLayer.interiorLayers.cave, tilePixels, host, tileU, spaceWidth, width, scrollContainer, viewNorm) or 0
 				local buildingShare = buildingsOn and MinimapLayer.GetInteriorShare(MinimapLayer.interiorLayers.building, tilePixels, host, tileU, spaceWidth, width, scrollContainer, viewNorm) or 0
@@ -3372,7 +3400,8 @@ function MinimapLayer.Update()
 						local x0, x1 = math.max(0, math.floor(32 - maxY / MinimapLayer.tile)), math.min(63, math.floor(32 - minY / MinimapLayer.tile))
 						local y0, y1 = math.max(0, math.floor(32 - maxX / MinimapLayer.tile)), math.min(63, math.floor(32 - minX / MinimapLayer.tile))
 						local count = (x1 - x0 + 1) * (y1 - y0 + 1)
-						local useTerrain = terrain or embeddedStyle == "TERRAIN"
+						local terrainFull = terrain or (is3DStyle and share >= 0.99)
+						local useTerrain = terrainFull or embeddedStyle == "TERRAIN"
 						local maxLimit = useTerrain and MinimapLayer.terrainMaxTiles or mixedMaxTiles
 						if minX <= maxX and minY <= maxY and x1 >= x0 and y1 >= y0 then x0, x1, y0, y1, count = MinimapLayer.PadRange(x0, x1, y0, y1, count, maxLimit) end
 						info.x0, info.x1, info.y0, info.y1, info.count = x0, x1, y0, y1, count
@@ -3380,7 +3409,7 @@ function MinimapLayer.Update()
 						local coarse = useTerrain and rawTilePixels <= MinimapLayer.coarseMaxPixels and MinimapLayer.coarse[source.instance]
 						if coarse then lod = nil end
 						if minX <= maxX and minY <= maxY and x1 >= x0 and y1 >= y0 and (count <= maxLimit or lod or coarse) then
-							if terrain or count <= mixedMaxTiles then alpha = math.max(alpha, MinimapLayer.maxAlpha * math.min(1, share)) end
+							if terrainFull or count <= mixedMaxTiles then alpha = math.max(alpha, MinimapLayer.maxAlpha * math.min(1, share)) end
 							if embeddedStyle == "TERRAIN" or count <= mixedMaxTiles then cityAlpha = math.max(cityAlpha, MinimapLayer.maxAlpha * math.min(1, cityShare)) end
 							info.drawn = coarse and "coarse" or lod and "lod" or "tiles"
 							local cached = MinimapLayer.placeCache[source.id]
@@ -3497,6 +3526,20 @@ function MinimapLayer.Update()
 	for _, city in pairs(MinimapLayer.cityOverlays) do
 		city.terrain:SetAlpha(cityAlpha * base.fade.detail)
 	end
+	if MapUtils.UpdateMap3D ~= nil then
+		MapUtils:UpdateMap3D({
+			["container"] = container,
+			["style"] = style,
+			["isWorld"] = container.space == WORLD,
+			["minU"] = centerU - halfU - 0.05,
+			["maxU"] = centerU + halfU + 0.05,
+			["minV"] = centerV - halfV - 0.05,
+			["maxV"] = centerV + halfV + 0.05,
+			["tileSize"] = MinimapLayer.tile,
+			["toWorld"] = MinimapLayer.ToWorld,
+			["entries"] = map3dEntries,
+		})
+	end
 end
 
 function MinimapLayer.GetCityTerrainAlpha(cityID, host)
@@ -3516,7 +3559,12 @@ function MinimapLayer.GetCityTerrainAlpha(cityID, host)
 		return 0
 	end
 
-	if MinimapLayer.frame ~= nil and MinimapLayer.frame:IsShown() then return math.min(1, MinimapLayer.frame:GetAlpha() / MinimapLayer.maxAlpha) end
+	if MinimapLayer.frame ~= nil and MinimapLayer.frame:IsShown() then
+		local baseAlpha = math.min(1, MinimapLayer.frame:GetAlpha() / MinimapLayer.maxAlpha)
+		local map3dAlpha = MapUtils.GetMap3DAlpha ~= nil and MapUtils:GetMap3DAlpha() or 0
+
+		return math.max(baseAlpha, map3dAlpha)
+	end
 
 	return 0
 end
@@ -3630,6 +3678,9 @@ function MapUtils:GetZoneDetailTileFullPixels(mapID)
 		local _, zoneEnd = MapUtils:GetTerrainFadeThresholds(false)
 		local _, cityEnd = MapUtils:GetTerrainFadeThresholds(true)
 		finish = math.max(GetStyle() == "MIXED" and zoneEnd or 0, cityEnd)
+	elseif style == "MIX3D" and MapUtils.GetMap3DFadeRanges ~= nil then
+		local _, _, _, f2e = MapUtils:GetMap3DFadeRanges()
+		finish = math.max(finish, f2e)
 	elseif style ~= "MIXED" then
 		finish = style == "MAP" and MapUtils:IsMinimapInteriorsEnabled() and math.max(MinimapLayer.caveFadeEnd, MinimapLayer.buildingFadeEnd) or TERRAIN_FADE_END
 	end

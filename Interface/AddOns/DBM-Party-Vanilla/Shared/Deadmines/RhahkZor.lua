@@ -7,7 +7,7 @@ else
 	mod.statTypes = "normal"
 end
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -28,7 +28,7 @@ else
 		"SPELL_AURA_APPLIED 6304"
 	)
 
-	local warningSlam			= mod:NewTargetNoFilterAnnounce(6304, 2)
+	local warningSlam			= mod:Warning({type = "target", spellId = 6304, color = 1, noFilter = true, legacyOption = "announce6304target"})
 
 	local timerSlamCD			= mod:NewAITimer(180, 6304, nil, nil, nil, 5, nil, DBM_COMMON_L.TANK_ICON)
 

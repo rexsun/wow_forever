@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("Herod", "DBM-Party-Vanilla", DBM:IsPostCata() and 17 or 12)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261123141332")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,10 +21,12 @@ else
 		"SPELL_AURA_APPLIED 8989 8269"
 	)
 
-	local warningEnrage					= mod:NewTargetNoFilterAnnounce(8269, 2)
-	local warningWhirlwind				= mod:NewSpellAnnounce(8989, 2)
+	--Regular Warnings
+	local warningEnrage					= mod:Warning({type = "target", spellId = 8269, color = 1, noFilter = true, legacyOption = "announce8269target"})
+	local warningWhirlwind				= mod:Warning({type = "spell", spellId = 8989, color = 1, legacyOption = "announce8989spell"})
 
-	local specWarnWhirlwind				= mod:NewSpecialWarningRun(8989, false, nil, 2, 4, 2, nil, nil, "justrun")
+	--Special Warnings
+	local warnWhirlwind				= mod:Warning({type = "run", spellId = 8989, color = 4, special = true, optionDefault = false, optionVersion = 2, voiceVersion = 2, voice = "justrun", legacyOption = "SpecWarn8989run2"})
 
 	local timerWhirlwindCD				= mod:NewCDTimer(18, 8989, nil, nil, nil, 4, nil, DBM_COMMON_L.DEADLY_ICON)
 
@@ -34,9 +36,9 @@ else
 
 	function mod:SPELL_AURA_APPLIED(args)
 		if args:IsSpell(8989) and args:IsDestTypeHostile() and self:AntiSpam(3, 1) then
-			if self.Options.SpecWarn8989run then
-				specWarnWhirlwind:Show()
-				specWarnWhirlwind:Play("justrun")
+			if warnWhirlwind.option and self.Options[warnWhirlwind.option] then
+				warnWhirlwind:Show()
+				warnWhirlwind:Play("justrun")
 			else
 				warningWhirlwind:Show()
 			end

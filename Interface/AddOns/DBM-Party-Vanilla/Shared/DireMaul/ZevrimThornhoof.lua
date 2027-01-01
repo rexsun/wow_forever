@@ -1,6 +1,6 @@
 local mod	= DBM:NewMod(402, "DBM-Party-Vanilla", DBM:IsPostCata() and 3 or 6, 230)
 local L		= mod:GetLocalizedStrings()
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -18,7 +18,7 @@ else
 	mod:RegisterEventsInCombat(
 		"SPELL_CAST_START 22651"
 	)
-	local warnSacrifice				= mod:NewTargetNoFilterAnnounce(22651, 4)
+	local warnSacrifice				= mod:Warning({type = "target", spellId = 22651, color = 3, noFilter = true, legacyOption = "announce22651target"})
 	local yellSacrifice				= mod:NewYell(22651)
 	function mod:SacTarget(targetname, uId)
 		if not targetname then return end

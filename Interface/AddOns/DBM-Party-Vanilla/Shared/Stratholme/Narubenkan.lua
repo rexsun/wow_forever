@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(452, "DBM-Party-Vanilla", DBM:IsPostCata() and 10 or 16, 236)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -24,8 +24,8 @@ else
 	)
 
 	--TODO, add https://www.wowhead.com/spell=4962/encasing-webs if annoying enough
-	local warningRaiseUndeadScarab		= mod:NewSpellAnnounce(17235, 2)
-	local warningPierceArmor			= mod:NewTargetNoFilterAnnounce(6016, 2, nil, "Tank|Healer")
+	local warningRaiseUndeadScarab		= mod:Warning({type = "spell", spellId = 17235, color = 1, legacyOption = "announce17235spell"})
+	local warningPierceArmor			= mod:Warning({type = "target", spellId = 6016, color = 1, optionDefault = "Tank|Healer", noFilter = true, legacyOption = "announce6016target"})
 
 	local timerRaiseUndeadScarabCD		= mod:NewAITimer(180, 17235, nil, nil, nil, 1)
 	local timerPierceArmorCD			= mod:NewAITimer(180, 6016, nil, "Tank|Healer", nil, 5, nil, DBM_COMMON_L.TANK_ICON)

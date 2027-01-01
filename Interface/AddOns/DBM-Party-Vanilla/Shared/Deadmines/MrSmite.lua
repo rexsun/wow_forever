@@ -7,7 +7,7 @@ else
 	mod.statTypes = "normal"
 end
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -28,8 +28,8 @@ else
 		"SPELL_AURA_APPLIED 6435 6264"
 	)
 
-	local warningSmiteSlam		= mod:NewTargetNoFilterAnnounce(6435, 2)
-	local warningNimbleReflexes	= mod:NewTargetNoFilterAnnounce(6264, 2)
+	local warningSmiteSlam		= mod:Warning({type = "target", spellId = 6435, color = 1, noFilter = true, legacyOption = "announce6435target"})
+	local warningNimbleReflexes	= mod:Warning({type = "target", spellId = 6264, color = 1, noFilter = true, legacyOption = "announce6264target"})
 
 	local timerSmiteStomp		= mod:NewBuffFadesTimer(10, 6432, nil, nil, nil, 2)
 

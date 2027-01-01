@@ -1,6 +1,20 @@
 -- Generated from Docs/Products/YUI_OrbitInfoBar/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("ybar", {
+-- YUI-Notes-Record: orbit-147|forever|0a0e3cfc3f3f26ef079912f57791cf65ab241d7da11fe1701b5d180cd865f623
+    {
+        version = "orbit-147",
+        date = "2027-01-01",
+        clients = { "Forever" },
+        content = {
+            zhCN = {
+                "新增：爆本统计 仅一张挑战券冷却时，信息条也会显示恢复倒计时。",
+            },
+            enUS = {
+                "Added: Dungeon Lockout shows a countdown on the info bar when just one ticket is on cooldown.",
+            },
+        },
+    },
 -- YUI-Notes-Record: orbit-146|forever|7c048245b2188d641d97888ac98996d912cbc496a3bfd9f1e1ad1d7e3153b168
     {
         version = "orbit-146",
@@ -255,20 +269,6 @@ CL:Register("ybar", {
         version = "orbit-137",
         date = "2026-11-29",
         clients = { "Retail" },
-        content = {
-            zhCN = {
-                "修复鼠标悬停图标时的层级异常。",
-            },
-            enUS = {
-                "Fixed icon layering when hovering.",
-            },
-        },
-    },
--- YUI-Notes-Record: orbit-137|forever|40cbc8ae0287dba3851d988ee29e045cf9f9c395153f823476b38182fbd7ab5b
-    {
-        version = "orbit-137",
-        date = "2026-11-29",
-        clients = { "Forever" },
         content = {
             zhCN = {
                 "修复鼠标悬停图标时的层级异常。",

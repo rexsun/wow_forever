@@ -1,6 +1,20 @@
 -- Generated from Docs/Products/YUI/CHANGELOG.md; do not edit. Latest 10 versions per client.
 local CL = _G.YUI.Changelog
 CL:Register("suite", {
+-- YUI-Notes-Record: v385|mainline|2528d09a06978a85903078f4963c2b7c5c80d286f2ceaa9dd3516863dd5dab1a
+    {
+        version = "v385",
+        date = "2027-01-01",
+        clients = { "Retail" },
+        content = {
+            zhCN = {
+                "新增：语音选择器 「副本应对」新增 7 句可选口令，包括「全团移动」「抬团血」和「快防恐」。",
+            },
+            enUS = {
+                "Added: Voice Picker offers 7 new Encounter calls, including “Everyone, move”, “Heal the raid” and “Use fear protection now”.",
+            },
+        },
+    },
 -- YUI-Notes-Record: v384|mainline|b6a412499f6e388d99297df29dea71631a9c3d6881b3cbb40a501e24e27babd4
     {
         version = "v384",
@@ -178,28 +192,6 @@ CL:Register("suite", {
             },
             enUS = {
                 "Pick and preview separate sounds for entering and leaving combat.",
-            },
-        },
-    },
--- YUI-Notes-Record: v373|mainline|19e1e8d2a35019307b7bd41b9bd084ab47374d2856b7c0d528b7ace59a38fc26
-    {
-        version = "v373",
-        date = "2026-12-06",
-        clients = { "Retail" },
-        content = {
-            zhCN = {
-                "新增双倍经验用完提醒。",
-                "小地图声望条显示当前值和目标值。",
-                "修复焦点助手在冷却状态不可读时误报打断就绪的问题。",
-                "修复伤害统计职业图标换肤在受限状态下可能报错的问题。",
-                "修复掷骰框调整位置失败后可能消失的问题。",
-            },
-            enUS = {
-                "Added a notification when rested XP runs out.",
-                "The minimap reputation bar now shows current progress and the target amount.",
-                "Fixed Focus Helper reporting interrupts as ready when their cooldown status could not be read.",
-                "Fixed a possible error when applying class icon skins to damage meters in restricted states.",
-                "Fixed the roll window disappearing when a position update failed.",
             },
         },
     },

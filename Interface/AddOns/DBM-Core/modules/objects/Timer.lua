@@ -270,6 +270,7 @@ end
 
 ---@param eventID number eventID needed to cancel, pause, unpause a hardcoded timer started by timeline
 function timerPrototype:SetEventID(eventID, ...)
+	if private.debugSelectTimeline then private.debugSelectTimeline(eventID, self.mod) end
 	local id = self.id .. pformat((("\t%s"):rep(select("#", ...))), ...)
 	local hardcodedIds = private.hardCodedTimers[eventID]
 	if not hardcodedIds then
@@ -355,7 +356,7 @@ function timerPrototype:Start(timer, ...)
 			timer = (DBT.Options.VarianceEnabled3 and maxTimer or minTimer) + timer
 		end
 	end
-	if DBM.Options.DebugMode and DBM.Options.DebugLevel == 3 and self.mod.id ~= "TestMod" then
+	if DBM.Options.DebugMode and DBM.Options.DebugLevel == 3 and DBM.Options.DebugKeepVarianceTimers and self.mod.id ~= "TestMod" then
 		self.keep = hasVariance -- keep variance timers for level 3 debugging
 	end
 	if timer and type(timer) ~= "number" then

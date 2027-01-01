@@ -4,6 +4,7 @@ if not YChat or (YUI.IsForever or YUI.IsRetail) ~= true then return end
 
 local Adapter = YChat.Adapter
 local ChatInput = YUI.API and YUI.API.ChatInput
+local CanAccessTable = YUI.IsForever and YUI.API and YUI.API.Security and YUI.API.Security.CanAccessTable
 local System = YUI.API and YUI.API.System
 local ChannelInput = {}
 YChat.ChannelInput = ChannelInput
@@ -334,7 +335,7 @@ local function MarkFrameDirty(frame)
     dirtyFrameSet[frame] = true
     dirtyFrameCount = dirtyFrameCount + 1
     dirtyFrames[dirtyFrameCount] = frame
-    local enabled, reason = Adapter:SetChannelDeferredDriverEnabled(true)
+    local enabled, reason = Adapter:SetChannelDeferredDriverEnabled(true, frame)
     if enabled then
         RefreshTransformGauges()
         return true
@@ -544,17 +545,22 @@ local function ShouldTransformMessage(message, r, g, b,
     local state = activeTransformState
     if not state
         or type(message) ~= "string"
-        or Adapter:IsExplicitlySafeValue(message) ~= true
+        or (not CanAccessTable and Adapter:IsExplicitlySafeValue(message) ~= true)
         or type(event) ~= "string"
         or Adapter:IsExplicitlySafeValue(event) ~= true
         or type(eventArgs) ~= "table"
-        or Adapter:IsExplicitlySafeValue(eventArgs) ~= true
+        or (not CanAccessTable and Adapter:IsExplicitlySafeValue(eventArgs) ~= true)
     then
         StatIncrement("channelTransformBypasses")
         return false
     end
+    -- 无限服先排除无关事件。canaccesstable 同时检查表本身和读取权限，命中行才检查正文。
+    if CanAccessTable then
+        if event ~= PUBLIC_EVENT and event ~= COMMUNITY_EVENT and not separatorSuffixes[event] then return false end
+        if CanAccessTable(eventArgs) ~= true then return false end
+    end
     local lineID, replacement, channelID = ResolveTransformSpec(state, event, eventArgs)
-    if not lineID then return false end
+    if not lineID or (CanAccessTable and Adapter:IsExplicitlySafeValue(message) ~= true) then return false end
     local output = channelID > 0 and TransformPublicPrefix(message, replacement, channelID) or message
     output = output or message
     if compactChineseSeparator and SEPARATOR_EVENTS[event] then
@@ -617,8 +623,11 @@ end
 
 local function ClearTransformQueue()
     for _, state in pairs(pendingByFrame) do ClearPendingState(state) end
-    for index = 1, dirtyFrameCount do dirtyFrames[index] = nil end
-    dirtyFrameSet = setmetatable({}, { __mode = "k" })
+    -- 派发中途异常时计数已归零，尚未处理的窗口仍在数组尾部。
+    for index, frame in pairs(dirtyFrames) do
+        dirtyFrameSet[frame] = nil
+        dirtyFrames[index] = nil
+    end
     dirtyFrameCount = 0
     queuedCount = 0
     activeTransformState = nil
@@ -655,7 +664,8 @@ local function DrainChannelTransforms(abortReason)
             local transformed, reason = Adapter:TransformChannelMessages(
                 frame,
                 ShouldTransformMessage,
-                ApplyTransformedMessage
+                ApplyTransformedMessage,
+                state.reconcile
             )
             activeTransformState = nil
             activeTransformOutput = nil

@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod("Hamhock", "DBM-Party-Vanilla", 15)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261109220309")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -22,7 +22,7 @@ else
 	)
 
 	--TODO, add timer for chain lightning if it's not spam cast
-	local warningBloodlust				= mod:NewTargetNoFilterAnnounce(6742, 2)
+	local warningBloodlust				= mod:Warning({type = "target", spellId = 6742, color = 1, noFilter = true, legacyOption = "announce6742target"})
 
 
 	function mod:OnCombatStart(delay)

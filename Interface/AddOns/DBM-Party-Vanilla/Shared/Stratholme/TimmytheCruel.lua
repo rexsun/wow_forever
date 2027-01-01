@@ -1,7 +1,7 @@
 local mod	= DBM:NewMod(445, "DBM-Party-Vanilla", DBM:IsPostCata() and 10 or 16, 236)
 local L		= mod:GetLocalizedStrings()
 
-mod:SetRevision("20261019224209")
+mod:SetRevision("20270101050158")
 if DBM:IsForever() then
 	mod:EnableGenericTrash()
 end
@@ -21,7 +21,7 @@ else
 		"SPELL_AURA_APPLIED 8599"
 	)
 
-	local warningEnrage		= mod:NewTargetNoFilterAnnounce(8599, 2)
+	local warningEnrage		= mod:Warning({type = "target", spellId = 8599, color = 1, noFilter = true, legacyOption = "announce8599target"})
 
 	function mod:SPELL_AURA_APPLIED(args)
 		if args:IsSpell(8599) then
